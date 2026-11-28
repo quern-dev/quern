@@ -167,17 +167,19 @@ export async function syncProject(server: Server, projectPath: string): Promise<
     // the same mode a submodule has. Only a gitlink the project itself has --
     // committed, staged, or named in .gitmodules -- is a submodule. The rest
     // are checkouts inside build output or caches, and are left out (#796).
-    const skipped = nestedOnly(await git(["ls-files", "-s"], { cwd: root, env }),
+    // -z throughout: without it git quotes a path with non-ASCII characters,
+    // and the quoted form names nothing to `update-index` (review).
+    const skipped = nestedOnly(await git(["ls-files", "-s", "-z"], { cwd: root, env }),
       await projectSubmodules(root, parent));
     for (const nested of skipped) {
       // Out of our index only; `rm --cached` refuses an entry staged unlike HEAD.
       await git(["update-index", "--force-remove", "--", nested], { cwd: root, env });
     }
-    const staged = await git(["ls-files", "-s"], { cwd: root, env });
+    const staged = await git(["ls-files", "-s", "-z"], { cwd: root, env });
     refuseWhatCannotBeSent(staged);
     // LFS: a .gitattributes in the snapshot that sends files through the lfs
     // filter means the push would carry only pointers.
-    for (const line of staged.split("\n")) {
+    for (const line of records(staged)) {
       const [meta, file] = line.split("\t");
       if (!file || !/(^|\/)\.gitattributes$/.test(file)) continue;
       const blob = meta.split(" ")[1];
@@ -226,25 +228,33 @@ export function refuseWhatCannotBeSent(staged: string): void {
   }
 }
 
-/** The paths `ls-files -s` lists as gitlinks (mode 160000). */
+/** `ls-files -s` / `ls-tree` records, NUL-separated (-z) or by line. */
+function records(listing: string): string[] {
+  return listing.split(/\0|\n/).filter(Boolean);
+}
+
+/** The paths a listing gives as gitlinks (mode 160000), literally. */
 function gitlinks(staged: string): string[] {
-  return staged.split("\n").filter((l) => l.startsWith("160000 ")).map((l) => l.split("\t")[1]);
+  return records(staged).filter((l) => l.startsWith("160000 ")).map((l) => l.slice(l.indexOf("\t") + 1));
 }
 
 /** The submodules the project itself has: gitlinks committed in HEAD or staged
  * in its real index, and paths .gitmodules names. */
 export async function projectSubmodules(root: string, head: string | undefined): Promise<Set<string>> {
-  const known = new Set<string>(gitlinks(await git(["ls-files", "-s"], { cwd: root })));
+  const known = new Set<string>(gitlinks(await git(["ls-files", "-s", "-z"], { cwd: root })));
   if (head) {
-    for (const line of (await git(["ls-tree", "-r", head], { cwd: root })).split("\n")) {
-      if (line.startsWith("160000 ")) known.add(line.split("\t")[1]);
+    for (const path of gitlinks(await git(["ls-tree", "-r", "-z", head], { cwd: root }))) {
+      known.add(path);
     }
   }
   try {
-    const listed = await git(["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
-      { cwd: root });
-    for (const line of listed.split("\n")) {
-      const path = line.split(" ").slice(1).join(" ").trim();
+    // -z: each record is the key, a newline, then the value -- so a submodule
+    // whose name has spaces ([submodule "my library"]) keeps its path (review).
+    const listed = await git(["config", "-z", "-f", ".gitmodules", "--get-regexp",
+      "^submodule\\..*\\.path$"], { cwd: root });
+    for (const record of listed.split("\0")) {
+      const cut = record.indexOf("\n");
+      const path = cut < 0 ? "" : record.slice(cut + 1);
       if (path) known.add(path);
     }
   } catch {

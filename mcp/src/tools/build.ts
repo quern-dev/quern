@@ -9,6 +9,13 @@ import { syncProject, type Synced } from "../sandbox-sync.js";
 import { reportProgress, type HandlerExtra, type RunningBuild } from "./build-progress.js";
 import { strictParams, errorText } from "./helpers.js";
 
+
+/** What a failed build's answer adds when the sync ran: the checkouts it
+ * left out, which the snapshot it sent still lacks (#796 review). */
+export function skippedSuffix(synced?: Synced): string {
+  return synced?.note ? `\n\n${synced.note}` : "";
+}
+
 export function registerBuildTools(server: McpServer): void {
   server.registerTool("build_and_install", {
     description: `Build an app and install it on one or more devices: an Xcode scheme on iOS devices and simulators, or a Gradle project on Android devices and emulators.
@@ -124,12 +131,14 @@ xcodebuild; the error says so, and skip_plugin_validation=true builds anyway.`,
                                      undefined, undefined, 5000)) as { builds?: RunningBuild[] };
       return data?.builds ?? [];
     });
+    // Outside the try: a build that fails after the sync still says what the
+    // sync left out (review).
+    let synced: Synced | undefined;
     try {
       const body: Record<string, unknown> = { project_path, configuration };
       // On another machine the project is not on the server's disk, and a
       // client key may build only its own sandbox: send it to this key's git
       // sandbox there and build that (#608).
-      let synced: Synced | undefined;
       if (!project_path.startsWith("sandbox:") && await mustUpload(discoverServer())) {
         synced = await syncProject(discoverServer(), project_path);
         body.project_path = synced.project_path;
@@ -180,7 +189,7 @@ xcodebuild; the error says so, and skip_plugin_validation=true builds anyway.`,
         content: [
           {
             type: "text" as const,
-            text: errorText(e),
+            text: errorText(e) + skippedSuffix(synced),
           },
         ],
         isError: true,
