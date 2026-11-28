@@ -30,6 +30,11 @@ def _source_key(source: LogSource | str) -> str:
     return source.value if isinstance(source, LogSource) else str(source)
 
 
+
+#: How many recent evictions are kept to say who caused them (#797). Enough to
+#: name a cause with some confidence, small next to the buffer itself.
+RECENT_EVICTIONS = 5000
+
 class RingBuffer:
     """Thread-safe ring buffer for log entries with query support."""
 
@@ -67,6 +72,13 @@ class RingBuffer:
         # lost, and a signal that is always on carries no information.
         # A dozen sources by six levels bounds this at a few dozen keys.
         self._evicted_through: dict[tuple[str, LogLevel], datetime] = {}
+        # Who the most recent evictions were (#797): (source, level, process,
+        # name), the name being the sending library where there is one, else
+        # the os_log subsystem -- what `exclude_subsystems` matches. Bounded,
+        # so a truncated answer can say which one chatty subsystem is pushing
+        # everything else out, rather than only that something was.
+        self._recent_evictions: deque[tuple[str, LogLevel, str, str]] = deque(
+            maxlen=RECENT_EVICTIONS)
         # Deliberate removals, counted apart from overflow. A purge follows a
         # filter change, and every call that purges reports the count in its
         # response (`set_log_filter`, and the two logging-start calls when a
@@ -120,10 +132,32 @@ class RingBuffer:
         self._evicted += 1
         source = _source_key(entry.source)
         self._evicted_by_source[source] += 1
+        self._recent_evictions.append(
+            (source, entry.level, entry.process or "", entry.sender or entry.subsystem or ""))
         key = (source, entry.level)
         previous = self._evicted_through.get(key)
         if previous is None or entry.timestamp > previous:
             self._evicted_through[key] = entry.timestamp
+
+    def eviction_causes(
+        self,
+        sources: Iterable[LogSource] | None = None,
+        min_level: LogLevel | None = None,
+    ) -> Counter[tuple[str, str]]:
+        """How many of the most recent evictions (up to `RECENT_EVICTIONS`)
+        each (process, library-or-subsystem) caused, narrowed by `sources` and
+        `min_level` as `evicted_through` is (#797)."""
+        wanted_sources = (
+            None if sources is None else {_source_key(s) for s in sources}
+        )
+        wanted_levels = (
+            None if min_level is None else set(LogLevel.at_least(min_level))
+        )
+        return Counter(
+            (process, name) for source, level, process, name in self._recent_evictions
+            if (wanted_sources is None or source in wanted_sources)
+            and (wanted_levels is None or level in wanted_levels)
+        )
 
     def evicted_through(
         self,

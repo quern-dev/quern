@@ -85,7 +85,52 @@ def _completeness(
         at for b in buffers
         if (at := b.evicted_through(sources, min_level)) is not None
     ]
-    return {"truncated": truncated, "complete_after": max(stamps) if stamps else None}
+    return {"truncated": truncated, "complete_after": max(stamps) if stamps else None,
+            "eviction_note": eviction_note(buffers, sources, min_level) if truncated else None}
+
+
+#: Below this share, no one source is "the" cause, and naming one would send
+#: the reader to filter something that is not why their window is gone.
+_CAUSE_SHARE = 0.25
+
+
+def eviction_note(
+    buffers: list[RingBuffer],
+    sources: list[LogSource] | None,
+    min_level: LogLevel | None,
+) -> str | None:
+    """Who the recent evictions came from, and how to keep them out (#797).
+    From a real session: backboardd's CoreBrightness lines, several every
+    ~100 ms, filled the buffer and evicted its own TouchEvents lines within
+    seconds. The answer said `truncated`, rightly, and nothing about why."""
+    from collections import Counter
+
+    counts: Counter[tuple[str, str]] = Counter()
+    for b in buffers:
+        counts.update(b.eviction_causes(sources, min_level))
+    total = sum(counts.values())
+    if not total:
+        return None
+    (process, name), count = counts.most_common(1)[0]
+    share = count / total
+    who = f"{process} ({name})" if process and name else (process or name or "an unnamed source")
+    if share < _CAUSE_SHARE:
+        return (f"No one source caused the eviction: the largest share of the last {total:,} "
+                f"entries evicted is {who}, at {share:.0%}. Narrow what is captured "
+                "(set_log_filter, or a preset such as device-quiet).")
+    keep_out = (f'set_log_filter(exclude_subsystems: ["{name}"])' if name
+                else f'set_log_filter(exclude_processes: ["{process}"])')
+    # Named when the preset would have kept it out, read from the preset so the
+    # two cannot disagree.
+    from server.processing.ingestion_filter import PRESETS
+
+    device_quiet = PRESETS["device-quiet"]
+    covered = bool(name) and (name in device_quiet.exclude_subsystems
+                              or name.startswith(device_quiet.quiet_subsystems))
+    quiet = (" The device-quiet preset (start_device_logging or set_log_filter) keeps it out "
+             "too, with Apple's other framework chatter below error." if covered else "")
+    return (f"Evicted mostly by {who}: {share:.0%} of the last {total:,} entries evicted. "
+            f"To keep it out of the buffer: {keep_out}.{quiet}")
 
 
 class LogQueryResponse(Completeness):
@@ -341,6 +386,7 @@ async def query_logs(
         or (through is not None and min(e.timestamp for e in entries) > through)
     ):
         completeness["truncated"] = False
+        completeness["eviction_note"] = None
 
     note = None
     if total == 0 and source in (LogSource.SIMULATOR, None):
@@ -503,8 +549,11 @@ async def get_summary(
         # Eviction is in arrival order, so this is exact: something that
         # arrived after the cursor is gone iff the latest eviction did.
         completeness["truncated"] = any(b.last_evicted_seq > arrival_after for b in buffers)
+        completeness["eviction_note"] = (eviction_note(buffers, None, None)
+                                         if completeness["truncated"] else None)
     summary.truncated = completeness["truncated"]
     summary.complete_after = completeness["complete_after"]
+    summary.eviction_note = completeness["eviction_note"]
     if summary.truncated:
         # In the prose as well as the field. The prose is what a reader takes
         # in first, and counts presented as whole when they are not are the

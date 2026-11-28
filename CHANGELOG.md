@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A truncated log answer says what evicted it, and a device capture can be narrowed by subsystem from its first line (#797).** From real use of beta.8: debugging touch delivery on an iPhone, a capture of backboardd kept less than ~15 s of history, so its `TouchEvents` lines were gone before they could be queried. The cause was backboardd's own CoreBrightness subsystems, logging several lines every ~100 ms. The answer said `truncated`, rightly, and nothing about why.
+  - **`eviction_note`**, on `query_logs`, `tail_logs`, `get_errors` and `get_log_summary` when they're truncated, names the process and library or subsystem the recent evictions mostly came from, with its share. For example: "Evicted mostly by backboardd (CoreBrightness): 86% of the last 70 entries evicted". It gives the `set_log_filter` call that keeps it out, and says when the `device-quiet` preset would too. If no one source has a quarter of the evictions, it says so rather than blaming one.
+  - **`start_device_logging` takes `subsystems` and `exclude_subsystems`,** applied as `set_log_filter` applies them: matched against the os_log subsystem and the sending library, with a named list replacing the preset's. The answer reports `filter_applied`.
+
 ## [0.26.0-beta.8] - 2026-11-27
 
 ### Added

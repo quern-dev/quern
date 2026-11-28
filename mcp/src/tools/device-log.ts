@@ -12,7 +12,10 @@ Android: Uses adb logcat. Captures logcat output with source="logcat".
 
 Use process or match filters to limit noise. Use the preset parameter to
 apply an ingestion filter at start time (e.g. "device-quiet" to exclude
-system daemons).
+system daemons), and subsystems / exclude_subsystems to narrow it by subsystem
+from the first line: one chatty subsystem can otherwise fill the buffer and
+evict the lines you came for within seconds. A truncated log answer's
+eviction_note names what is doing that.
 
 NOTE (iOS): Does NOT capture print() — use os.Logger instead.`,
     inputSchema: strictParams({
@@ -32,14 +35,24 @@ NOTE (iOS): Does NOT capture print() — use os.Logger instead.`,
         .string()
         .optional()
         .describe("Apply an ingestion filter preset at start (e.g. 'device-quiet', which drops noisy system daemons, CoreBrightness, and every com.apple.* entry below error -- Apple's errors and faults are kept. The com.apple.* rule needs a pymobiledevice3 with syslog --format json: the response's 'format' says which is in use, with a warning when it is 'text')"),
+      subsystems: z
+        .array(z.string())
+        .optional()
+        .describe("Keep only entries from these subsystems -- each matched against the os_log subsystem and the sending library (e.g. com.apple.BackBoard). Applied as set_log_filter's: replaces a preset's list"),
+      exclude_subsystems: z
+        .array(z.string())
+        .optional()
+        .describe("Drop entries from these subsystems -- each matched against the os_log subsystem and the sending library (e.g. CoreBrightness). Replaces a preset's list, as set_log_filter does"),
     }),
-  }, async ({ udid, process, match, preset }) => {
+  }, async ({ udid, process, match, preset, subsystems, exclude_subsystems }) => {
     try {
       const body: Record<string, unknown> = {};
       if (udid) body.udid = udid;
       if (process) body.process = process;
       if (match) body.match = match;
       if (preset) body.preset = preset;
+      if (subsystems !== undefined) body.subsystems = subsystems;
+      if (exclude_subsystems !== undefined) body.exclude_subsystems = exclude_subsystems;
 
       const data = await apiRequest(
         "POST",

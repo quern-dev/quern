@@ -307,6 +307,14 @@ class Completeness(BaseModel):
             "ever evicted."
         ),
     )
+    eviction_note: str | None = Field(
+        default=None,
+        description=(
+            "Set when `truncated` is: which process and library (or subsystem) "
+            "the recent evictions mostly came from, with its share, and the "
+            "set_log_filter call that keeps it out of the buffer (#797)."
+        ),
+    )
 
 
 class LogSummaryResponse(Completeness):
@@ -3424,6 +3432,11 @@ class StartDeviceLogRequest(BaseModel):
     process: str | None = None
     match: str | None = None
     preset: str | None = None
+    #: Ingestion-filter fields applied with the capture (#797), as
+    #: set_log_filter's: each matched against the os_log subsystem and the
+    #: sending library, and a named list replaces the preset's.
+    subsystems: list[str] | None = None
+    exclude_subsystems: list[str] | None = None
 
 
 class StopDeviceLogRequest(BaseModel):
