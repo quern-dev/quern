@@ -19,6 +19,7 @@ from server.device.ios.coredevice_apps import CoreDeviceApps
 from server.device.ios.coredevice_ax import CoreDeviceAxReader
 from server.device.ios.coredevice_input import CoreDeviceInput
 from server.device.ios.devicectl import DevicectlBackend, canonical_device_id, spellings_of
+from server.device.ios.dvt_screenshot import HeldScreenshots
 from server.device.ios.hinge import HingeControl
 from server.device.ios.idb import IdbBackend
 from server.device.ios.pmd3 import Pmd3Backend
@@ -126,7 +127,9 @@ class DeviceController(DeviceControllerUI):
         #: Its app methods over the CoreDevice app service, for a Mac with no
         #: devicectl: one without Xcode (#706).
         self.coredevice_apps = CoreDeviceApps()
-        self.pmd3 = Pmd3Backend()
+        # Screenshots of a phone over a DVT channel held open, falling back to
+        # the subprocess per shot (#623).
+        self.pmd3 = Pmd3Backend(held=HeldScreenshots())
         self.usbmux = UsbmuxBackend()
         self.wda_client = WdaBackend()
         self.coredevice_ax = CoreDeviceAxReader()
