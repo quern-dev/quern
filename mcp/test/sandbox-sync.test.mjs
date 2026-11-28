@@ -274,3 +274,99 @@ test("the certificate is fetched from an IPv6 address as well as an IPv4 one or 
     srv.close();
   }
 });
+
+// #796: an untracked folder holding its own .git -- a SwiftPM checkout under
+// build/SourcePackages, say -- is a gitlink to `add -A`, like a submodule.
+
+function nestedRepo(at) {
+  mkdirSync(at, { recursive: true });
+  git(at, "init", "-q");
+  writeFileSync(join(at, "Package.swift"), "// x\n");
+  git(at, "add", "-A");
+  git(at, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "p");
+}
+
+test("a nested checkout in an untracked folder is left out and said, not called a submodule", async () => {
+  const s = setup();
+  writeFileSync(join(s.project, ".gitignore"), "");          // build/ is not ignored here
+  git(s.project, "add", "-A");
+  git(s.project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "no ignore");
+  nestedRepo(join(s.project, "build", "SourcePackages", "checkouts", "GRDB.swift"));
+  writeFileSync(join(s.project, "build", "log.txt"), "built\n");
+  const out = await syncProject(s.server, s.project);
+  assert.deepEqual(out.skipped, ["build/SourcePackages/checkouts/GRDB.swift"]);
+  assert.match(out.note, /Left out 1 nested git checkout .*GRDB\.swift.*\.gitignore/s);
+  // Not a promise that every left-out checkout comes back (review): a local
+  // path dependency does not.
+  assert.match(out.note, /\.package\(path:\).*install_app and a local app_path/s);
+  const sent = tree(s.bare);
+  assert.ok(sent.includes("src/main.swift"));
+  assert.ok(!sent.some((p) => p.startsWith("build/SourcePackages/checkouts/GRDB.swift")),
+    "the checkout was not sent");
+  const modes = git(s.bare, "ls-tree", "-r", "quern-sync");
+  assert.doesNotMatch(modes, /^160000 /m, "no gitlink was sent");
+});
+
+test("a committed submodule is still refused, and the refusal offers install_app", async () => {
+  const s = setup();
+  const sub = join(s.dir, "sub2");
+  nestedRepo(sub);
+  git(s.project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "vendor/lib");
+  git(s.project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "sub");
+  await assert.rejects(syncProject(s.server, s.project),
+    /has submodules \(vendor\/lib\).*install_app and a local app_path/s);
+  assert.throws(() => git(s.bare, "rev-parse", "--verify", "quern-sync"), "nothing was pushed");
+});
+
+test("nothing left out says nothing", async () => {
+  const s = setup();
+  const out = await syncProject(s.server, s.project);
+  assert.equal(out.skipped, undefined);
+  assert.equal(out.note, undefined);
+});
+
+test("a nested repo the project staged itself is its own, and refused like a submodule", async () => {
+  // `git add` of an embedded repo, with no .gitmodules: the project's index has
+  // the gitlink, so it is part of the project, not build output.
+  const s = setup();
+  nestedRepo(join(s.project, "vendor", "emb"));
+  execFileSync("git", ["add", "vendor/emb"], { cwd: s.project, stdio: "ignore" });
+  await assert.rejects(syncProject(s.server, s.project), /has submodules \(vendor\/emb\)/);
+});
+
+// #798 review: paths git would quote, submodule names with spaces, and a
+// build that fails after the sync.
+
+test("a nested checkout with a non-ASCII path is left out too", async () => {
+  const s = setup();
+  writeFileSync(join(s.project, ".gitignore"), "");
+  git(s.project, "add", "-A");
+  git(s.project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "no ignore");
+  nestedRepo(join(s.project, "build", "café"));
+  const out = await syncProject(s.server, s.project);
+  assert.deepEqual(out.skipped, ["build/café"]);
+  assert.doesNotMatch(git(s.bare, "ls-tree", "-r", "quern-sync"), /^160000 /m, "no gitlink was sent");
+});
+
+test("a submodule whose name has a space is still the project's", async () => {
+  const s = setup();
+  const sub = join(s.dir, "sub3");
+  nestedRepo(sub);
+  // Its gitlink and its .gitmodules entry, under a name with a space -- with
+  // the gitlink only in the working tree, .gitmodules is what names it.
+  nestedRepo(join(s.project, "vendor", "lib"));
+  writeFileSync(join(s.project, ".gitmodules"),
+    '[submodule "my library"]\n\tpath = vendor/lib\n\turl = ../sub3\n');
+  await assert.rejects(syncProject(s.server, s.project), /has submodules \(vendor\/lib\)/);
+});
+
+test("a build that fails after the sync still says what was left out", async () => {
+  const { skippedSuffix } = await import("../dist/tools/build.js");
+  const text = skippedSuffix({ project_path: "sandbox:r/quern-sync", repo: "r", commit: "c",
+    skipped: ["build/x"], note: "Left out 1 nested git checkout in folders git doesn't track (build/x)" });
+  assert.match(text, /^\n\nLeft out 1 nested git checkout/);
+  assert.equal(skippedSuffix(undefined), "");
+  // And the catch uses it: the source is the only place the call can be seen.
+  const src = readFileSync(new URL("../src/tools/build.ts", import.meta.url), "utf8");
+  assert.match(src, /text: errorText\(e\) \+ skippedSuffix\(synced\)/);
+});

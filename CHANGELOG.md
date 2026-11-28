@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`eviction_note`**, on `query_logs`, `tail_logs`, `get_errors` and `get_log_summary` when they're truncated, names the process and library or subsystem the recent evictions mostly came from, with its share. On an iPhone 11 capturing backboardd it read "Evicted mostly by backboardd (CoreBrightness): 86% of the last 2,126 entries evicted". It gives the `set_log_filter` call that keeps it out, and says when the `device-quiet` preset would too. If no one source has a quarter of the evictions, it says so rather than blaming one.
   - **`start_device_logging` takes `subsystems` and `exclude_subsystems`,** applied as `set_log_filter` applies them: matched against the os_log subsystem and the sending library, with a named list replacing the preset's. The answer reports `filter_applied`. On the same phone, `exclude_subsystems: ["CoreBrightness"]` cut backboardd's intake from about 80 lines a second to about 23.
 
+### Fixed
+- **A remote build no longer calls SwiftPM checkouts submodules (#796).** From real use of beta.8: `build_and_install` against a remote quern refused an iOS project "with submodules" that had none. The paths were Swift Package Manager checkouts in an untracked `build/SourcePackages/`, each with its own `.git`, which the sync's `git add -A` records with the same mode as a submodule.
+  - **Real submodules are still refused:** a gitlink committed, staged, or named in `.gitmodules`.
+  - **Any other nested checkout is left out of the sync and named,** in the answer and in `synced.skipped`, with a hint to put its folder in `.gitignore`. `xcodebuild` resolves packages again on the server.
+  - **Every refusal now offers the easy route:** build here and install on the remote device with `install_app` and a local `app_path`, which uploads the bundle.
+
 ## [0.26.0-beta.8] - 2026-11-27
 
 ### Added
