@@ -228,7 +228,7 @@ It opens session NAME (or, on the server's own Mac, takes over one of yours in i
 | `list_log_sources` | GET | `/api/v1/logs/sources` | Active log source adapters, and what each log buffer holds and has evicted |
 | `start_simulator_logging` | POST | `/api/v1/device/logging/start` | Start simulator log capture. 409, with simctl's reason, when the stream exits as it starts -- a simulator that is not booted, a filter simctl rejects |
 | `stop_simulator_logging` | POST | `/api/v1/device/logging/stop` | Stop simulator log capture |
-| `start_device_logging` | POST | `/api/v1/device/logging/device/start` | Start physical device log capture |
+| `start_device_logging` | POST | `/api/v1/device/logging/device/start` | Start physical device log capture. `preset`, `subsystems` and `exclude_subsystems` apply an ingestion filter at start, as `set_log_filter` would (a named list replaces the preset's), and the answer reports `filter_applied` and `purged` (#797) |
 | `stop_device_logging` | POST | `/api/v1/device/logging/device/stop` | Stop physical device log capture |
 | `start_oslog_streaming` | POST | `/api/v1/logs/oslog/start` | Start streaming the host Mac's unified log |
 | `stop_oslog_streaming` | POST | `/api/v1/logs/oslog/stop` | Stop host oslog streaming |
@@ -244,6 +244,7 @@ a tail (`tail_logs`, or `query_logs` with `tail`) it means something narrower:
 the entries returned really are the newest N, though older ones may have been
 evicted. Entries removed by a filter change are not evictions; the call that
 changed the filter reports them as `purged`.
+A truncated answer also carries `eviction_note` (#797): which process and library, or subsystem, the recent evictions mostly came from, with its share, and the `set_log_filter` call that keeps it out. That call is written whole: the scope those entries met (`source` or `device_id`) and that scope's current fields, with the cause added, because `set_log_filter` replaces its scope's config and an unscoped call would be outranked by a source's own. When no one source has a quarter of them, it says so instead of naming one. When none of the recent evictions match the query, or none are the caller's to see, it says the cause cannot be named. A blind caller is told only of evictions from its own devices.
 `complete_after` is the time after which nothing has been evicted. The check is
 narrowed by the query's `source` and `level`, so shed debug lines do not flag a
 search for errors. `get_trace` reports the same thing as

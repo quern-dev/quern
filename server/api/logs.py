@@ -39,7 +39,7 @@ from server.storage.arrival import (
     parse_any_cursor,
 )
 from server.storage.fanout import DropNotice, Missed
-from server.storage.ring_buffer import RingBuffer
+from server.storage.ring_buffer import RECENT_EVICTIONS, RingBuffer
 
 router = APIRouter(prefix="/api/v1/logs", tags=["logs"])
 
@@ -64,12 +64,18 @@ def _get_buffers(request: Request, source: LogSource | None) -> list[RingBuffer]
     ]
 
 
+def _filters(request: Request) -> IngestionFilter | None:
+    """The ingestion filter, for the call an eviction note suggests."""
+    return getattr(request.app.state, "ingestion_filter", None)
+
+
 def _completeness(
     buffers: list[RingBuffer],
     since: datetime | None,
     *,
     source: LogSource | None = None,
     min_level: LogLevel | None = None,
+    filters: IngestionFilter | None = None,
 ) -> dict[str, Any]:
     """`truncated` and `complete_after` for an answer drawn from `buffers`.
 
@@ -85,7 +91,108 @@ def _completeness(
         at for b in buffers
         if (at := b.evicted_through(sources, min_level)) is not None
     ]
-    return {"truncated": truncated, "complete_after": max(stamps) if stamps else None}
+    return {"truncated": truncated, "complete_after": max(stamps) if stamps else None,
+            "eviction_note": (eviction_note(buffers, sources, min_level, filters=filters)
+                              if truncated else None)}
+
+
+#: Below this share, no one source is "the" cause, and naming one would send
+#: the reader to filter something that is not why their window is gone.
+_CAUSE_SHARE = 0.25
+
+
+def eviction_note(
+    buffers: list[RingBuffer],
+    sources: list[LogSource] | None,
+    min_level: LogLevel | None,
+    *,
+    filters: IngestionFilter | None = None,
+) -> str:
+    """Who the recent evictions came from, and how to keep them out (#797).
+    From a real session: backboardd's CoreBrightness lines, several every
+    ~100 ms, filled the buffer and evicted its own TouchEvents lines within
+    seconds. The answer said `truncated`, rightly, and nothing about why.
+
+    Called only for an answer that is truncated, so it always says something:
+    an empty note beside `truncated` reads as "no idea", which is not what
+    happened."""
+    from collections import Counter
+
+    view = visibility.data_view()
+    visible = None if view.everything else (lambda e: visibility.entry_visible(view, e))
+    causes: Counter[tuple[str, str, str, str]] = Counter()
+    for b in buffers:
+        causes.update(b.eviction_causes(sources, min_level, visible))
+    total = sum(causes.values())
+    if not total:
+        # The record holds only the most recent evictions. What this answer
+        # lost went earlier -- an error, say, behind thousands of debug lines
+        # since -- or belongs to devices the caller may not see.
+        return ("Entries this answer covers were evicted, but none of the most recent "
+                f"evictions (quern keeps the last {RECENT_EVICTIONS:,}) "
+                + ("is one this caller may see" if visible else "matches this query")
+                + ", so the cause cannot be named.")
+    by_cause: Counter[tuple[str, str]] = Counter()
+    for (_, _, process, name), count in causes.items():
+        by_cause[(process, name)] += count
+    (process, name), count = by_cause.most_common(1)[0]
+    share = count / total
+    if share < _CAUSE_SHARE:
+        # Unnamed: naming the largest would send the reader to filter
+        # something that is not why their window is gone (review).
+        return (f"No one source caused the eviction: the largest single source accounts for "
+                f"{share:.0%} of the last {total:,} entries evicted. Narrow what is captured "
+                "(set_log_filter, or a preset such as device-quiet).")
+    who = f"{process} ({name})" if process and name else (process or name or "an unnamed source")
+    # Where most of the cause's evictions came from: the filter to change is
+    # the one those entries met.
+    (source, device_id), _ = Counter({
+        (src, dev): n for (src, dev, p, nm), n in causes.items() if (p, nm) == (process, name)
+    }).most_common(1)[0]
+    return (f"Evicted mostly by {who}: {share:.0%} of the last {total:,} entries evicted. "
+            + _keep_out(process, name, source, device_id, filters))
+
+
+def _keep_out(process: str, name: str, source: str, device_id: str,
+              filters: IngestionFilter | None) -> str:
+    """The set_log_filter call that keeps the cause out, written whole.
+
+    set_log_filter replaces the config at its scope, every field at once, so
+    a call naming only the new exclude would drop whatever the capture had --
+    a preset applied at start, say -- and one without a scope sets the global
+    config, which a source's own config outranks: it would do nothing at all
+    (review). So the call carries the scope the entries met and that scope's
+    current fields, with the cause added."""
+    from server.processing.ingestion_filter import PRESETS, FilterConfig
+
+    try:
+        log_source = LogSource(source)
+    except ValueError:
+        log_source = None
+    current = (filters.config_for(source=log_source, device_id=device_id)
+               if filters is not None and log_source is not None else FilterConfig())
+    device_scoped = filters is not None and filters.has_device_config(device_id)
+    fields = current.to_dict()
+    key, value = ("exclude_subsystems", name) if name else ("exclude_processes", process)
+    fields[key] = sorted({*fields.get(key, []), value})
+    scope = ({"device_id": device_id} if device_scoped
+             else {"source": source} if log_source is not None else {})
+    args = ", ".join(f"{k}: {json.dumps(v)}" for k, v in {**scope, **fields}.items())
+    out = f"To keep it out of the buffer: set_log_filter({args})."
+    # The preset, when the capture is not already using it, and only for what
+    # it really does: an exclude keeps every level out, a quiet rule only the
+    # lines below its level. Read from the preset so the two cannot disagree.
+    quiet = PRESETS["device-quiet"]
+    if current.quiet_subsystems == quiet.quiet_subsystems:
+        return out
+    if (name and name in quiet.exclude_subsystems) or (
+            not name and process in quiet.exclude_processes):
+        return (out + " The device-quiet preset keeps it out too, with Apple's other "
+                "framework chatter below error.")
+    if name and name.startswith(quiet.quiet_subsystems):
+        return (out + " The device-quiet preset keeps out its lines below "
+                f"{quiet.quiet_level.value}, with Apple's other framework chatter.")
+    return out
 
 
 class LogQueryResponse(Completeness):
@@ -322,7 +429,8 @@ async def query_logs(
 
     entries.reverse()
 
-    completeness = _completeness(buffers, since, source=source, min_level=level)
+    completeness = _completeness(buffers, since, source=source, min_level=level,
+                                 filters=_filters(request))
     # A tail asks for the newest N, not for a window, so older entries being
     # gone does not make it incomplete. Without this, `tail_logs` on any busy
     # server would say "truncated" on every call, and a flag that is always
@@ -341,6 +449,7 @@ async def query_logs(
         or (through is not None and min(e.timestamp for e in entries) > through)
     ):
         completeness["truncated"] = False
+        completeness["eviction_note"] = None
 
     note = None
     if total == 0 and source in (LogSource.SIMULATOR, None):
@@ -498,13 +607,17 @@ async def get_summary(
         summary.note = await _gap_note(request, process, level=None, device_id=None, view=view)
     summary.cursor = make_arrival_cursor(clock, upto)
     summary.cursor_reset = cursor_reset
-    completeness = _completeness(buffers, covers_since)
+    filters = _filters(request)
+    completeness = _completeness(buffers, covers_since, filters=filters)
     if arrival_after is not None:
         # Eviction is in arrival order, so this is exact: something that
         # arrived after the cursor is gone iff the latest eviction did.
         completeness["truncated"] = any(b.last_evicted_seq > arrival_after for b in buffers)
+        completeness["eviction_note"] = (eviction_note(buffers, None, None, filters=filters)
+                                         if completeness["truncated"] else None)
     summary.truncated = completeness["truncated"]
     summary.complete_after = completeness["complete_after"]
+    summary.eviction_note = completeness["eviction_note"]
     if summary.truncated:
         # In the prose as well as the field. The prose is what a reader takes
         # in first, and counts presented as whole when they are not are the
@@ -571,7 +684,7 @@ async def get_errors(
         total=total,
         # Error-level evictions only: a busy buffer sheds debug lines all the
         # time, and that loses no errors.
-        **_completeness(buffers, since, min_level=LogLevel.ERROR),
+        **_completeness(buffers, since, min_level=LogLevel.ERROR, filters=_filters(request)),
     ), include_raw)
 
 
@@ -697,6 +810,11 @@ async def set_filter(request: Request, filter_req: FilterRequest) -> dict:
             registries.append(request.app.state.sim_log_adapters)
         for registry in registries:
             for udid, adapter in list(registry.items()):
+                # A device-scoped filter is that device's alone: restarting
+                # every capture narrowed the other devices' to its process
+                # too (review).
+                if filter_req.device_id and udid != filter_req.device_id:
+                    continue
                 # Under the same per-device lock as start and stop: unlocked, a
                 # stop arriving mid-restart deregistered the adapter this had
                 # just restarted, leaving a capture nothing could stop.

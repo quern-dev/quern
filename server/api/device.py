@@ -1531,17 +1531,23 @@ async def _start_device_logging(
 
     # Apply ingestion filter preset if requested
     preset_applied = None
+    filter_applied = None
     purged = 0
-    if body.preset:
+    named = {k: v for k, v in (("subsystems", body.subsystems),
+                               ("exclude_subsystems", body.exclude_subsystems)) if v is not None}
+    if body.preset or named:
         from server.processing.ingestion_filter import PRESETS, build_config
 
-        if body.preset not in PRESETS:
+        if body.preset and body.preset not in PRESETS:
             raise HTTPException(
                 status_code=422,
                 detail=f"Unknown preset: {body.preset!r}. Available: {sorted(PRESETS)}",
             )
         ingestion_filter = request.app.state.ingestion_filter
-        config = build_config(preset=body.preset)
+        # Subsystems named at start (#797), so a capture is narrow from its
+        # first line rather than after the chatter has already evicted the
+        # lines that matter. Applied as set_log_filter applies them.
+        config = build_config(preset=body.preset, **named)
         from server.models import LogSource
         ingestion_filter.update_filter(config, source=LogSource.DEVICE)
         buffer = request.app.state.ring_buffer
@@ -1551,6 +1557,7 @@ async def _start_device_logging(
         # them. The call that did it is the only place that can say so.
         purged = await buffer.purge(lambda e: ingestion_filter.should_admit(e))
         preset_applied = body.preset
+        filter_applied = {k: sorted(v) for k, v in named.items()} or None
 
     result = {
         "status": "started", "udid": udid,
@@ -1558,6 +1565,8 @@ async def _start_device_logging(
         "preset_applied": preset_applied,
         "purged": purged,
     }
+    if filter_applied:
+        result["filter_applied"] = filter_applied
     # iOS only -- the same path starts Android's logcat, which has one form.
     # json: lines carry the os_log subsystem. text: only the library, and
     # subsystem rules -- device-quiet's com.apple.* -- match nothing.
