@@ -296,6 +296,9 @@ test("a nested checkout in an untracked folder is left out and said, not called 
   const out = await syncProject(s.server, s.project);
   assert.deepEqual(out.skipped, ["build/SourcePackages/checkouts/GRDB.swift"]);
   assert.match(out.note, /Left out 1 nested git checkout .*GRDB\.swift.*\.gitignore/s);
+  // Not a promise that every left-out checkout comes back (review): a local
+  // path dependency does not.
+  assert.match(out.note, /\.package\(path:\).*install_app and a local app_path/s);
   const sent = tree(s.bare);
   assert.ok(sent.includes("src/main.swift"));
   assert.ok(!sent.some((p) => p.startsWith("build/SourcePackages/checkouts/GRDB.swift")),

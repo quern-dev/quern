@@ -273,9 +273,11 @@ export function nestedOnly(staged: string, submodules: Set<string>): string[] {
 export function skippedNote(skipped: string[]): string {
   const shown = skipped.slice(0, 5).join(", ") + (skipped.length > 5 ? `, and ${skipped.length - 5} more` : "");
   return `Left out ${skipped.length} nested git checkout${skipped.length === 1 ? "" : "s"} in ` +
-    `folders git doesn't track (${shown}): they aren't part of the project, and xcodebuild ` +
-    "resolves packages again on the server. Add the folder that holds them to .gitignore to " +
-    "keep it, and the rest of that folder, out of what is sent.";
+    `folders git doesn't track (${shown}). Package checkouts that xcodebuild resolves (SwiftPM's ` +
+    "under build/SourcePackages) are fetched again on the server; one the project builds from " +
+    "by local path (.package(path:), or a vendored copy) is not there, so for that case build it " +
+    "here and install it with install_app and a local app_path. Add the folder that holds them " +
+    "to .gitignore to keep it, and the rest of that folder, out of what is sent.";
 }
 
 /** Why the server refused a push to `remote`, in its own words, or undefined.
