@@ -14,6 +14,7 @@ import asyncio
 from collections import Counter, deque
 from collections.abc import Callable, Iterable
 from datetime import datetime
+from typing import NamedTuple
 
 from server.models import LogEntry, LogLevel, LogQueryParams, LogSource
 from server.storage.arrival import ArrivalClock
@@ -29,6 +30,25 @@ def _source_key(source: LogSource | str) -> str:
     """
     return source.value if isinstance(source, LogSource) else str(source)
 
+
+
+#: How many recent evictions are kept to say who caused them (#797). Enough to
+#: name a cause with some confidence, small next to the buffer itself.
+RECENT_EVICTIONS = 5000
+
+
+class Eviction(NamedTuple):
+    """What is kept of an evicted entry: enough to name its cause, and to
+    judge, as the entry itself would be judged, who may be told of it."""
+
+    source: str
+    level: LogLevel
+    process: str
+    name: str
+    device_id: str
+    udid: str
+    session: str
+    timestamp: datetime
 
 class RingBuffer:
     """Thread-safe ring buffer for log entries with query support."""
@@ -67,6 +87,12 @@ class RingBuffer:
         # lost, and a signal that is always on carries no information.
         # A dozen sources by six levels bounds this at a few dozen keys.
         self._evicted_through: dict[tuple[str, LogLevel], datetime] = {}
+        # Who the most recent evictions were (#797): (source, level, process,
+        # name), the name being the sending library where there is one, else
+        # the os_log subsystem -- what `exclude_subsystems` matches. Bounded,
+        # so a truncated answer can say which one chatty subsystem is pushing
+        # everything else out, rather than only that something was.
+        self._recent_evictions: deque[Eviction] = deque(maxlen=RECENT_EVICTIONS)
         # Deliberate removals, counted apart from overflow. A purge follows a
         # filter change, and every call that purges reports the count in its
         # response (`set_log_filter`, and the two logging-start calls when a
@@ -120,10 +146,37 @@ class RingBuffer:
         self._evicted += 1
         source = _source_key(entry.source)
         self._evicted_by_source[source] += 1
+        self._recent_evictions.append(Eviction(
+            source, entry.level, entry.process or "", entry.sender or entry.subsystem or "",
+            entry.device_id or "", entry.udid or "", entry.session or "", entry.timestamp))
         key = (source, entry.level)
         previous = self._evicted_through.get(key)
         if previous is None or entry.timestamp > previous:
             self._evicted_through[key] = entry.timestamp
+
+    def eviction_causes(
+        self,
+        sources: Iterable[LogSource] | None = None,
+        min_level: LogLevel | None = None,
+        visible: Callable[[Eviction], bool] | None = None,
+    ) -> Counter[tuple[str, str, str, str]]:
+        """How many of the most recent evictions (up to `RECENT_EVICTIONS`)
+        each (source, device, process, library-or-subsystem) caused, narrowed
+        by `sources` and `min_level` as `evicted_through` is (#797), and to
+        what `visible` lets the caller see: a blind caller is not told another
+        device's process names by way of what it evicted (review)."""
+        wanted_sources = (
+            None if sources is None else {_source_key(s) for s in sources}
+        )
+        wanted_levels = (
+            None if min_level is None else set(LogLevel.at_least(min_level))
+        )
+        return Counter(
+            (e.source, e.device_id, e.process, e.name) for e in self._recent_evictions
+            if (wanted_sources is None or e.source in wanted_sources)
+            and (wanted_levels is None or e.level in wanted_levels)
+            and (visible is None or visible(e))
+        )
 
     def evicted_through(
         self,

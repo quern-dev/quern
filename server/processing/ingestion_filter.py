@@ -209,6 +209,10 @@ class IngestionFilter:
             return self._device_configs[device_id]
         return self._source_configs.get(source, self._global_config)
 
+    def has_device_config(self, device_id: str) -> bool:
+        """Whether `device_id` has a config of its own, outranking its source's."""
+        return bool(device_id) and device_id in self._device_configs
+
     def _resolve_config(self, entry: LogEntry) -> FilterConfig:
         """Return the most specific config: device > source > global."""
         if entry.device_id and entry.device_id in self._device_configs:
