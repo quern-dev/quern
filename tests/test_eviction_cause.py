@@ -96,6 +96,7 @@ class TestTheNoteNamesTheCause:
         assert data["truncated"] is True
         assert data["eviction_note"].startswith("No one source caused the eviction")
         assert "exclude_" not in data["eviction_note"]
+        assert "proc" not in data["eviction_note"]          # none of them is named
 
     async def test_a_line_with_no_library_or_subsystem_suggests_its_process(self, app):
         buf = app.state.ring_buffer

@@ -137,11 +137,13 @@ def eviction_note(
         by_cause[(process, name)] += count
     (process, name), count = by_cause.most_common(1)[0]
     share = count / total
-    who = f"{process} ({name})" if process and name else (process or name or "an unnamed source")
     if share < _CAUSE_SHARE:
-        return (f"No one source caused the eviction: the largest share of the last {total:,} "
-                f"entries evicted is {who}, at {share:.0%}. Narrow what is captured "
+        # Unnamed: naming the largest would send the reader to filter
+        # something that is not why their window is gone (review).
+        return (f"No one source caused the eviction: the largest single source accounts for "
+                f"{share:.0%} of the last {total:,} entries evicted. Narrow what is captured "
                 "(set_log_filter, or a preset such as device-quiet).")
+    who = f"{process} ({name})" if process and name else (process or name or "an unnamed source")
     # Where most of the cause's evictions came from: the filter to change is
     # the one those entries met.
     (source, device_id), _ = Counter({
