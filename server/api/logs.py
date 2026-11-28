@@ -808,6 +808,11 @@ async def set_filter(request: Request, filter_req: FilterRequest) -> dict:
             registries.append(request.app.state.sim_log_adapters)
         for registry in registries:
             for udid, adapter in list(registry.items()):
+                # A device-scoped filter is that device's alone: restarting
+                # every capture narrowed the other devices' to its process
+                # too (review).
+                if filter_req.device_id and udid != filter_req.device_id:
+                    continue
                 # Under the same per-device lock as start and stop: unlocked, a
                 # stop arriving mid-restart deregistered the adapter this had
                 # just restarted, leaving a capture nothing could stop.

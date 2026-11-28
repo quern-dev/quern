@@ -625,6 +625,33 @@ async def test_a_filter_whose_capture_restarts_is_applied(app):
 
 
 
+async def test_a_device_scoped_filter_restarts_only_that_devices_capture(app):
+    """Every capture was restarted with the device's process filter, narrowing
+    the other devices' captures to it as well (review of #799)."""
+    from server.processing.ingestion_filter import IngestionFilter
+
+    seen: list[str] = []
+
+    class _Tracked(_Capture):
+        def __init__(self, udid):
+            super().__init__(restarts=True)
+            self.adapter_id = f"devlog-{udid}"
+            self.udid = udid
+
+        async def reconfigure(self, process_filter=None):
+            seen.append(self.udid)
+
+    app.state.ingestion_filter = IngestionFilter()
+    app.state.device_log_adapters.update({"PHONE-A": _Tracked("PHONE-A"),
+                                          "PHONE-B": _Tracked("PHONE-B")})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/api/v1/logs/filter", headers=HEADERS,
+                                 json={"process": "App", "device_id": "PHONE-A"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["adapter_restarted"] is True
+    assert seen == ["PHONE-A"]
+
+
 async def test_a_restart_that_raises_is_reported_not_a_500(app):
     """A start can raise before its own handling; that is this capture's
     failure, reported with the rest, not the whole request failing."""
