@@ -40,7 +40,17 @@ export interface Synced {
   project_path: string;
   repo: string;
   commit: string;
+  /** Nested git checkouts in folders git doesn't track -- SwiftPM, CocoaPods or
+   * Carthage checkouts, vendored clones -- left out of what was sent (#796). */
+  skipped?: string[];
+  /** Says what was left out and why, when anything was. */
+  note?: string;
 }
+
+/** What every refusal suggests besides building on the server's disk: the
+ * route most projects can take without changing anything (#796). */
+const BUILD_HERE = "or build it here and install it on the remote device with install_app " +
+  "and a local app_path, which uploads the .app, .ipa or .apk";
 
 function git(args: string[], opts: { cwd?: string; env?: Record<string, string> } = {}):
     Promise<string> {
@@ -153,17 +163,29 @@ export async function syncProject(server: Server, projectPath: string): Promise<
       parent = undefined;     // an unborn branch: nothing to start from
     }
     await git(["add", "-A"], { cwd: root, env });
-    const staged = await git(["ls-files", "-s"], { cwd: root, env });
+    // `add -A` records an untracked folder holding its own .git as a gitlink,
+    // the same mode a submodule has. Only a gitlink the project itself has --
+    // committed, staged, or named in .gitmodules -- is a submodule. The rest
+    // are checkouts inside build output or caches, and are left out (#796).
+    // -z throughout: without it git quotes a path with non-ASCII characters,
+    // and the quoted form names nothing to `update-index` (review).
+    const skipped = nestedOnly(await git(["ls-files", "-s", "-z"], { cwd: root, env }),
+      await projectSubmodules(root, parent));
+    for (const nested of skipped) {
+      // Out of our index only; `rm --cached` refuses an entry staged unlike HEAD.
+      await git(["update-index", "--force-remove", "--", nested], { cwd: root, env });
+    }
+    const staged = await git(["ls-files", "-s", "-z"], { cwd: root, env });
     refuseWhatCannotBeSent(staged);
     // LFS: a .gitattributes in the snapshot that sends files through the lfs
     // filter means the push would carry only pointers.
-    for (const line of staged.split("\n")) {
+    for (const line of records(staged)) {
       const [meta, file] = line.split("\t");
       if (!file || !/(^|\/)\.gitattributes$/.test(file)) continue;
       const blob = meta.split(" ")[1];
       if (/filter=lfs/.test(await git(["cat-file", "-p", blob], { cwd: root }))) {
         throw new Error(`this project uses Git LFS (${file}), whose files a push to a remote ` +
-          "quern's sandbox would not carry: build it on the server's own disk instead");
+          `quern's sandbox would not carry: build it on the server's own disk instead, ${BUILD_HERE}`);
       }
     }
     const tree = await git(["write-tree"], { cwd: root, env });
@@ -189,7 +211,7 @@ export async function syncProject(server: Server, projectPath: string): Promise<
     await confirmCheckout(server, repo, commit);
     const inRepo = relative(root, path).split(/[\\/]/).filter(Boolean).join("/");
     return { project_path: `sandbox:${repo}/${SYNC_BRANCH}${inRepo ? `/${inRepo}` : ""}`,
-             repo, commit };
+             repo, commit, ...(skipped.length ? { skipped, note: skippedNote(skipped) } : {}) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -199,12 +221,63 @@ export async function syncProject(server: Server, projectPath: string): Promise<
  * submodules, which it does not fetch, and LFS pointers, whose objects a plain
  * push does not carry. `ls-files -s` lists mode 160000 for a submodule. */
 export function refuseWhatCannotBeSent(staged: string): void {
-  const submodules = staged.split("\n").filter((l) => l.startsWith("160000 "))
-    .map((l) => l.split("\t")[1]);
+  const submodules = gitlinks(staged);
   if (submodules.length) {
     throw new Error(`this project has submodules (${submodules.slice(0, 5).join(", ")}), which ` +
-      "a remote quern's sandbox does not fetch: build it on the server's own disk instead");
+      `a remote quern's sandbox does not fetch: build it on the server's own disk instead, ${BUILD_HERE}`);
   }
+}
+
+/** `ls-files -s` / `ls-tree` records, NUL-separated (-z) or by line. */
+function records(listing: string): string[] {
+  return listing.split(/\0|\n/).filter(Boolean);
+}
+
+/** The paths a listing gives as gitlinks (mode 160000), literally. */
+function gitlinks(staged: string): string[] {
+  return records(staged).filter((l) => l.startsWith("160000 ")).map((l) => l.slice(l.indexOf("\t") + 1));
+}
+
+/** The submodules the project itself has: gitlinks committed in HEAD or staged
+ * in its real index, and paths .gitmodules names. */
+export async function projectSubmodules(root: string, head: string | undefined): Promise<Set<string>> {
+  const known = new Set<string>(gitlinks(await git(["ls-files", "-s", "-z"], { cwd: root })));
+  if (head) {
+    for (const path of gitlinks(await git(["ls-tree", "-r", "-z", head], { cwd: root }))) {
+      known.add(path);
+    }
+  }
+  try {
+    // -z: each record is the key, a newline, then the value -- so a submodule
+    // whose name has spaces ([submodule "my library"]) keeps its path (review).
+    const listed = await git(["config", "-z", "-f", ".gitmodules", "--get-regexp",
+      "^submodule\\..*\\.path$"], { cwd: root });
+    for (const record of listed.split("\0")) {
+      const cut = record.indexOf("\n");
+      const path = cut < 0 ? "" : record.slice(cut + 1);
+      if (path) known.add(path);
+    }
+  } catch {
+    // No .gitmodules, or none that names a path.
+  }
+  return known;
+}
+
+/** Gitlinks in the snapshot that are not the project's submodules: nested
+ * checkouts that only `add -A` of an untracked folder put there. */
+export function nestedOnly(staged: string, submodules: Set<string>): string[] {
+  return gitlinks(staged).filter((path) => !submodules.has(path));
+}
+
+/** What an answer says about the nested checkouts left out. */
+export function skippedNote(skipped: string[]): string {
+  const shown = skipped.slice(0, 5).join(", ") + (skipped.length > 5 ? `, and ${skipped.length - 5} more` : "");
+  return `Left out ${skipped.length} nested git checkout${skipped.length === 1 ? "" : "s"} in ` +
+    `folders git doesn't track (${shown}). Package checkouts that xcodebuild resolves (SwiftPM's ` +
+    "under build/SourcePackages) are fetched again on the server; one the project builds from " +
+    "by local path (.package(path:), or a vendored copy) is not there, so for that case build it " +
+    "here and install it with install_app and a local app_path. Add the folder that holds them " +
+    "to .gitignore to keep it, and the rest of that folder, out of what is sent.";
 }
 
 /** Why the server refused a push to `remote`, in its own words, or undefined.
