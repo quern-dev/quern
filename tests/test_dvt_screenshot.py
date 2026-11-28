@@ -26,6 +26,10 @@ class _Phone:
     def __init__(self, answers=None, fail_on=None):
         self.answers = list(answers or [PNG] * 20)
         self.fail_on = fail_on          # "connect", "dvt" or "channel"
+        #: When set, rsd.close waits for it: a close still under way.
+        self.close_gate: asyncio.Event | None = None
+        #: Seconds each exit of the channel and the provider takes.
+        self.exit_delay = 0.0
         self.rsds: list = []
         self.dvts: list = []
         self.shots: list = []
@@ -41,6 +45,8 @@ class _Phone:
                     raise ConnectionRefusedError("no listener")
 
             async def close(self):
+                if phone.close_gate is not None:
+                    await phone.close_gate.wait()
                 self.closed = True
 
         class Dvt:
@@ -55,6 +61,7 @@ class _Phone:
                 return self
 
             async def __aexit__(self, *a):
+                await asyncio.sleep(phone.exit_delay)
                 self.exited = True
 
         class Shot:
@@ -69,6 +76,7 @@ class _Phone:
                 return self
 
             async def __aexit__(self, *a):
+                await asyncio.sleep(phone.exit_delay)
                 self.exited = True
 
             async def get_screenshot(self):
@@ -188,6 +196,62 @@ class TestHeldChannel:
         with pytest.raises(asyncio.CancelledError):
             await task
         assert phone.rsds[0].closed and not held.held(PHONE)
+
+    async def _cancel_while_closing(self, held, phone):
+        """Start a shot that fails, cancel it while its cleanup waits on
+        rsd.close, then let the close finish."""
+        phone.close_gate = asyncio.Event()
+        task = asyncio.ensure_future(held.capture(PHONE))
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if phone.rsds and (phone.dvts and (phone.dvts[0].exited or phone.fail_on)):
+                break
+        task.cancel()
+        with pytest.raises((asyncio.CancelledError, HeldShotUnavailable)):
+            await task
+        assert not phone.rsds[0].closed           # still under way when cancelled
+        phone.close_gate.set()
+        await held.close()                        # waits for the cleanup task
+        return phone.rsds[0].closed
+
+    async def test_a_failed_shots_cleanup_survives_the_caller_cancelling(self):
+        # CodeRabbit on #800: awaited in the caller, a cancel mid-close skipped
+        # rsd.close, and the channel, already out of _channels, was closed by
+        # nothing -- a Wi-Fi phone's tunnel lease never given back.
+        phone = _Phone(answers=[OSError("channel died")])
+        held, _ = _held(phone)
+        assert await self._cancel_while_closing(held, phone)
+
+    async def test_a_failed_opens_cleanup_survives_the_caller_cancelling(self):
+        phone = _Phone(fail_on="channel")
+        held, _ = _held(phone)
+        assert await self._cancel_while_closing(held, phone)
+
+    async def test_shutdown_is_bounded_however_long_a_close_takes(self, monkeypatch):
+        monkeypatch.setattr(dvt_screenshot, "CLOSE_S", 30.0)
+        monkeypatch.setattr(dvt_screenshot, "CLOSE_ALL_S", 0.2)
+        phone = _Phone()
+        held, _ = _held(phone)
+        await held.capture(PHONE)
+        phone.exit_delay = 10.0                   # a phone that never answers its close
+        start = asyncio.get_running_loop().time()
+        await held.close()
+        assert asyncio.get_running_loop().time() - start < 1.0
+        assert not held.held(PHONE)
+
+    async def test_shutdown_closes_every_phone_at_once(self, monkeypatch):
+        # One at a time, three phones at three slow steps each overran the
+        # 5 s quern stop allows (CodeRabbit on #800).
+        monkeypatch.setattr(dvt_screenshot, "CLOSE_ALL_S", 5.0)
+        phone = _Phone()
+        held, _ = _held(phone)
+        for udid in ("A", "B", "C"):
+            await held.capture(udid)
+        phone.exit_delay = 0.2                    # 0.4 s a phone: channel then provider
+        start = asyncio.get_running_loop().time()
+        await held.close()
+        assert asyncio.get_running_loop().time() - start < 0.9   # not 1.2 s
+        assert all(r.closed for r in phone.rsds) and len(phone.rsds) == 3
 
     async def test_an_idle_channel_is_closed(self, monkeypatch):
         monkeypatch.setattr(dvt_screenshot, "IDLE_CLOSE_S", 0.08)

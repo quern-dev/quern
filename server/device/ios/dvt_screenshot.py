@@ -47,6 +47,10 @@ OPEN_S = 5.0
 SHOT_S = 10.0
 #: Each step of closing one.
 CLOSE_S = 2.0
+#: Every channel's close together, at shutdown. `quern stop` gives the server
+#: 5 s in all, and the native tunnels and adapters close after these
+#: (CodeRabbit on #800).
+CLOSE_ALL_S = 2.5
 
 
 class HeldShotUnavailable(Exception):
@@ -119,17 +123,17 @@ class HeldScreenshots:
                 except asyncio.CancelledError:
                     # A shot abandoned halfway leaves the channel in an unknown
                     # state: closed, so the next shot does not read its answer.
-                    await asyncio.shield(self._drop(udid, channel))
+                    await self._cleanup(self._drop(udid, channel))
                     raise
                 except Exception as e:  # noqa: BLE001 -- pymobiledevice3 raises its own kinds
-                    await self._drop(udid, channel)
+                    await self._cleanup(self._drop(udid, channel))
                     raise HeldShotUnavailable(f"the held channel failed: {e!r}") from e
                 finally:
                     channel.last_used = time.monotonic()
                 if not isinstance(png, (bytes, bytearray)) or not png:
                     # An empty answer is not a screenshot; the subprocess path
                     # gets the chance to say why rather than this returning it.
-                    await self._drop(udid, channel)
+                    await self._cleanup(self._drop(udid, channel))
                     raise HeldShotUnavailable("the held channel answered with no image")
                 return bytes(png)
 
@@ -166,10 +170,10 @@ class HeldScreenshots:
             await asyncio.wait_for(shot.__aenter__(), OPEN_S)
         except asyncio.CancelledError:
             # Half open and not registered: nothing else would close it.
-            await asyncio.shield(self._close_partial(rsd, dvt, shot))
+            await self._cleanup(self._close_partial(rsd, dvt, shot))
             raise
         except Exception as e:  # noqa: BLE001 -- pymobiledevice3 raises its own kinds
-            await self._close_partial(rsd, dvt, shot)
+            await self._cleanup(self._close_partial(rsd, dvt, shot))
             raise HeldShotUnavailable(
                 f"the DVT screenshot channel could not be opened: {e!r}") from e
         logger.info("[dvt-screenshot] holding a screenshot channel to %s", udid[:8])
@@ -184,6 +188,20 @@ class HeldScreenshots:
         if dvt is not None:
             await _bounded(lambda: dvt.__aexit__(None, None, None))
         await _bounded(rsd.close)
+
+    async def _cleanup(self, close: Any) -> None:
+        """Run a close as a task of its own: shielded from the caller, and in
+        `_closing` until it ends, so `close()` waits for it.
+
+        Awaited in the caller, a cancel arriving mid-close skips the later
+        steps -- `rsd.close`, which gives a native tunnel's lease back,
+        included -- and a channel already out of `_channels`, or a half-open
+        one never in it, is then closed by nothing (CodeRabbit on #800).
+        """
+        task = asyncio.ensure_future(close)
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+        await asyncio.shield(task)
 
     async def _drop(self, udid: str, channel: _Channel) -> None:
         if self._channels.get(udid) is channel:
@@ -203,10 +221,7 @@ class HeldScreenshots:
                 if not channel.lock.locked() and now - channel.last_used >= IDLE_CLOSE_S:
                     # Its own task, so cancelling the reaper at shutdown does
                     # not cut a close short; close() waits for it instead.
-                    task = asyncio.ensure_future(self._retire(udid, channel))
-                    self._closing.add(task)
-                    task.add_done_callback(self._closing.discard)
-                    await asyncio.shield(task)
+                    await self._cleanup(self._retire(udid, channel))
 
     async def _retire(self, udid: str, channel: _Channel) -> None:
         """Close an idle channel under its lock, and only if it is still idle
@@ -220,13 +235,25 @@ class HeldScreenshots:
         return udid in self._channels
 
     async def close(self) -> None:
-        """Close every held channel (server shutdown)."""
+        """Close every held channel (server shutdown), all at once and within
+        CLOSE_ALL_S altogether. Each phone keeps its own order -- the channel,
+        the provider, then the connection -- so its lease is given back last."""
         if self._reaper is not None:
             self._reaper.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._reaper
             self._reaper = None
-        if self._closing:
-            await asyncio.gather(*list(self._closing), return_exceptions=True)
+        closing = list(self._closing)
         for udid, channel in list(self._channels.items()):
-            await self._drop(udid, channel)
+            del self._channels[udid]
+            closing.append(asyncio.ensure_future(channel.close()))
+        if not closing:
+            return
+        _, late = await asyncio.wait(closing, timeout=CLOSE_ALL_S)
+        if late:
+            # The server is stopping: what has not closed goes with the
+            # process, and the native tunnels close after this anyway.
+            logger.warning("[dvt-screenshot] %d channel close(s) did not finish within "
+                           "%gs at shutdown", len(late), CLOSE_ALL_S)
+            for task in late:
+                task.cancel()
