@@ -31,7 +31,7 @@ Builds once per required architecture — not once per device:
 
 Both architectures are built concurrently when the target list mixes physical and simulator devices.
 
-On a remote quern (use_remote), give project_path on THIS machine as usual: the project's working tree is sent with git to your own sandbox on that server (untracked files included, nothing in your repository changed) and built there; the answer says what was sent. It needs git here, the project in a git repository, no submodules or Git LFS, and the server's owner to allow client builds (remote.client_builds), else it says why. A project already on the server is named project_path="sandbox:<repo>/<branch>/<path>". A client key can't pass java_home or gradle_args.
+On a remote quern (use_remote), give project_path on THIS machine as usual: the project's working tree is sent with git to your own sandbox on that server (untracked files included, nothing in your repository changed) and built there; the answer says what was sent. It needs git here, the project in a git repository, no submodules or Git LFS (a nested checkout in an untracked folder, such as SwiftPM's under build/, is left out and named, not refused), and the server's owner to allow client builds (remote.client_builds), else it says why. A project already on the server is named project_path="sandbox:<repo>/<branch>/<path>". A client key can't pass java_home or gradle_args.
 
 Each checkout builds into its own DerivedData, under builds/ in quern's state directory (~/.quern unless QUERN_STATE_DIR moves it) and keyed by the project's path, scheme and platform -- never Xcode's default, nor another checkout's. So no -derivedDataPath is needed to keep two checkouts of one project, or this build and Xcode's, from colliding.
 
@@ -160,7 +160,7 @@ xcodebuild; the error says so, and skip_plugin_validation=true builds anyway.`,
       // Return concise summary on full success, full JSON on any failure
       const resp = data as Record<string, unknown>;
       const sent = synced ? `Sent to the server as ${synced.project_path} ` +
-        `(commit ${synced.commit.slice(0, 12)}). ` : "";
+        `(commit ${synced.commit.slice(0, 12)}). ${synced.note ? `${synced.note} ` : ""}` : "";
       if (resp.all_installed && resp.summary) {
         return {
           content: [

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A remote build no longer calls SwiftPM checkouts submodules (#796).** From real use of beta.8: `build_and_install` against a remote quern refused an iOS project "with submodules" that had none. The paths were Swift Package Manager checkouts in an untracked `build/SourcePackages/`, each with its own `.git`, which the sync's `git add -A` records with the same mode as a submodule.
+  - **Real submodules are still refused:** a gitlink committed, staged, or named in `.gitmodules`.
+  - **Any other nested checkout is left out of the sync and named,** in the answer and in `synced.skipped`, with a hint to put its folder in `.gitignore`. `xcodebuild` resolves packages again on the server.
+  - **Every refusal now offers the easy route:** build here and install on the remote device with `install_app` and a local `app_path`, which uploads the bundle.
+
 ## [0.26.0-beta.8] - 2026-11-27
 
 ### Added
