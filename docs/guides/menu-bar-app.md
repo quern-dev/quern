@@ -178,7 +178,7 @@ requests it receives. Unticked, every check, including **Check for Updates**,
 asks GitHub directly and quern.dev is not contacted. Checking keeps working
 either way.
 
-The checkbox governs the *automatic* check alone. **Check for Updates** and
+"Check for updates automatically" governs the *automatic* check alone. **Check for Updates** and
 `quern check-updates` keep working when it is off, the way every updater
 leaves Check Now working when the box is unticked. Turning it off says "do
 not call home unprompted"; asking is a prompt.

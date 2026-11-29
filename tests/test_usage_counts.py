@@ -202,13 +202,16 @@ class TestTheCheck:
         from server.lifecycle import update_check
 
         _write(config, usage_counts=False, update_check=False)
-
-        def no_github(ua):
-            raise AssertionError("the automatic check ran with update_check off")
-
-        monkeypatch.setattr(update_resolve, "fetch_refs", no_github)
-        with _quern_dev_refused():
-            assert update_check.check_for_updates() is None
+        # Recording mocks, not ones that raise: check_for_updates catches every
+        # exception, so a raise inside it would be swallowed and the test would
+        # pass with the forbidden request made (CodeRabbit on #804).
+        github = MagicMock(return_value=dict(REFS))
+        monkeypatch.setattr(update_resolve, "fetch_refs", github)
+        with patch("urllib.request.urlopen") as urlopen:
+            result = update_check.check_for_updates()
+        assert result is None
+        github.assert_not_called()
+        urlopen.assert_not_called()
 
 
 # --- quern update on a git install -----------------------------------------
