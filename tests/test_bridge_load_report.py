@@ -164,6 +164,27 @@ class TestStarting:
         host["dev"] = "/Applications/Xcode-beta.app/Contents/Developer"
         assert await mgr.is_available() is True
 
+    async def test_the_failure_belongs_to_the_xcode_that_started_the_bridge(
+        self, monkeypatch, host,
+    ):
+        """Switching Xcode while the broken bridge is being stopped must not
+        block the new one (CodeRabbit on #807)."""
+        mgr = _manager(monkeypatch, host, _ready(load_failures={}, hid=False))
+        real_kill = mgr._kill_process
+
+        async def kill_while_switching():
+            host["dev"] = "/Applications/Xcode-good.app/Contents/Developer"
+            await real_kill()
+
+        mgr._kill_process = kill_while_switching
+        with pytest.raises(DeviceError):
+            await mgr._ensure_process()
+        # The good Xcode is selected now, so the bridge is worth trying.
+        assert await mgr.is_available() is True
+        # And back on the one that failed, it would be blocked again only by
+        # a fresh failure, not by the stale one carried across the switch.
+        assert mgr.load_failure is None
+
     async def test_an_old_style_ready_message_is_a_failure(self, monkeypatch, host):
         mgr = _manager(monkeypatch, host, _ready())
         with pytest.raises(DeviceError, match="did not say what loaded"):

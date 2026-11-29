@@ -365,6 +365,12 @@ class SimBridgeManager:
         self._cleanup_state()
 
         binary = await self.ensure_binary()
+        # The toolchain this bridge is started on, taken now rather than once
+        # it has failed: a failure must be recorded against the Xcode that
+        # produced it, not whichever one is selected by the time it is
+        # recorded, or switching to a working Xcode mid-failure would block
+        # that one (CodeRabbit on #807).
+        identity = (_source_digest() or "", await self._developer_dir())
         logger.info("Starting sim-bridge")
 
         self._ready.clear()
@@ -387,10 +393,19 @@ class SimBridgeManager:
 
         problem = load_problem(self._load_report)
         if problem is not None:
-            await self._record_load_failure(problem)
+            await self._record_load_failure(problem, identity)
             raise DeviceError(problem, tool=_TOOL)
 
-    async def _record_load_failure(self, problem: str) -> None:
+    async def _developer_dir(self) -> str:
+        """`xcode-select -p`, or "" when it cannot be read."""
+        try:
+            out = await probe_stdout("xcode-select", "-p", tool="xcode-select")
+        except Exception:
+            logger.debug("xcode-select probe failed", exc_info=True)
+            return ""
+        return (out or "").strip()
+
+    async def _record_load_failure(self, problem: str, identity: tuple[str, str]) -> None:
         """Stop a bridge that cannot drive simulators, and say so where it counts.
 
         Logged at error, not left on stderr at debug where the failures used to
@@ -399,14 +414,8 @@ class SimBridgeManager:
         """
         logger.error("%s", problem)
         await self._kill_process()
-        dev_dir = ""
-        try:
-            out = await probe_stdout("xcode-select", "-p", tool="xcode-select")
-            dev_dir = (out or "").strip()
-        except Exception:
-            logger.debug("xcode-select probe failed after a bridge load failure",
-                         exc_info=True)
-        self._load_failure = (_source_digest() or "", dev_dir, problem)
+        digest, dev_dir = identity
+        self._load_failure = (digest, dev_dir, problem)
         callback = self.on_load_failure
         if callback is not None:
             try:
