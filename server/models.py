@@ -2354,6 +2354,27 @@ class SimBridgeSaturatedError(DeviceError):
         super().__init__(message, tool="sim-bridge")
 
 
+class CommandOutcomeUnknownError(DeviceError):
+    """A command was sent and no answer came, so it may or may not have run (#74).
+
+    The opposite of `SimBridgeSaturatedError`, which is raised before anything
+    is written and so provably did nothing. Here the command was already out:
+    sim-bridge timed out on it or exited while running it. Retrying a read is
+    harmless; retrying a tap may tap twice, and a double tap rarely looks like
+    a failure -- a row opened and closed, a toggle back where it started.
+
+    `changes_state` says which, so a caller decides by type rather than by
+    message text: never retry one that is True. Nothing in quern does. Still a
+    500, since the bridge did fail.
+    """
+
+    def __init__(self, message: str, *, command: str | None, changes_state: bool,
+                 tool: str):
+        self.command = command
+        self.changes_state = changes_state
+        super().__init__(message, tool=tool)
+
+
 class WdaError(DeviceError):
     """Base for all WDA-specific errors. Carries the W3C error code."""
 
