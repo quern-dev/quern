@@ -1743,6 +1743,47 @@ class DeviceControllerUI:
                 return read
             await asyncio.sleep(0.25)
 
+    async def interface_orientation(self, udid: str) -> tuple[str | None, str | None]:
+        """The interface orientation the screen shows now, for the text UI
+        tree's header (#636): its name, or None and why it is not known.
+
+        Read from sim-bridge, the one source quern has: a simulator's screen
+        as it is turned, the same read `set_orientation` reports. A foldable's
+        is its lit panel's. Nothing else is read -- not a physical iPhone, not
+        Android, not a simulator without sim-bridge -- so those answer None
+        with the reason, never a guess. The device's own physical orientation
+        is not known anywhere: the interface is what taps and frames follow.
+        A read that fails is reported as unknown, never as portrait.
+        """
+        try:
+            await self._ensure_device_type_cached(udid)
+        except (DeviceError, OSError):
+            logger.debug("Could not list devices for %s", udid[:8], exc_info=True)
+        kind = self._device_type(udid)
+        if kind is None:
+            return None, "the device type is not known"
+        if kind != DeviceType.SIMULATOR:
+            return None, "read only on an iOS simulator"
+        if not self._sim_bridge_ok:
+            return None, "needs sim-bridge, which is not available"
+        try:
+            read, panels = await asyncio.wait_for(
+                self.sim_bridge.orientation(udid), self._ORIENTATION_READ_FLOOR_S)
+            if panels > 1:
+                lit, _ = await asyncio.wait_for(
+                    self.sim_bridge.panels(udid), self._ORIENTATION_READ_FLOOR_S)
+                read = (lit or {}).get("orientation")
+        except (DeviceError, TimeoutError, OSError):
+            logger.debug("Could not read the orientation of %s", udid[:8], exc_info=True)
+            return None, "could not be read"
+        name = self._interface_orientation_names.get(read) if isinstance(read, int) else None
+        if name is None:
+            return None, "could not be read"
+        return name, None
+
+    #: UIDeviceOrientation numbers, as sim-bridge reads the interface, to names.
+    _interface_orientation_names = {v: k for k, v in _DEVICE_ORIENTATIONS.items()}
+
     async def get_hinge(self, udid: str | None = None) -> dict:
         """The hinge's angle and the panel that is lit (#537)."""
         resolved = await self.resolve_udid(udid)

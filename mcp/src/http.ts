@@ -197,6 +197,21 @@ export async function apiRequest(
   /** Another server than the one this MCP uses now: the one a switch left. */
   target?: ReturnType<typeof discoverServer>,
 ): Promise<unknown> {
+  const text = await apiRequestText(method, path, params, body, timeoutMs, target);
+  if (!text) return null;
+  return JSON.parse(text);
+}
+
+/** apiRequest for a route that answers text rather than JSON (the text UI
+ * tree, #636): the body as it came, with every failure typed the same way. */
+export async function apiRequestText(
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  params?: Record<string, string | number | boolean | string[] | undefined>,
+  body?: unknown,
+  timeoutMs?: number | "none",
+  target?: ReturnType<typeof discoverServer>,
+): Promise<string> {
   const server = target ?? discoverServer();
   const url = new URL(path, server.url);
 
@@ -265,9 +280,7 @@ export async function apiRequest(
   if (status < 200 || status > 299) {
     throw new ServerRefused(status, text);
   }
-
-  if (!text) return null;
-  return JSON.parse(text);
+  return text;
 }
 
 /** Whether the server answered. Any answer counts: the question is whether

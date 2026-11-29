@@ -2401,14 +2401,16 @@ def _map_wda_element(wda: dict) -> dict:
     }
 
 
-def flatten_wda_tree(node: dict) -> list[dict]:
-    """Recursively flatten a WDA source tree into a flat list of idb-format dicts."""
+def flatten_wda_tree(node: dict, depth: int = 0) -> list[dict]:
+    """Recursively flatten a WDA source tree into a flat list of idb-format
+    dicts, each stamped with its ``depth`` in the tree (#636)."""
     result: list[dict] = []
     converted = _map_wda_element(node)
+    converted["depth"] = depth
     result.append(converted)
 
     for child in node.get("children", []):
-        result.extend(flatten_wda_tree(child))
+        result.extend(flatten_wda_tree(child, depth + 1))
 
     return result
 

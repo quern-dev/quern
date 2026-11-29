@@ -173,16 +173,23 @@ def _normalize_node(node: ET.Element) -> dict:
     }
 
 
-def _flatten_tree(node: ET.Element) -> list[dict]:
-    """Recursively flatten XML tree into a list of normalized dicts."""
+def _flatten_tree(node: ET.Element, depth: int = 0) -> list[dict]:
+    """Recursively flatten XML tree into a list of normalized dicts.
+
+    Each kept node is stamped with its ``depth`` (#636), counting only the
+    ancestors that were kept: a skipped zero-size node's children take its
+    depth, so they sit under the nearest ancestor that is in the list.
+    """
     result: list[dict] = []
     normalized = _normalize_node(node)
     # Skip invisible/zero-size nodes
     frame = normalized["frame"]
-    if frame and (frame["width"] > 0 or frame["height"] > 0):
+    kept = bool(frame and (frame["width"] > 0 or frame["height"] > 0))
+    if kept:
+        normalized["depth"] = depth
         result.append(normalized)
     for child in node:
-        result.extend(_flatten_tree(child))
+        result.extend(_flatten_tree(child, depth + 1 if kept else depth))
     return result
 
 
