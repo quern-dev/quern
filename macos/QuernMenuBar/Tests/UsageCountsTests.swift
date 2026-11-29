@@ -87,6 +87,34 @@ enum UsageCountsTests {
             Harness.expect(rig.model.usageCounts, false, "the box followed the file")
         }
 
+        Harness.test("a second click after a write lands, before the next poll, is written") {
+            // The snapshot still says the pre-click value until a poll lands.
+            // Compared against it, the second click matched and was dropped:
+            // the box showed counts off while the file kept them on, so the
+            // opt-out was lost (CodeRabbit on #804).
+            let rig = Rig(persisted: false)
+            rig.model.userSetUsageCounts(true)
+            rig.completeFirst(0, persisting: true)   // landed; no poll yet
+            rig.model.userSetUsageCounts(false)
+            Harness.expect(rig.requested, [true, false], "the second click was dropped")
+            // Only if it was queued: completing a write that never started
+            // would end the whole run rather than fail this test.
+            guard rig.requested.count == 2 else { return }
+            rig.completeFirst(0, persisting: false)
+            rig.refresh()
+            Harness.expect(rig.model.usageCounts, false, "the box after the poll")
+            Harness.expect(rig.persisted, false, "the file after both writes")
+        }
+
+        Harness.test("the same holds for the automatic check, which shares the writer") {
+            let rig = Rig(persisted: true)
+            var asked: [Bool] = []
+            rig.model.writeAutoCheck = { value, done in asked.append(value); done(0, "") }
+            rig.model.userSetAutoCheck(false)
+            rig.model.userSetAutoCheck(true)
+            Harness.expect(asked, [false, true], "the second click was dropped")
+        }
+
         Harness.test("a failed usage-counts write snaps back to the file") {
             let rig = Rig(persisted: true)
             rig.model.userSetUsageCounts(false)

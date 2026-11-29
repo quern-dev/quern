@@ -49,6 +49,19 @@ final class SettingWriter<Value: Equatable> {
     /// matches `persisted` and stops. Assigning anything else does not.
     var onFailure: (() -> Void)?
 
+    /// Called with the value a write put on disk, as soon as it lands.
+    ///
+    /// The caller records it as what is persisted. Without that, `persisted`
+    /// stays the pre-click snapshot until the next poll: click on, let the
+    /// write land, click off before the poll, and `set(false, persisted:
+    /// false)` matches and drops the click -- the box shows off while the file
+    /// says on, and the next refresh ticks it again (CodeRabbit on #804). For
+    /// "Include this Mac in usage counts" that was an opt-out silently lost.
+    ///
+    /// The next poll still replaces it, so a change made meanwhile by another
+    /// process, `quern set-...` in a terminal, is not hidden for long.
+    var onSuccess: ((Value) -> Void)?
+
     init(name: String, write: @escaping Write) {
         self.name = name
         self.write = write
@@ -84,6 +97,7 @@ final class SettingWriter<Value: Equatable> {
             // could not be told from one that never ran.
             if code == 0 {
                 self.log("\(self.name): set to \(value)")
+                self.onSuccess?(value)
             } else {
                 let detail = output.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.log("\(self.name): could not set to \(value) "

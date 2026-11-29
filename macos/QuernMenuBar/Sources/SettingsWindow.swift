@@ -167,6 +167,7 @@ final class SettingsModel: ObservableObject {
             guard let self else { return }
             self.reconcileReader(self.snapshot.iphone.reader)
         }
+        writer.onSuccess = { [weak self] in self?.snapshot.iphone.reader = $0 }
         writer.log = { [weak self] in self?.logSettings($0) }
         return writer
     }()
@@ -186,6 +187,7 @@ final class SettingsModel: ObservableObject {
                 self.snapshot.update.channel ?? StateReader.defaultChannel
             )
         }
+        writer.onSuccess = { [weak self] in self?.snapshot.update.channel = $0 }
         writer.log = { [weak self] in self?.logSettings($0) }
         return writer
     }()
@@ -200,6 +202,7 @@ final class SettingsModel: ObservableObject {
             guard let self else { return }
             self.reconcileCert(self.snapshot.proxy.autoInstallCert)
         }
+        writer.onSuccess = { [weak self] in self?.snapshot.proxy.autoInstallCert = $0 }
         writer.log = { [weak self] in self?.logSettings($0) }
         return writer
     }()
@@ -240,6 +243,7 @@ final class SettingsModel: ObservableObject {
             guard let self else { return }
             self.reconcileUsageCounts(self.snapshot.update.usageCounts)
         }
+        writer.onSuccess = { [weak self] in self?.snapshot.update.usageCounts = $0 }
         writer.log = { [weak self] in self?.logSettings($0) }
         return writer
     }()
@@ -258,6 +262,7 @@ final class SettingsModel: ObservableObject {
             guard let self else { return }
             self.reconcile(self.snapshot.update.autoCheck)
         }
+        writer.onSuccess = { [weak self] in self?.snapshot.update.autoCheck = $0 }
         writer.log = { [weak self] in self?.logSettings($0) }
         return writer
     }()
