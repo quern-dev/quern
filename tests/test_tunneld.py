@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
+import shutil
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -64,6 +66,108 @@ class TestFindBinary:
             with patch.object(Path, "exists", return_value=False):
                 result = find_pymobiledevice3_binary()
                 assert result is None
+
+
+def _cli(directory: Path) -> Path:
+    """A fake executable `pymobiledevice3` in `directory`, which is created."""
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = directory / "pymobiledevice3"
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+    return binary
+
+
+class TestTheLookupWalksPath:
+    """A shadowed first hit is not the end of PATH (#795).
+
+    Real files under tmp_path and the real `shutil.which`, so what is tested is
+    the walk as it runs, not a fake of it. The pipx fallback is pointed at a
+    "global" copy under tmp_path that always exists, which is the machine the
+    issue was found on: during setup the venv is first on PATH, the user's
+    copy is next, and the old lookup skipped straight to the global one.
+    """
+
+    @pytest.fixture
+    def world(self, tmp_path, monkeypatch):
+        venv_bin = tmp_path / "install" / ".venv" / "bin"
+        _cli(venv_bin)
+        global_cli = _cli(tmp_path / "opt" / "pipx" / "venvs" / "pymobiledevice3" / "bin")
+        monkeypatch.setattr(
+            "server.device.ios.tunneld.pipx_candidates", lambda: [global_cli],
+        )
+        return {
+            "tmp": tmp_path,
+            "venv_bin": venv_bin,
+            "roots": [(tmp_path / "install").resolve()],
+            "global": global_cli.resolve(),
+        }
+
+    def test_the_users_copy_after_a_shadowed_hit_wins_over_the_global_one(self, world):
+        user = _cli(world["tmp"] / "home" / ".local" / "bin")
+        path = os.pathsep.join([str(world["venv_bin"]), str(user.parent), "/nonexistent"])
+
+        found = find_pymobiledevice3_binary(excluded_roots=world["roots"], path=path)
+
+        assert found == user.resolve(), (
+            "the user's copy is next on PATH after quern's own venv; the global "
+            "fallback is for when PATH has nothing usable"
+        )
+
+    def test_a_shadowed_hit_with_nothing_else_on_path_still_falls_back(self, world):
+        empty = world["tmp"] / "empty"
+        empty.mkdir()
+        path = os.pathsep.join([str(world["venv_bin"]), str(empty)])
+
+        found = find_pymobiledevice3_binary(excluded_roots=world["roots"], path=path)
+
+        assert found == world["global"]
+
+    def test_a_first_hit_outside_the_roots_is_returned_as_before(self, world):
+        first = _cli(world["tmp"] / "first")
+        later = _cli(world["tmp"] / "later")
+        path = os.pathsep.join([str(first.parent), str(world["venv_bin"]), str(later.parent)])
+
+        found = find_pymobiledevice3_binary(excluded_roots=world["roots"], path=path)
+
+        assert found == first.resolve()
+
+    def test_a_second_hit_inside_a_root_is_skipped_too(self, world):
+        """Both roots shadow: the interpreter's venv and the checkout. A copy
+        in the second is no more the CLI than one in the first."""
+        other_venv_bin = world["tmp"] / "venvs" / "quern" / "bin"
+        _cli(other_venv_bin)
+        user = _cli(world["tmp"] / "home" / ".local" / "bin")
+        roots = [*world["roots"], (world["tmp"] / "venvs" / "quern").resolve()]
+        path = os.pathsep.join(
+            [str(world["venv_bin"]), str(other_venv_bin), str(user.parent)]
+        )
+
+        found = find_pymobiledevice3_binary(excluded_roots=roots, path=path)
+
+        assert found == user.resolve()
+
+    def test_a_copy_that_cannot_be_resolved_is_skipped_not_returned(self, world):
+        """A symlink loop cannot be shown to lie outside the roots, so it is
+        not offered as the CLI -- and it does not crash setup either."""
+        loops = world["tmp"] / "loops"
+        loops.mkdir()
+        (loops / "pymobiledevice3").symlink_to(loops / "other")
+        (loops / "other").symlink_to(loops / "pymobiledevice3")
+        user = _cli(world["tmp"] / "home" / ".local" / "bin")
+
+        def which(name, path=None):
+            # The real `which` rejects a loop itself (its access check follows
+            # it), so the loop is handed over directly to reach the resolve.
+            if path == str(loops):
+                return str(loops / name)
+            return shutil.which(name, path=path)
+
+        found = find_pymobiledevice3_binary(
+            which=which, excluded_roots=world["roots"],
+            path=os.pathsep.join([str(loops), str(user.parent)]),
+        )
+
+        assert found == user.resolve()
 
 
 # ---------------------------------------------------------------------------

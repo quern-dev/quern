@@ -22,6 +22,7 @@ volume path into a boot-time daemon.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -64,10 +65,12 @@ class CapturedEnv:
         entries = self.path_as_setup_sees_it() if venv_on_path else self.path
         known = set(self.installs)
 
-        def fake_which(name: str) -> str | None:
+        def fake_which(name: str, path: str | None = None) -> str | None:
+            # `shutil.which`'s signature: the lookup walks PATH one directory
+            # at a time (#795), so `path` names the directories to search.
             if name != "pymobiledevice3":
                 return None
-            for directory in entries:
+            for directory in (entries if path is None else path.split(os.pathsep)):
                 candidate = f"{directory}/{name}"
                 if candidate in known:
                     return candidate
@@ -88,6 +91,9 @@ class CapturedEnv:
             return Path(entry["resolves_to"]) if entry else self_
 
         monkeypatch.setattr(shutil, "which", fake_which)
+        # The lookup reads PATH itself to walk it, so the captured PATH has to
+        # be the environment's, not only the fake's.
+        monkeypatch.setenv("PATH", os.pathsep.join(entries))
         monkeypatch.setattr(Path, "exists", fake_exists)
         monkeypatch.setattr(Path, "resolve", fake_resolve)
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: self.home))
@@ -263,7 +269,8 @@ class TestTheExclusionCoversBothShadowingRoots:
         monkeypatch.setattr(tunneld, "pipx_candidates", list)
 
         found = tunneld.find_pymobiledevice3_binary(
-            which=lambda _n: str(link / "bin" / "pymobiledevice3"),
+            which=lambda _n, path=None: str(link / "bin" / "pymobiledevice3"),
+            path=str(link / "bin"),
         )
 
         assert found is None, "the shadowing script came back through a symlinked root"
@@ -278,7 +285,7 @@ class TestTheExclusionCoversBothShadowingRoots:
 
         monkeypatch.setattr(tunneld, "pipx_candidates", lambda: [shim])
         found = tunneld.find_pymobiledevice3_binary(
-            which=lambda _n: None, excluded_roots=[venv]
+            which=lambda _n, path=None: None, excluded_roots=[venv], path=str(venv / "bin"),
         )
 
         assert found is None, "the fallback returned a binary inside an excluded root"

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **What the bridge reports:** its ready message now says which frameworks failed to load, and why, and whether SimulatorKit's touch-input symbols resolved.
   - **What the server does with it:** a bridge that can't drive simulators is stopped, the error names what failed, and simulators move to idb at once.
   - **How long that lasts:** until quern or the selected Xcode changes. Either one makes the bridge worth trying again.
+- **Setup and update find the same pymobiledevice3 your shell does (#795).** Setup puts quern's own venv first on PATH, and its `pymobiledevice3` is the library's console script, so the lookup rightly passes over it. But it then gave up on PATH and went to pipx's install locations, global ones first. On a machine with a per-user copy and a global one, setup and update chose the global copy even when the per-user one came first on the user's PATH. That's the copy the tool check reported, the floor upgraded (with `sudo pipx upgrade --global`), and the tunneld LaunchDaemon was installed to run. The lookup now keeps walking PATH in order, past every copy inside quern's venv or checkout, and goes to pipx's locations only when PATH has nothing else. Their order is unchanged: global first, since a global copy is the one a boot-time daemon can reach when the home is on an external volume. A machine with one copy, the common case, resolved correctly already.
 
 ## [0.26.0] - 2026-11-28
 
