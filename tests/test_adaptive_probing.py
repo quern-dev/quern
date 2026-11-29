@@ -68,19 +68,43 @@ class TestSameElementsFewerHits:
         [_item(x, 38, f"tool_{i}") for i, x in enumerate(range(12, 402, 60))],
     ], ids=["tabs", "toolbar"])
     async def test_every_step_is_the_rule_and_no_further(self, items):
-        # The rule itself, step by step: after a hit, the hit's right edge plus
-        # SKIP_MARGIN or one PROBE_STEP, whichever is further; after a miss,
-        # one PROBE_STEP. Landing further on can step over an item in a layout
-        # the fixtures above happen not to have (#196's "never across a gap").
+        # The rule itself, step by step: after a hit, the first point of the
+        # fixed grid at or past the hit's right edge; after a miss, one
+        # PROBE_STEP. Landing further on can step over an item in a layout the
+        # fixtures above happen not to have (#196's "never across a gap").
+        import math
+
         dp, calls = _bar(items)
         await probe_container("U", {"frame": BAR}, dp, adaptive=True)
+        first = BAR["x"] + probing.PROBE_STEP / 2
         for here, there in zip(calls, calls[1:]):
             under = next((i["frame"] for i in items
                           if i["frame"]["x"] <= here < i["frame"]["x"] + i["frame"]["width"]), None)
             expected = here + probing.PROBE_STEP
             if under is not None:
-                expected = max(expected, under["x"] + under["width"] + probing.SKIP_MARGIN)
+                right = under["x"] + under["width"]
+                grid = first + math.ceil((right - first) / probing.PROBE_STEP) * probing.PROBE_STEP
+                expected = max(expected, grid)
             assert there == pytest.approx(expected), (here, there, under)
+
+    @pytest.mark.parametrize("items", [
+        [_item(x, 77, f"tab_{i}") for i, x in enumerate((25, 94, 162, 231, 300))],
+        [_item(x, 38, f"tool_{i}") for i, x in enumerate(range(12, 402, 60))],
+        [_item(x, 50, f"seg_{i}") for i, x in enumerate(range(1, 352, 50))],
+    ], ids=["tabs", "toolbar", "touching"])
+    async def test_it_probes_only_fixed_points_and_every_one_outside_a_hit(self, items):
+        # The guarantee the grid gives (CodeRabbit on #801): a subset of the
+        # fixed sweep's points, missing only those inside an element already
+        # hit -- so it finds whatever the fixed sweep finds in any gap.
+        fixed_dp, fixed_calls = _bar(items)
+        await probe_container("U", {"frame": BAR}, fixed_dp)
+        adaptive_dp, adaptive_calls = _bar(items)
+        await probe_container("U", {"frame": BAR}, adaptive_dp, adaptive=True)
+        fixed_points = {round(x, 6) for x in fixed_calls}
+        assert {round(x, 6) for x in adaptive_calls} <= fixed_points
+        for x in fixed_points - {round(x, 6) for x in adaptive_calls}:
+            inside = (i["frame"]["x"] <= x < i["frame"]["x"] + i["frame"]["width"] for i in items)
+            assert any(inside), x
 
     async def test_items_that_touch_are_each_hit(self):
         items = [_item(x, 50, f"seg_{i}") for i, x in enumerate(range(1, 400, 50)) if x + 50 <= 402]
@@ -116,6 +140,21 @@ class TestSameElementsFewerHits:
         found = await probe_container("U", {"frame": BAR}, describe_point, adaptive=True)
         assert {e["AXUniqueId"] for e in found} >= {"tab_0", "tab_1", "tab_2"}
         assert calls[1] == pytest.approx(calls[0] + probing.PROBE_STEP)
+
+    async def test_a_hit_on_another_row_skips_nothing(self):
+        # CodeRabbit on #801: at (10, 822) a frame at y=0..20 covers the x but
+        # not the row being probed. Skipping to its right edge would miss a
+        # button on the probe row at x=40..80 that the fixed sweep finds.
+        off_row = {"type": "Other", "frame": {"x": 0.0, "y": 0.0, "width": 100.0, "height": 20.0}}
+        button = _item(40, 40, "on_row")
+
+        async def describe_point(udid, x, y):
+            if 40 <= x < 80:
+                return button
+            return off_row if x < 15 else None
+
+        found = await probe_container("U", {"frame": BAR}, describe_point, adaptive=True)
+        assert "on_row" in {e.get("AXUniqueId") for e in found}
 
     async def test_the_container_answering_for_itself_is_neither_found_nor_skipped(self):
         container_hit = {"type": "TabBar", "frame": dict(BAR)}

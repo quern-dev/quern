@@ -16,6 +16,7 @@ the sim-bridge subprocess).
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Awaitable, Callable
 
 # Container role_descriptions whose children are often missing from describe-all
@@ -104,10 +105,6 @@ _frame_key = frame_key
 DescribePointFn = Callable[[str, float, float], Awaitable[dict | None]]
 
 
-#: How far past a hit's right edge the next adaptive probe lands. One point:
-#: items that touch are still each hit, and a gap of any width is crossed in
-#: PROBE_STEP strides as before (#196).
-SKIP_MARGIN = 1.0
 #: A hit wider than this share of its container is not skipped across. A
 #: background group or the bar's own content view answers every point; jumping
 #: its right edge would step over every item inside it.
@@ -125,10 +122,14 @@ async def probe_container(
     the container itself.
 
     `adaptive` probes one point at a time and skips the rest of an element it
-    has hit: the next point is `max(x + PROBE_STEP, right edge + SKIP_MARGIN)`.
-    Within an element only -- a gap is still crossed in PROBE_STEP strides,
-    which #196 measured is what 22 pt toolbar gaps need -- and never past a
-    hit wider than SKIP_MAX_FRACTION of the container. For a backend whose
+    has hit: the next point is the first point of the fixed sweep's own grid
+    at or past the hit's right edge. So every point it probes is one the fixed
+    sweep probes, and every fixed point outside an element already hit is
+    still probed -- gaps are crossed PROBE_STEP at a time, which #196 measured
+    is what 22 pt toolbar gaps need. Only an element lying wholly within the
+    span of one already hit can be missed. Nothing is skipped past a hit wider
+    than SKIP_MAX_FRACTION of the container, or one whose frame does not cover
+    the point it answered for. For a backend whose
     `describe_point` calls are serialised anyway (sim-bridge's lock) it costs
     no concurrency; one whose calls overlap (idb's subprocesses) keeps the
     fixed fan-out.
@@ -178,7 +179,8 @@ async def _probe_adaptively(
     seen: set[tuple[int, int, int, int]] = set()
     discovered: list[dict] = []
     end = x_start + width
-    x = x_start + PROBE_STEP / 2
+    first = x_start + PROBE_STEP / 2
+    x = first
     while x < end:
         element = await describe_point(udid, x, y_center)
         step_to = x + PROBE_STEP
@@ -192,10 +194,19 @@ async def _probe_adaptively(
                 left = float(hit.get("x", 0))
                 hit_width = float(hit.get("width", 0))
                 right = left + hit_width
-                # Only an element actually under this point, and narrow enough
-                # to be one item rather than something spanning the bar.
-                if 0 < hit_width <= width * SKIP_MAX_FRACTION and left <= x < right:
-                    step_to = max(step_to, right + SKIP_MARGIN)
+                top = float(hit.get("y", 0))
+                bottom = top + float(hit.get("height", 0))
+                # Only an element actually under this point -- across and down:
+                # a frame on another row says nothing about this one
+                # (CodeRabbit on #801) -- and narrow enough to be one item
+                # rather than something spanning the bar.
+                if (0 < hit_width <= width * SKIP_MAX_FRACTION
+                        and left <= x < right and top <= y_center < bottom):
+                    # Back onto the fixed sweep's grid, at or past the right
+                    # edge (CodeRabbit on #801): the same points as the fixed
+                    # sweep in every gap, not a grid shifted by each skip.
+                    steps = math.ceil((right - first) / PROBE_STEP)
+                    step_to = max(step_to, first + steps * PROBE_STEP)
         x = step_to
     return discovered
 
