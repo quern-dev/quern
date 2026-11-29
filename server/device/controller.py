@@ -139,6 +139,10 @@ class DeviceController(DeviceControllerUI):
         self.adb = AdbBackend()
         self.u2 = U2Backend()
         self.sim_bridge_manager = SimBridgeManager()
+        # A bridge that starts and reports it cannot drive simulators routes
+        # the next call to idb at once, not at the next refresh (#748).
+        self.sim_bridge_manager.on_load_failure = (
+            lambda _problem: self._adopt_sim_bridge_state(False))
         self.sim_bridge = SimBridgeBackend(self.sim_bridge_manager)
         self._sim_bridge_ok = False
         #: Backend name per device, written by `get_ui_elements` at the

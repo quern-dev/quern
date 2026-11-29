@@ -33,32 +33,46 @@ func dlerrorString() -> String {
 
 nonisolated(unsafe) private var frameworksLoaded = false
 
+/// What failed to load, by framework, in the words of the failure. Empty when
+/// everything loaded. Reported in the ready message (#748): these used to go
+/// only to stderr, which the server logs at debug, so a bridge that could
+/// drive nothing still passed the handshake and every gesture was routed to it.
+nonisolated(unsafe) var loadFailures: [String: String] = [:]
+
 func loadFrameworks() {
     guard !frameworksLoaded else { return }
     frameworksLoaded = true
 
     let coreSim = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator"
     if dlopen(coreSim, RTLD_NOW | RTLD_GLOBAL) == nil {
-        logErr("CoreSimulator load failed: \(dlerrorString())")
+        let why = dlerrorString()
+        loadFailures["CoreSimulator"] = why
+        logErr("CoreSimulator load failed: \(why)")
     }
 
     let dev = developerDir()
     if let simKit = simulatorKitPath(at: dev) {
         if dlopen(simKit, RTLD_NOW | RTLD_GLOBAL) == nil {
-            logErr("SimulatorKit load failed: \(dlerrorString())")
+            let why = dlerrorString()
+            loadFailures["SimulatorKit"] = why
+            logErr("SimulatorKit load failed: \(why)")
         }
     } else {
         // Name both layouts: "not found" against a developer directory that
         // plainly contains Xcode sends the reader looking in the wrong place.
-        logErr("""
+        let why = """
             SimulatorKit not found under \(dev). Looked for \
             \(simulatorKitRelativePaths.joined(separator: " and ")).
-            """)
+            """
+        loadFailures["SimulatorKit"] = why
+        logErr(why)
     }
 
     let axPath = "/System/Library/PrivateFrameworks/AccessibilityPlatformTranslation.framework/AccessibilityPlatformTranslation"
     if dlopen(axPath, RTLD_NOW | RTLD_GLOBAL) == nil {
-        logErr("AccessibilityPlatformTranslation load failed: \(dlerrorString())")
+        let why = dlerrorString()
+        loadFailures["AccessibilityPlatformTranslation"] = why
+        logErr("AccessibilityPlatformTranslation load failed: \(why)")
     }
 }
 
@@ -2757,8 +2771,11 @@ loadFrameworks()
 // Initialize the AXP translator (triggers lazy init)
 _ = sharedTranslator
 
-// Signal ready
-respond(["event": "ready"])
+// Signal ready, with what loaded (#748). `hid` is whether the touch symbols
+// resolved: without them every tap, swipe and key fails, and the server must
+// know that before it routes a gesture here rather than after.
+let hidResolved = loadFailures.isEmpty && resolveHIDSymbols()
+respond(["event": "ready", "load_failures": loadFailures, "hid": hidResolved])
 
 // Read commands from stdin
 while let line = readLine() {
