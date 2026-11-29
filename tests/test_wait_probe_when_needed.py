@@ -15,6 +15,7 @@ below, as are the backends' reports of what they skipped.
 from __future__ import annotations
 
 import json
+import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -23,7 +24,7 @@ from server.device import probing
 from server.device.controller import DeviceController
 from server.device.ios.idb import IdbBackend
 from server.device.ios.sim_bridge import SimBridgeBackend, SimBridgeManager
-from server.models import DeviceType, WaitCondition
+from server.models import DeviceType, UIElement, WaitCondition
 
 SIM = "SIM-0196"
 
@@ -114,6 +115,22 @@ class TestAProbeOnlyElement:
                              identifier="tab_search")
         assert result["matched"] is False
         assert True in _polls(sim), "no poll read the tab bar"
+
+
+class TestAWebOverlayMatch:
+    async def test_is_not_final_while_containers_were_skipped(self):
+        """Overlay rows come after native ones, so a shallow read whose only
+        match is the overlay's can name a different element than the probed
+        read, where the native tab comes first (CodeRabbit on #802)."""
+        sim = _Sim()
+        ctrl = _controller(sim)
+        web = UIElement(type="Link", label="Search", identifier="web_search",
+                        frame={"x": 20, "y": 300, "width": 80, "height": 40})
+        ctrl._web_overlay[SIM] = ([web], time.time())
+        result = await _wait(ctrl, label="Search")
+        assert result["matched"] is True
+        assert result["element"]["identifier"] == "tab_search"
+        assert sim.calls == [False, True]
 
 
 class TestAMissOnAWholeTree:

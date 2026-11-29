@@ -4322,10 +4322,14 @@ class DeviceControllerUI:
                 element_type=element_type,
                 merged_labels=pushed,
             )
-            if not matches and skipped:
+            if skipped and (not matches or self._web_overlay.get(resolved)):
                 # Missed on a read that left containers unprobed: the element
                 # may be a tab or toolbar item only probing finds. Read again
-                # with it, so a miss is a miss of the whole tree (#196).
+                # with it, so a miss is a miss of the whole tree (#196). With a
+                # web overlay held, a hit is not final either: overlay rows
+                # come after native ones, and one the probed tree reports
+                # natively is dropped, so the first match could differ
+                # (CodeRabbit on #802).
                 try:
                     elements, _ = await self.get_ui_elements(
                         resolved,
@@ -4333,6 +4337,7 @@ class DeviceControllerUI:
                         filter_identifier=identifier,
                         filter_type=element_type,
                         mode=mode,
+                        snapshot_depth=poll_depth,
                         lookup=True,
                     )
                 except DeviceError as e:
