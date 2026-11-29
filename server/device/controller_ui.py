@@ -4322,14 +4322,21 @@ class DeviceControllerUI:
                 element_type=element_type,
                 merged_labels=pushed,
             )
-            if skipped and (not matches or self._web_overlay.get(resolved)):
+            if skipped and (
+                not matches
+                or self._web_overlay.get(resolved)
+                or (element_type is not None
+                    and matches[0].type.lower() != element_type.lower())
+            ):
                 # Missed on a read that left containers unprobed: the element
                 # may be a tab or toolbar item only probing finds. Read again
-                # with it, so a miss is a miss of the whole tree (#196). With a
-                # web overlay held, a hit is not final either: overlay rows
-                # come after native ones, and one the probed tree reports
-                # natively is dropped, so the first match could differ
-                # (CodeRabbit on #802).
+                # with it, so a miss is a miss of the whole tree (#196). Two
+                # hits are not final either (CodeRabbit on #802). With a web
+                # overlay held: overlay rows come after native ones, and one
+                # the probed tree reports natively is dropped. And a match of
+                # an equivalent type, not the one asked for: `find_by_type`
+                # prefers an exact type wherever it is in the tree, so a
+                # probe-only exact element would be chosen over it.
                 try:
                     elements, _ = await self.get_ui_elements(
                         resolved,

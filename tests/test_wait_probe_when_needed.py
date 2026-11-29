@@ -133,6 +133,26 @@ class TestAWebOverlayMatch:
         assert sim.calls == [False, True]
 
 
+class TestAnEquivalentTypeMatch:
+    async def test_is_not_final_while_containers_were_skipped(self):
+        """`find_by_type` prefers an exact type wherever it sits, so a static
+        Button standing in for a RadioButton loses to a probe-only RadioButton
+        (CodeRabbit on #802)."""
+        radio = dict(_row("Search", 800, "tab_search"), type="RadioButton")
+        sim = _Sim(static=[_row("Search", 100, "static_search")], probed=[radio])
+        result = await _wait(_controller(sim), label="Search",
+                             element_type="RadioButton")
+        assert result["matched"] is True
+        assert result["element"]["identifier"] == "tab_search"
+        assert sim.calls == [False, True]
+
+    async def test_an_exact_type_match_is_final(self):
+        sim = _Sim()
+        result = await _wait(_controller(sim), label="Refresh", element_type="Button")
+        assert result["matched"] is True
+        assert sim.calls == [False]
+
+
 class TestAMissOnAWholeTree:
     async def test_is_not_read_twice(self):
         """Nothing was skipped, so the shallow tree is the probed one."""
