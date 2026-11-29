@@ -104,14 +104,34 @@ _frame_key = frame_key
 DescribePointFn = Callable[[str, float, float], Awaitable[dict | None]]
 
 
+#: How far past a hit's right edge the next adaptive probe lands. One point:
+#: items that touch are still each hit, and a gap of any width is crossed in
+#: PROBE_STEP strides as before (#196).
+SKIP_MARGIN = 1.0
+#: A hit wider than this share of its container is not skipped across. A
+#: background group or the bar's own content view answers every point; jumping
+#: its right edge would step over every item inside it.
+SKIP_MAX_FRACTION = 0.5
+
+
 async def probe_container(
     udid: str, container: dict, describe_point: DescribePointFn,
+    *, adaptive: bool = False,
 ) -> list[dict]:
     """Probe a single container's interior to discover hidden children.
 
     Calls `describe_point` at a regular X interval across the container's
     width (at its vertical center) and returns deduplicated hits, excluding
     the container itself.
+
+    `adaptive` probes one point at a time and skips the rest of an element it
+    has hit: the next point is `max(x + PROBE_STEP, right edge + SKIP_MARGIN)`.
+    Within an element only -- a gap is still crossed in PROBE_STEP strides,
+    which #196 measured is what 22 pt toolbar gaps need -- and never past a
+    hit wider than SKIP_MAX_FRACTION of the container. For a backend whose
+    `describe_point` calls are serialised anyway (sim-bridge's lock) it costs
+    no concurrency; one whose calls overlap (idb's subprocesses) keeps the
+    fixed fan-out.
     """
     frame = container.get("frame")
     if not frame:
@@ -120,6 +140,9 @@ async def probe_container(
     x_start = float(frame.get("x", 0))
     width = float(frame.get("width", 0))
     y_center = float(frame.get("y", 0)) + float(frame.get("height", 0)) / 2
+
+    if adaptive:
+        return await _probe_adaptively(udid, frame, x_start, width, y_center, describe_point)
 
     probe_xs: list[float] = []
     x = x_start + PROBE_STEP / 2
@@ -142,6 +165,38 @@ async def probe_container(
             continue
         seen.add(key)
         discovered.append(element)
+    return discovered
+
+
+async def _probe_adaptively(
+    udid: str, frame: dict, x_start: float, width: float, y_center: float,
+    describe_point: DescribePointFn,
+) -> list[dict]:
+    """`probe_container(adaptive=True)`: one point at a time, skipping the
+    rest of each element hit."""
+    container_key = _frame_key(frame)
+    seen: set[tuple[int, int, int, int]] = set()
+    discovered: list[dict] = []
+    end = x_start + width
+    x = x_start + PROBE_STEP / 2
+    while x < end:
+        element = await describe_point(udid, x, y_center)
+        step_to = x + PROBE_STEP
+        if element is not None:
+            hit = element.get("frame") or {}
+            key = _frame_key(hit)
+            if key is not None and key != container_key:
+                if key not in seen:
+                    seen.add(key)
+                    discovered.append(element)
+                left = float(hit.get("x", 0))
+                hit_width = float(hit.get("width", 0))
+                right = left + hit_width
+                # Only an element actually under this point, and narrow enough
+                # to be one item rather than something spanning the bar.
+                if 0 < hit_width <= width * SKIP_MAX_FRACTION and left <= x < right:
+                    step_to = max(step_to, right + SKIP_MARGIN)
+        x = step_to
     return discovered
 
 
