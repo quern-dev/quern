@@ -564,11 +564,13 @@ class SimBridgeBackend:
 
         `probe=False` skips the container probing and returns the static tree
         alone. That is not a small saving: measured on an 8-tab app, the probe
-        is **92% of the call** -- fetch 164-310ms against probe ~3.55s -- and
-        the reason is structural rather than incidental. Each container gets a
-        20-point horizontal hit-test sweep, and `send()` is serialised behind a
-        lock because the wire protocol carries no request IDs, so the
-        `asyncio.gather` below reads as parallel and executes one at a time.
+        was **92% of the call** -- fetch 164-310ms against probe ~3.55s -- and
+        the reason is structural rather than incidental. `send()` is
+        serialised behind a lock because the wire protocol carries no request
+        IDs, so each hit-test waits its turn. The sweep is adaptive (#196): it
+        skips the rest of an element it has hit, which took a 5-tab bar from 20
+        hit-tests to 8 (2.1-7.1 s to 0.8-1.7 s on iOS 27) with the same
+        elements found.
 
         Skip it when the caller knows its target is in the static tree. A
         recycling list's rows are; a tab bar's hidden SwiftUI children are
@@ -594,8 +596,12 @@ class SimBridgeBackend:
                     "[PERF] sim-bridge.describe_all: probing %d empty containers",
                     len(empty_containers),
                 )
+                # Adaptive: `describe_point` is serialised behind the send lock,
+                # so a fixed 20-point fan-out bought no concurrency, only the
+                # 3-4 redundant hits inside every tab (#196).
                 probe_tasks = [
-                    probing.probe_container(udid, c, self.describe_point) for c in empty_containers
+                    probing.probe_container(udid, c, self.describe_point, adaptive=True)
+                    for c in empty_containers
                 ]
                 probe_results = await asyncio.gather(*probe_tasks)
                 probed = [el for batch in probe_results for el in batch]
