@@ -229,7 +229,11 @@ class IdbBackend:
         # `probe=False` returns the static tree alone. See SimBridgeBackend for
         # what that costs and why a caller would skip it; this backend probes
         # the same way and pays the same price.
-        empty_containers = probing.find_empty_containers(data) if probe else []
+        found = probing.find_empty_containers(data)
+        empty_containers = found if probe else []
+        # What this read left out, for a lookup deciding whether a miss is
+        # final (#196): unprobed, every empty container counts.
+        probing.SKIPPED_CONTAINERS.set(0 if probe else len(found))
 
         # Before flatten
         t5 = time.perf_counter()

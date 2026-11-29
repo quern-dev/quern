@@ -16,8 +16,18 @@ the sim-bridge subprocess).
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import math
 from collections.abc import Awaitable, Callable
+
+#: How many childless containers the last tree read in this context left
+#: unprobed (#196): set by every backend that probes, to 0 when it probed or
+#: found none. None means no backend that probes made the read -- WDA, the
+#: tree push, a cache hit -- whose tree has nothing probing could add. A
+#: lookup that missed on a read that skipped containers reads again with
+#: probing; one that skipped none has its answer.
+SKIPPED_CONTAINERS: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "quern_skipped_containers", default=None)
 
 # Container role_descriptions whose children are often missing from describe-all
 PROBEABLE_ROLES = frozenset({

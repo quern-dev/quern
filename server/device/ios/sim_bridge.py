@@ -585,6 +585,9 @@ class SimBridgeBackend:
             empty_containers = probing.find_empty_containers(nested)
             flat = probing.flatten_nested(nested)
 
+            # What this read left out, for a lookup deciding whether a miss is
+            # final (#196): every empty container when it did not probe.
+            probing.SKIPPED_CONTAINERS.set(0 if probe else len(empty_containers))
             if empty_containers and not probe:
                 logger.debug(
                     "[PERF] sim-bridge.describe_all: skipping %d container probe(s) "
