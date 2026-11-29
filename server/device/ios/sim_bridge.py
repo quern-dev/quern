@@ -26,7 +26,12 @@ from server.config import CONFIG_DIR
 from server.device import probing
 from server.device.gestures import Plan, press_then_drag
 from server.device.ios import ax_recovery
-from server.models import DeviceError, InvalidDeviceRequestError, SimBridgeSaturatedError
+from server.models import (
+    CommandOutcomeUnknownError,
+    DeviceError,
+    InvalidDeviceRequestError,
+    SimBridgeSaturatedError,
+)
 from server.tooling.tool_probe import probe_stdout
 
 logger = logging.getLogger(__name__)
@@ -35,6 +40,43 @@ logger = logging.getLogger(__name__)
 #: before any backend exists) and `SimBridgeBackend.TOOL_NAME`. Two literals
 #: would let an error name a tool that no dispatcher would ever select.
 _TOOL = "sim-bridge"
+
+#: Commands that only read (#74): one sent with no answer is safe to send
+#: again. Every other command is taken to change the simulator -- including
+#: one added later and not listed here, so forgetting this list errs toward
+#: "do not retry" rather than toward a double tap.
+READ_ONLY_COMMANDS = frozenset({
+    "describe-ui", "list", "panels", "probe-point", "screenshot", "selftest-panels",
+})
+
+
+def changes_state(cmd: dict) -> bool:
+    """Whether a bridge command may change the simulator, so that one with no
+    answer must not be sent again. `orientation` reads unless it sets."""
+    name = cmd.get("cmd")
+    if name == "orientation":
+        return "set" in cmd
+    return name not in READ_ONLY_COMMANDS
+
+
+def _outcome_unknown(cmd: dict, what: str) -> CommandOutcomeUnknownError:
+    """The error for a command that was sent and never answered."""
+    name = cmd.get("cmd")
+    mutating = changes_state(cmd)
+    advice = (
+        "The command was already sent, so it may have executed -- this outcome is "
+        "ambiguous and must not be retried automatically: a second tap, swipe, "
+        "keystroke or button press would act twice."
+        if mutating else
+        "It only reads, so reading again is safe."
+    )
+    return CommandOutcomeUnknownError(
+        f"sim-bridge {what}: {name}. {advice} The subprocess was stopped and is "
+        f"restarted on next use, so a late response cannot be matched to the next "
+        f"command.",
+        command=name, changes_state=mutating, tool=_TOOL,
+    )
+
 
 QUERN_BIN_DIR = CONFIG_DIR / "bin"
 BINARY_NAME = "sim-bridge"
@@ -443,22 +485,9 @@ class SimBridgeManager:
                 task = asyncio.current_task()
                 if task is not None and task.cancelling():
                     raise
-                raise DeviceError(
-                    f"sim-bridge exited while running {cmd.get('cmd')}. The command "
-                    f"may have executed; do not retry a state-changing command "
-                    f"automatically. The subprocess will be restarted on next use.",
-                    tool=_TOOL,
-                ) from None
+                raise _outcome_unknown(cmd, "exited while running a command") from None
 
-            raise DeviceError(
-                f"sim-bridge command timed out: {cmd.get('cmd')}. The command was "
-                f"already sent, so it may have executed — this outcome is ambiguous "
-                f"and must not be retried automatically for a state-changing command "
-                f"(tap, type, swipe, button, home, lock, siri, volume*, applepay). "
-                f"The subprocess was restarted to prevent the late response being "
-                f"matched to the next command.",
-                tool=_TOOL,
-            ) from None
+            raise _outcome_unknown(cmd, "command timed out") from None
 
         return result
 

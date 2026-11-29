@@ -5401,18 +5401,10 @@ class DeviceControllerUI:
                 result["scroll"] = _scroll_report(sweep, scroll_to_find)
             return result
 
-        # Future enhancement: Retry logic implementation
-        # If we add retry_attempts parameter, wrap the tap attempt in a loop:
-        # for attempt in range(retry_attempts):
-        #     try:
-        #         # ... existing tap logic ...
-        #         if verify_success():
-        #             break
-        #     except Exception as e:
-        #         if attempt == retry_attempts - 1:
-        #             raise
-        #         logger.debug(f"Tap attempt {attempt + 1} failed, retrying: {e}")
-        #         await asyncio.sleep(0.3)
+        # A failed tap is never retried here (#74). A tap that timed out may
+        # still have landed, and a second one acts twice -- a row opened and
+        # closed again, a toggle back where it started -- which reads as
+        # success. `CommandOutcomeUnknownError.changes_state` is the rule.
 
         # Multiple matches — return ambiguous
         match_list = []
