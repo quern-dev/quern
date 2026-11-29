@@ -25,7 +25,7 @@ from server.device.ios.coredevice_ax import (
 from server.device.ios.coredevice_input import types_on_us_keys
 from server.device.ios.hinge import DEFAULT_SWEEP_MS, POSES
 from server.device.media.screenshots import annotate_screenshot
-from server.device.probing import frame_key
+from server.device.probing import SKIPPED_CONTAINERS, frame_key
 from server.device.ui_elements import (
     find_children_of,
     find_element,
@@ -3672,6 +3672,9 @@ class DeviceControllerUI:
 
         resolved = await self.resolve_udid(udid)
         now = time.time()
+        # Cleared first, so a cache hit or a backend that never probes reads as
+        # nothing skipped, not as an earlier read's count (#196).
+        SKIPPED_CONTAINERS.set(None)
 
         # Bypass cache when snapshot_depth is provided (different depth = different tree shape)
         if snapshot_depth is not None:
@@ -3972,7 +3975,10 @@ class DeviceControllerUI:
             # it to the next caller that asked for probing, inside the 300ms
             # TTL: tap_element builds screen context immediately after
             # scroll_to_element returns, which is exactly that window.
-            if probe_containers:
+            # A read that skipped no container is the probed tree too (#196),
+            # so it may go in; one that skipped some, or whose backend cannot
+            # say, may not.
+            if probe_containers or SKIPPED_CONTAINERS.get() == 0:
                 self._ui_cache[resolved] = (elements, time.time())
                 # This read's own backend: `_last_read_backend` is shared, and a
                 # concurrent WDA lookup can rewrite it while this read awaits.
@@ -4278,7 +4284,13 @@ class DeviceControllerUI:
                     snapshot_depth=poll_depth,
                     deepen_on_miss=_deepen_allowed(snapshot_depth, deepen),
                     lookup=True,
+                    # Not probed first (#196): on a simulator the container
+                    # probe was most of every poll, and a match in the static
+                    # tree is the first match of the probed one -- probed
+                    # elements come after it. A miss is read again below.
+                    probe_containers=False,
                 )
+                skipped = SKIPPED_CONTAINERS.get()
             except DeviceError as e:
                 # A screen that cannot be read *yet* -- SpringBoard still
                 # starting after a boot -- is waited through, as the wait's
@@ -4310,6 +4322,34 @@ class DeviceControllerUI:
                 element_type=element_type,
                 merged_labels=pushed,
             )
+            if not matches and skipped:
+                # Missed on a read that left containers unprobed: the element
+                # may be a tab or toolbar item only probing finds. Read again
+                # with it, so a miss is a miss of the whole tree (#196).
+                try:
+                    elements, _ = await self.get_ui_elements(
+                        resolved,
+                        filter_label=filter_label,
+                        filter_identifier=identifier,
+                        filter_type=element_type,
+                        mode=mode,
+                        lookup=True,
+                    )
+                except DeviceError as e:
+                    left = timeout - (time.time() - start_time)
+                    if not screen_not_ready(e) or left <= 0:
+                        raise
+                    await asyncio.sleep(min(interval, left))
+                    continue
+                matches = find_element(
+                    elements,
+                    label=label,
+                    label_contains=label_contains,
+                    label_prefix=label_prefix,
+                    identifier=identifier,
+                    element_type=element_type,
+                    merged_labels=_READ_BY.get() == self.coredevice_ax.TOOL_NAME,
+                )
 
             # Get first match (or None if no matches)
             current_element = matches[0] if matches else None
