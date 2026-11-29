@@ -11,7 +11,9 @@ for the same screen (the comparison is on #664).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import plistlib
+import selectors
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -58,6 +60,50 @@ def _relabelled(data: bytes, old: str, new: str) -> bytes:
     archive = plistlib.loads(data)
     archive["$objects"] = [new if o == old else o for o in archive["$objects"]]
     return plistlib.dumps(archive, fmt=plistlib.FMT_BINARY)
+
+
+class _VirtualClockSelector(selectors.DefaultSelector):
+    """A selector whose waits take no time: a wait with nothing ready moves
+    the clock on by its timeout instead of sleeping."""
+
+    def __init__(self):
+        super().__init__()
+        self.now = 0.0
+
+    def select(self, timeout=None):
+        ready = super().select(0)
+        if ready or timeout == 0:
+            return ready
+        if timeout is None:
+            raise AssertionError("nothing scheduled: the wait would never end")
+        self.now += timeout
+        return []
+
+
+class _VirtualTimeLoop(asyncio.SelectorEventLoop):
+    """An event loop on a clock that moves only while the loop is idle (#730).
+
+    Every deadline the code under test keeps -- loop.time(), wait_for,
+    sleep -- is read from it, so how long a read waited is decided by the
+    reader's own windows and not by how slow the runner is: a loaded CI
+    runner once took 3.05 s over a wait that is 2.0 s here every time.
+    """
+
+    def __init__(self):
+        self._clock = _VirtualClockSelector()
+        super().__init__(self._clock)
+
+    def time(self) -> float:
+        return self._clock.now
+
+
+def _in_virtual_time(main):
+    """Run the coroutine function `main` on a fresh _VirtualTimeLoop."""
+    loop = _VirtualTimeLoop()
+    try:
+        return loop.run_until_complete(main())
+    finally:
+        loop.close()
 
 
 def _by_id(elements: list[dict], ident: str) -> dict:
@@ -443,30 +489,38 @@ class TestWaitingForTheTree:
         monkeypatch.setattr(coredevice_ax, "PAIR_PER_ELEMENT_S", 0.0)
         assert await self._pair_completing_at(0.8) == "Settings"
 
-    async def test_pairs_that_never_finish_still_answer_by_the_hard_cap(self, short_windows,
-                                                                       monkeypatch):
+    def test_pairs_that_never_finish_still_answer_by_the_hard_cap(self, short_windows,
+                                                                 monkeypatch):
         """A new InitialDump every 0.25 s, never its pair: each one renews the
-        pair budget, so only SETTLE_HARD_S ends the read."""
+        pair budget, so only SETTLE_HARD_S ends the read. On virtual time
+        (#730), so the answer is at the cap exactly, however slow the runner."""
         monkeypatch.setattr(coredevice_ax, "PAIR_BASE_S", 0.5)
         monkeypatch.setattr(coredevice_ax, "PAIR_PER_ELEMENT_S", 0.0)
         monkeypatch.setattr(coredevice_ax, "SETTLE_HARD_S", 1.0)
-        queue: asyncio.Queue = asyncio.Queue()
-        queue.put_nowait((PUSH_SELECTOR, [SETTINGS]))
 
-        async def churn():
-            while True:
-                queue.put_nowait((PUSH_SELECTOR, [_as("InitialDump", SAFARI)]))
-                await asyncio.sleep(0.25)
+        async def main():
+            queue: asyncio.Queue = asyncio.Queue()
+            queue.put_nowait((PUSH_SELECTOR, [SETTINGS]))
 
-        task = asyncio.create_task(churn())
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        try:
-            tree, _, _ = await asyncio.wait_for(coredevice_ax._newest_tree(queue), 4)
-        finally:
-            task.cancel()
+            async def churn():
+                while True:
+                    queue.put_nowait((PUSH_SELECTOR, [_as("InitialDump", SAFARI)]))
+                    await asyncio.sleep(0.25)
+
+            task = asyncio.create_task(churn())
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            try:
+                tree, _, _ = await asyncio.wait_for(coredevice_ax._newest_tree(queue), 4)
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            return tree, loop.time() - started
+
+        tree, elapsed = _in_virtual_time(main)
         assert tree.elements[0]["AXLabel"] == "Settings"
-        assert 0.9 <= loop.time() - started <= 1.6
+        assert elapsed == pytest.approx(1.0, abs=1e-6), elapsed
 
     def test_the_budget_is_sized_by_the_dump_that_started_the_pair(self):
         """Not the tree in hand: the newer screen's size is what it costs."""
@@ -504,38 +558,47 @@ class TestWaitingForTheTree:
             task.cancel()
         assert tree.elements[0]["AXLabel"] == "Stage three"
 
-    async def test_the_hard_cap_counts_from_the_first_complete_tree(self, short_windows,
-                                                                    monkeypatch):
+    def test_the_hard_cap_counts_from_the_first_complete_tree(self, short_windows,
+                                                              monkeypatch):
         """A later complete tree does not restart it: SETTLE_HARD_S after the
-        first, whatever follows (#677 review)."""
-        # Spread wide, and churned slowly: at a 30 ms churn and a 0.4 s gap
-        # between the two outcomes, a loaded CI runner took 2.54 s once (#695).
+        first, whatever follows (#677 review). On virtual time (#730): on wall
+        time a loaded CI runner reached 3.05 s over a correct 2.0 s wait,
+        which is what the bug gives, so a failure could not tell them apart.
+        Here the correct read answers at 2.0 s exactly and the bug at 3.0 s."""
         monkeypatch.setattr(coredevice_ax, "QUIET_S", 0.4)       # longer than the churn's gap
         monkeypatch.setattr(coredevice_ax, "PAIR_BASE_S", 1.2)   # outlasts the 1.0 s gap
         monkeypatch.setattr(coredevice_ax, "PAIR_PER_ELEMENT_S", 0.0)
         monkeypatch.setattr(coredevice_ax, "SETTLE_HARD_S", 2.0)
-        queue: asyncio.Queue = asyncio.Queue()
-        queue.put_nowait((PUSH_SELECTOR, [SETTINGS]))
 
-        async def churn():
-            await asyncio.sleep(0.05)
-            queue.put_nowait((PUSH_SELECTOR, [_as("InitialDump", SAFARI)]))
-            await asyncio.sleep(0.95)
-            # A second complete tree, at 1.0 s.
-            queue.put_nowait((PUSH_SELECTOR, [SAFARI]))
-            while True:
-                await asyncio.sleep(0.15)
-                queue.put_nowait((PUSH_SELECTOR, [_as("InitialDump", SETTINGS)]))
+        async def main():
+            queue: asyncio.Queue = asyncio.Queue()
+            queue.put_nowait((PUSH_SELECTOR, [SETTINGS]))
 
-        task = asyncio.create_task(churn())
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        try:
-            await asyncio.wait_for(coredevice_ax._newest_tree(queue), 6)
-        finally:
-            task.cancel()
-        elapsed = loop.time() - started
-        assert 1.9 <= elapsed < 2.7, elapsed     # renewed at 1.0 s it would run to 3.0
+            async def churn():
+                await asyncio.sleep(0.05)
+                queue.put_nowait((PUSH_SELECTOR, [_as("InitialDump", SAFARI)]))
+                await asyncio.sleep(0.95)
+                # A second complete tree, at 1.0 s.
+                queue.put_nowait((PUSH_SELECTOR, [SAFARI]))
+                while True:
+                    await asyncio.sleep(0.15)
+                    queue.put_nowait((PUSH_SELECTOR, [_as("InitialDump", SETTINGS)]))
+
+            task = asyncio.create_task(churn())
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            try:
+                tree, _, _ = await asyncio.wait_for(coredevice_ax._newest_tree(queue), 6)
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            return tree, loop.time() - started
+
+        tree, elapsed = _in_virtual_time(main)
+        assert tree.elements[0]["AXLabel"] == "Safari"
+        # Renewed at the second complete tree, it would run to 3.0 s.
+        assert elapsed == pytest.approx(2.0, abs=1e-6), elapsed
 
     async def test_an_initial_dump_alone_never_completes(self):
         """No identifiers yet, so not an answer: the read's deadline ends it."""
