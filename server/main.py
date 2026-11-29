@@ -1076,6 +1076,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await device_controller.coredevice_input.close()
         except Exception:
             logger.debug("closing CoreDevice input sessions failed", exc_info=True)
+        # The held DVT screenshot channels, each an open RSD connection (#623).
+        # Before the native tunnels below: a channel holds a lease on one.
+        try:
+            if device_controller.pmd3.held_screenshots is not None:
+                await device_controller.pmd3.held_screenshots.close()
+        except Exception:
+            logger.debug("closing held screenshot channels failed", exc_info=True)
         # Apple's tunnels to Wi-Fi phones this server held open (#781).
         try:
             from server.device.ios.native_tunnel import close_all as close_native_tunnels

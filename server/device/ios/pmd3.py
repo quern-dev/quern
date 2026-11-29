@@ -8,6 +8,7 @@ import logging
 import re
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from server.config import quern_cmd
 from server.models import DeviceError
@@ -114,6 +115,12 @@ def _beyond_usbmux(uuid: str, os_version: str | None) -> bool:
 class Pmd3Backend:
     """Manages physical iOS device operations via pymobiledevice3 subprocess calls."""
 
+    def __init__(self, held: Any = None) -> None:
+        #: A `HeldScreenshots`, tried before the subprocess (#623). None keeps
+        #: screenshots on the subprocess alone: the controller passes one,
+        #: and a test that builds this backend for its subprocess path does not.
+        self.held_screenshots = held
+
     async def is_available(self) -> bool:
         """Check that pymobiledevice3 is installed *and* answers."""
         from server.device.ios.tunneld import find_pymobiledevice3_binary
@@ -140,7 +147,21 @@ class Pmd3Backend:
         `recover_tunneld=False` leaves a wedged tunneld alone: recovery drops
         every connected device's tunnels, which a check on one tap must not do
         (`frames.capture_for_check`).
+
+        With `held_screenshots`, a phone that could be on a tunnel is shot over
+        a DVT channel held open instead, about ten times faster (#623); any
+        reason it cannot be falls through to the subprocess below.
         """
+        from server.device.ios.native_tunnel import may_have_native_tunnel
+
+        if self.held_screenshots is not None and may_have_native_tunnel(os_version):
+            from server.device.ios.dvt_screenshot import HeldShotUnavailable
+
+            try:
+                return await self.held_screenshots.capture(uuid, recover_tunneld=recover_tunneld)
+            except HeldShotUnavailable as e:
+                logger.info("[dvt-screenshot] %s through the subprocess instead: %s", uuid[:8], e)
+
         from server.device.ios.tunneld import (
             find_pymobiledevice3_binary,
             is_tunneld_running,
@@ -163,8 +184,6 @@ class Pmd3Backend:
             tunnel_udid = await resolve_tunnel_udid(uuid)
 
         native, native_why = None, ""
-        from server.device.ios.native_tunnel import may_have_native_tunnel
-
         if tunnel_udid is None and may_have_native_tunnel(os_version):
             from server.device.ios.native_tunnel import NativeTunnelUnavailable, native_address
 

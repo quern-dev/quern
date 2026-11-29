@@ -488,14 +488,18 @@ async def _tunnel_address(tunnel_udid: str) -> tuple[str, int] | None:
     return None
 
 
-async def _device_address(uuid: str) -> tuple[str, int]:
+async def _device_address(uuid: str, recover: bool = True) -> tuple[str, int]:
     """The tunnel endpoint for a physical iPhone, or a DeviceError naming why
-    there is none."""
+    there is none.
+
+    `recover=False` leaves a wedged tunneld alone, as `Pmd3Backend.screenshot`
+    does for a check on one tap: recovery drops every phone's tunnels (#623).
+    """
     from server.device.ios.native_tunnel import NativeTunnelUnavailable, native_address
     from server.device.ios.pmd3 import _recover_tunneld_if_wedged
     from server.device.ios.tunneld import is_tunneld_running, resolve_tunnel_udid
 
-    serving = await is_tunneld_running() or await _recover_tunneld_if_wedged()
+    serving = await is_tunneld_running() or (recover and await _recover_tunneld_if_wedged())
     tunnel_udid = await resolve_tunnel_udid(uuid) if serving else None
     address = await _tunnel_address(tunnel_udid) if tunnel_udid else None
     if address is not None:
