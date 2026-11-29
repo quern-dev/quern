@@ -104,7 +104,24 @@ class SetupReport:
             print()
             print("  Tip: Run 'quern grant-full-perms' to allow all quern")
             print("  tools in Claude Code without per-tool approval prompts.")
+            _print_usage_counts_notice()
         print()
+
+
+def _print_usage_counts_notice() -> None:
+    """Say, once per setup, that update checks are counted and how to stop it.
+
+    A default-on count is only fair if the person is told it happens, and
+    setup is the one place every install passes through. Nothing is printed
+    with counts already off: they chose, and know.
+    """
+    from server.config import get_usage_counts
+
+    if not get_usage_counts():
+        return
+    print()
+    print("  Update checks go through quern.dev, which counts installs and")
+    print(f"  updates. To check GitHub directly instead: '{quern_cmd()} set-usage-counts off'.")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────

@@ -176,7 +176,9 @@ Everything the MCP tools do is also reachable over plain HTTP. The complete refe
 
 ## Update Checks
 
-When started as a daemon, Quern makes a single HTTPS request to `quern.dev/api/check-update` to check if a newer version is available. This request includes only your current version number (and commit SHA for git-based installs) — no device info, no IP logging, no telemetry. Cloudflare's edge analytics count daily requests, giving us a rough sense of how many people use Quern. No data is stored.
+While its server runs, Quern checks for a newer version once a day. By default the check goes to `quern.dev/api/check-update` and sends your version and update channel (and commit SHA for a git install) — nothing about your devices, apps or projects. Cloudflare, which hosts quern.dev, records each request with its IP address, and those records are how we count installs and updates. The [privacy page](https://quern.dev/privacy/) says what is kept and for how long.
+
+To check for updates without being counted, untick **Include this Mac in usage counts** in the Quern app's Settings, or run `quern set-usage-counts off`. Every update check — the automatic one, `quern check-updates`, the menu bar's **Check for Updates** and `quern update` — then asks GitHub directly, and quern.dev is not contacted. The install script (`curl … quern.dev/install.sh`) is one counted request of its own; to avoid that as well, install from [GitHub Releases](https://github.com/quern-dev/quern/releases/latest) instead ([manual install](docs/installation.md#manual-install)).
 
 To turn it off, untick **Check for updates automatically** in the Quern app's Settings, or run `quern set-update-check off`. Channels, how updates handle dependencies and external tools, and `quern doctor` are covered in [Updates and diagnostics](docs/updates.md).
 

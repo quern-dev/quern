@@ -489,6 +489,14 @@ for v in off on; do
     || bad "config.json has update_check '$(cfg 'd.get("update_check")')', expected $want_v"
   record "set-update-check-$v" "value:$(cfg 'd.get("update_check")')"
 done
+for v in off on; do
+  want_v="$([[ $v == on ]] && echo True || echo False)"
+  run "set-usage-counts-$v" q set-usage-counts "$v"
+  expect_rc "set-usage-counts $v" 0 "accepted"
+  [[ "$(cfg 'd.get("usage_counts")')" == "$want_v" ]] && ok "config.json has usage_counts $want_v" \
+    || bad "config.json has usage_counts '$(cfg 'd.get("usage_counts")')', expected $want_v"
+  record "set-usage-counts-$v" "value:$(cfg 'd.get("usage_counts")')"
+done
 for v in on off; do
   want_v="$([[ $v == on ]] && echo True || echo False)"
   run "set-auto-install-cert-$v" q set-auto-install-cert "$v"

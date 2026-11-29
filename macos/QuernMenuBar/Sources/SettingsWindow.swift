@@ -121,6 +121,25 @@ final class SettingsModel: ObservableObject {
         autoCheckUpdates = value
     }
 
+    /// Whether update checks go through quern.dev, which counts them.
+    ///
+    /// Written and reconciled exactly as `autoCheckUpdates` is, through a
+    /// writer of its own: the two are separate keys written by separate
+    /// commands, and one in flight must not hold up or echo into the other.
+    @Published var usageCounts: Bool = true {
+        didSet {
+            guard usageCounts != oldValue else { return }
+            usageCountsWriter.set(usageCounts, persisted: snapshot.update.usageCounts)
+        }
+    }
+
+    private func reconcileUsageCounts(_ value: Bool) { usageCounts = value }
+
+    /// The view's toggle, in the form a test can call.
+    func userSetUsageCounts(_ value: Bool) {
+        usageCounts = value
+    }
+
     /// Writes `autoCheckUpdates`, one at a time, keeping the last answer.
     ///
     /// Unlike this window's other two toggles, which write user defaults and
@@ -208,6 +227,22 @@ final class SettingsModel: ObservableObject {
     var writeAutoCheck: (Bool, @escaping (Int32, String) -> Void) -> Void = { value, done in
         QuernCLI.setUpdateCheck(value) { code, output in done(code, output) }
     }
+
+    var writeUsageCounts: (Bool, @escaping (Int32, String) -> Void) -> Void = { value, done in
+        QuernCLI.setUsageCounts(value) { code, output in done(code, output) }
+    }
+
+    lazy var usageCountsWriter: SettingWriter<Bool> = {
+        let writer = SettingWriter<Bool>(name: "usage counts") { [weak self] value, done in
+            self?.writeUsageCounts(value, done)
+        }
+        writer.onFailure = { [weak self] in
+            guard let self else { return }
+            self.reconcileUsageCounts(self.snapshot.update.usageCounts)
+        }
+        writer.log = { [weak self] in self?.logSettings($0) }
+        return writer
+    }()
 
     lazy var autoCheckWriter: SettingWriter<Bool> = {
         let writer = SettingWriter<Bool>(
@@ -355,6 +390,9 @@ final class SettingsModel: ObservableObject {
         // narrower fix: the next refresh reconciles it either way.
         if !autoCheckWriter.isBusy {
             reconcile(snap.update.autoCheck)
+        }
+        if !usageCountsWriter.isBusy {
+            reconcileUsageCounts(snap.update.usageCounts)
         }
     }
 }
@@ -555,6 +593,21 @@ struct SettingsView: View {
                         Text("Check for updates automatically")
                     }
                     .accessibilityLabel("Check for updates automatically")
+
+                    // Unlike the box above, this one gets a line under it:
+                    // it is a privacy choice, and the label alone does not
+                    // say what changes -- that unticking it still checks,
+                    // just somewhere that does not count.
+                    Toggle(isOn: $model.usageCounts) {
+                        Text("Include this Mac in usage counts")
+                    }
+                    .accessibilityLabel("Include this Mac in usage counts")
+                    Text(model.usageCounts
+                         ? "Update checks go through quern.dev, which counts them."
+                         : "Update checks go to GitHub directly. quern.dev is not contacted.")
+                        .foregroundColor(.secondary)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     HStack(alignment: .firstTextBaseline) {
                         // Same 90pt label column as grid(), so this row lines
