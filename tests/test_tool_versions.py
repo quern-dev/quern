@@ -316,7 +316,7 @@ async def test_every_cli_site_is_asked_whether_its_path_survives_a_shell(monkeyp
     from server.tooling import tool_versions as tv
 
     volatile = "/x/.local/state/fnm_multishells/1_2/bin/tool"
-    monkeypatch.setattr(tv.shutil, "which", lambda _n: volatile)
+    monkeypatch.setattr(tv.shutil, "which", lambda _n, path=None: volatile)
     monkeypatch.setattr(tv, "which", lambda _n: volatile)
     monkeypatch.setattr(tv, "brew_provenance", _no_provenance)
     monkeypatch.setattr(tv, "binary_version", _no_version)
