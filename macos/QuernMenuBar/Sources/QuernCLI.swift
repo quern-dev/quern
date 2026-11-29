@@ -299,4 +299,9 @@ enum QuernCLI {
         run(["set-update-check", enabled ? "on" : "off"],
             timeout: settingsWriteTimeout, completion: completion)
     }
+
+    static func setUsageCounts(_ enabled: Bool, completion: ((Int32, String) -> Void)? = nil) {
+        run(["set-usage-counts", enabled ? "on" : "off"],
+            timeout: settingsWriteTimeout, completion: completion)
+    }
 }

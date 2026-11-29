@@ -168,11 +168,17 @@ so Quern asks the first time. Turn this on to answer once instead. The same
 setting is `quern set-auto-install-cert`, and it is shown here so a standing
 policy is visible and reversible rather than buried in a config file.
 
-*Updates* carries "Check for updates automatically" and the channel picker,
-stable or beta — the same settings as `quern set-update-check` and
-`quern set-channel`.
+*Updates* carries "Check for updates automatically", "Include this Mac in
+usage counts" and the channel picker, stable or beta — the same settings as
+`quern set-update-check`, `quern set-usage-counts` and `quern set-channel`.
 
-The checkbox governs the *automatic* check alone. **Check for Updates** and
+"Include this Mac in usage counts" decides where update checks go. Ticked, the
+default, they go through quern.dev, which counts installs and updates from the
+requests it receives. Unticked, every check, including **Check for Updates**,
+asks GitHub directly and quern.dev is not contacted. Checking keeps working
+either way.
+
+"Check for updates automatically" governs the *automatic* check alone. **Check for Updates** and
 `quern check-updates` keep working when it is off, the way every updater
 leaves Check Now working when the box is unticked. Turning it off says "do
 not call home unprompted"; asking is a prompt.

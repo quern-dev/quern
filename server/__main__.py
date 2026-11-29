@@ -775,6 +775,46 @@ def _cmd_set_update_check(args: list[str]) -> int:
     return 2
 
 
+def _cmd_set_usage_counts(args: list[str]) -> int:
+    """Read or set whether update checks go through quern.dev.
+
+    Usage:
+        quern set-usage-counts on|off
+        quern set-usage-counts          # print the current setting
+
+    quern.dev counts installs and update checks from the requests it receives:
+    Cloudflare, which hosts it, records each one with its IP address. Off,
+    every update check -- automatic, `quern check-updates`, the menu bar's
+    Check for Updates, `quern update` -- asks GitHub directly instead, and this
+    Mac never contacts quern.dev. Checking for updates keeps working either way.
+    """
+    from server.config import get_usage_counts, set_usage_counts
+
+    def report(on: bool) -> None:
+        print(f"Usage counts: {'on' if on else 'off'}")
+        if on:
+            print("Update checks go through quern.dev, which counts them.")
+        else:
+            print("Update checks go to GitHub directly; quern.dev is not contacted.")
+
+    if not args:
+        report(get_usage_counts())
+        return 0
+
+    target = args[0].lower()
+    if target in ("on", "true", "yes", "1"):
+        set_usage_counts(True)
+        report(True)
+        return 0
+    if target in ("off", "false", "no", "0"):
+        set_usage_counts(False)
+        report(False)
+        return 0
+
+    print(f"Unknown value {args[0]!r}. Use 'on' or 'off'.", file=sys.stderr)
+    return 2
+
+
 def _cmd_set_channel(args: list[str]) -> int:
     """Persist the update channel preference (``stable`` or ``beta``).
 
@@ -1320,6 +1360,9 @@ def main() -> None:
     if len(sys.argv) >= 2 and sys.argv[1] == "set-update-check":
         sys.exit(_cmd_set_update_check(
             _check_args("set-update-check", sys.argv[2:], operands=1)))
+    if len(sys.argv) >= 2 and sys.argv[1] == "set-usage-counts":
+        sys.exit(_cmd_set_usage_counts(
+            _check_args("set-usage-counts", sys.argv[2:], operands=1)))
 
     if len(sys.argv) >= 2 and sys.argv[1] == "tunneld":
         from server.device.ios.tunneld import cli_tunneld

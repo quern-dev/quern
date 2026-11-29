@@ -50,6 +50,9 @@ struct UpdateInfo {
     /// automatically" box and it starts ticked. It governs the automatic check
     /// alone -- Check for Updates… keeps working when it is off.
     var autoCheck = true
+    /// Whether update checks go through quern.dev, which counts them, or to
+    /// GitHub directly. Defaults to true, matching `get_usage_counts`.
+    var usageCounts = true
 }
 
 struct ActiveDevice {
@@ -280,6 +283,7 @@ final class StateReader {
         var u = UpdateInfo()
         u.channel = readChannel()
         u.autoCheck = readAutoCheck()
+        u.usageCounts = readUsageCounts()
         guard let d = json("update-info.json") else { return u }
         u.updateAvailable = d["update_available"] as? Bool ?? false
         u.currentVersion = d["current_version"] as? String
@@ -337,6 +341,19 @@ final class StateReader {
         // show checking disabled here while the server carried on checking.
         guard CFGetTypeID(raw as CFTypeRef) == CFBooleanGetTypeID() else { return true }
         return (raw as? Bool) != false
+    }
+
+    /// `usage_counts`, read by the same rule as `update_check`, because the
+    /// server reads both that way (`is not False` in server/config.py): only a
+    /// literal JSON `false` turns it off. A box shown unticked while quern
+    /// kept sending checks to quern.dev would be a privacy claim it does not
+    /// keep.
+    private static func readUsageCounts() -> Bool {
+        usageCounts(from: json("config.json")?["usage_counts"])
+    }
+
+    static func usageCounts(from raw: Any?) -> Bool {
+        autoCheck(from: raw)
     }
 
     private static func readAutoInstallCert() -> Bool {

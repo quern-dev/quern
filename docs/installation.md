@@ -43,6 +43,10 @@ cd ~/.local/share/quern
 nothing on your PATH yet. Setup is what puts `quern` there; afterwards, run it
 from anywhere as `quern`.
 
+This install never contacts quern.dev: the tarball comes from GitHub. To keep
+it that way, run `quern set-usage-counts off` after setup, and update checks
+ask GitHub directly too. See [Update checks](updates.md#update-checks).
+
 ## Unattended setup
 
 ```bash

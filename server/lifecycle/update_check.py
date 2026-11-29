@@ -1,8 +1,10 @@
 """Non-blocking update check via quern.dev endpoint.
 
 On daemon start, hits https://quern.dev/api/check-update with the local
-version (and HEAD SHA for git installs). Cloudflare analytics count the
-requests — no data is stored or logged server-side.
+version (and HEAD SHA for git installs). Cloudflare, which hosts quern.dev,
+records each request with its IP address, and those records are how installs
+and updates are counted. With ``"usage_counts": false`` the same answer comes
+from GitHub instead (``update_resolve``), and quern.dev is never asked.
 
 Rate-limited to once per 24 hours. Repeats periodically while the server
 is running so long-lived servers still check in. Never blocks or crashes
@@ -207,9 +209,26 @@ class CheckFailure(NamedTuple):
         return [f"Could not check for updates: {self.summary}", self.remedy]
 
 
-def describe_failure(exc: BaseException) -> CheckFailure:
-    """Sort an exception into one of three things the reader can do."""
-    endpoint = ENDPOINT.split("//", 1)[-1].split("/", 1)[0]
+def _check_host() -> str:
+    """The host an update check asks, for naming it when the check fails."""
+    try:
+        from server.config import get_usage_counts
+
+        if not get_usage_counts():
+            return "github.com"
+    except Exception:
+        pass
+    return ENDPOINT.split("//", 1)[-1].split("/", 1)[0]
+
+
+def describe_failure(exc: BaseException, host: str | None = None) -> CheckFailure:
+    """Sort an exception into one of three things the reader can do.
+
+    `host` names what was asked; by default, whichever host the usage-counts
+    setting sends checks to. "could not reach quern.dev" for a check that went
+    to GitHub would send the reader to the wrong place.
+    """
+    endpoint = host or _check_host()
     detail = f"{type(exc).__name__}: {exc}"
     # urllib wraps the real cause in a URLError whose str() is
     # "<urlopen error ...>" -- the wrapper's own name, with the type of the
@@ -256,6 +275,31 @@ def describe_failure(exc: BaseException) -> CheckFailure:
         return CheckFailure(f"{endpoint} sent something unreadable.", _WAIT, detail)
 
     return CheckFailure("the check did not complete.", _REPORT, detail)
+
+
+def _ask(
+    head_sha: str | None, version: str | None, channel: str, params: list[str],
+) -> dict:
+    """The update answer, from quern.dev or -- with usage counts off -- GitHub.
+
+    Both return the same body (see `update_resolve.resolve`), so everything
+    after this treats them alike. The setting is read here, at the moment of
+    the request, so unticking the box stops the very next check rather than
+    the next server.
+    """
+    from server.config import get_usage_counts
+
+    agent = user_agent("quern-update-check/1.0")
+    if not get_usage_counts():
+        from server.lifecycle import update_resolve
+
+        refs = update_resolve.fetch_refs(agent)
+        return update_resolve.resolve(refs, sha=head_sha, version=version, channel=channel)
+
+    url = f"{ENDPOINT}?{'&'.join(params)}"
+    req = urllib.request.Request(url, headers={"User-Agent": agent})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        return json.loads(resp.read().decode())
 
 
 def check_for_updates(
@@ -322,12 +366,7 @@ def check_for_updates(
             params.append(f"version={version}")
         params.append(f"channel={channel}")
 
-        # Hit the endpoint
-        url = f"{ENDPOINT}?{'&'.join(params)}"
-        req = urllib.request.Request(
-            url, headers={"User-Agent": user_agent("quern-update-check/1.0")})
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            data = json.loads(resp.read().decode())
+        data = _ask(head_sha, version, channel, params)
 
         update_available = bool(data.get("update_available"))
         latest_version = data.get("latest_version")

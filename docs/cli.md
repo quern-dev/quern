@@ -59,6 +59,10 @@ quern remote forget NAME     # Forget one
 quern set-update-check [on|off]
                              # Show or set the automatic daily update check
                              #   (default: on). check-updates works either way.
+quern set-usage-counts [on|off]
+                             # Show or set whether update checks go through quern.dev,
+                             #   which counts them (default: on). Off, they ask GitHub
+                             #   directly and quern.dev is never contacted.
 quern set-device-reader [no-wda|wda]
                              # Show or set how a physical iPhone is driven: without
                              #   WebDriverAgent (iOS 27+, the default) or through it

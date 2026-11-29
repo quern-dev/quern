@@ -906,6 +906,29 @@ def set_update_check(enabled: bool) -> None:
     update_user_config(lambda c: c.__setitem__("update_check", bool(enabled)))
 
 
+def get_usage_counts() -> bool:
+    """Whether update checks go through quern.dev, where they are counted.
+
+    Every request to quern.dev is recorded by Cloudflare, which hosts it, and
+    those records are what quern's install and update counts are made from. So
+    this does not decide whether a check is *reported*; it decides where the
+    check goes. On, it asks quern.dev. Off, it asks GitHub directly
+    (`server/lifecycle/update_resolve.py`) and quern.dev never hears from this
+    Mac -- for the automatic check, `quern check-updates`, the menu bar's
+    Check for Updates and `quern update` alike.
+
+    Independent of ``update_check``: that one says whether quern checks on its
+    own, this one says where any check goes. Defaults to True, and like
+    ``update_check`` only a literal ``false`` turns it off.
+    """
+    return read_user_config().get("usage_counts") is not False
+
+
+def set_usage_counts(enabled: bool) -> None:
+    """Persist whether update checks go through quern.dev."""
+    update_user_config(lambda c: c.__setitem__("usage_counts", bool(enabled)))
+
+
 def channel_to_release_branch(channel: str) -> str:
     """Map a channel name to its reserved release pointer branch.
 

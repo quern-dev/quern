@@ -345,7 +345,11 @@ def _update_via_git(project_root: Path) -> int:
     )
     sha = head_sha.stdout.strip() if head_sha.returncode == 0 else None
 
-    update_available = _check_via_quern_dev(sha) if sha else None
+    # With usage counts off, quern.dev is not asked at all: the git fetch
+    # below goes to GitHub and answers the same question.
+    from server.config import get_usage_counts
+
+    update_available = _check_via_quern_dev(sha) if sha and get_usage_counts() else None
 
     if update_available is False:
         print("Already up to date.")

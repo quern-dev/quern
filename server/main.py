@@ -3052,6 +3052,7 @@ def cli() -> None:
             "  set-auto-install-cert [on|off]\n"
             "                                Show or set automatic capture-certificate install\n"
             "  set-update-check [on|off]     Show or set the automatic update check\n"
+            "  set-usage-counts [on|off]     Show or set whether update checks are counted\n"
             "  set-device-reader [no-wda|wda]\n"
             "                                Show or set how a physical iPhone is driven\n"
             "  install-precommit-hook        Install the pre-commit checklist hook\n"

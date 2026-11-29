@@ -247,14 +247,19 @@ enum SettingsModelWritingTests {
 
         Harness.test("a failed write reverts to the disk, not to the opposite") {
             // Disk is off. Click on, then off inside the window. The `on` write
-            // is superseded; the `off` write runs and fails, so the file is
-            // still off and the checkbox must end off. Handing back the
-            // negation of the failed write said `on`, which then differed from
-            // the file and went out as a third write nobody asked for.
+            // is superseded and fails; the `off` write runs and fails, so the
+            // file is still off and the checkbox must end off. Handing back
+            // the negation of the failed write said `on`, which then differed
+            // from the file and went out as a third write nobody asked for.
+            //
+            // The `on` write fails here, where it used to succeed without the
+            // rig recording it. A write that succeeds puts `on` on disk, and
+            // the model now records that (onSuccess), so "the file is still
+            // off" only holds if neither write landed.
             let rig = Rig(persisted: false)
             rig.model.userSetAutoCheck(true)
             rig.model.userSetAutoCheck(false)
-            rig.completeFirst(0)
+            rig.completeFirst(1)
             Harness.expect(rig.requested, [true, false], "the `off` write followed")
 
             rig.completeFirst(1)
