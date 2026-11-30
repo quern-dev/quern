@@ -985,7 +985,12 @@ class TestSetupsCompanionStep:
         # In `_setup_ios` since #664 phase 5, which `run_setup` calls.
         assert "_setup_ios(report)" in inspect.getsource(s.run_setup)
         source = inspect.getsource(s._setup_ios)
-        assert "report.add(_setup_idb_companion(sim_bridge=True))" in source
+        # The sim-bridge path reports the step unless it was skipped: a line
+        # for a tool setup is not installing is noise, but an outdated
+        # companion from an earlier setup is still worth one (#754).
+        assert "companion = _setup_idb_companion(sim_bridge=True)" in source
+        assert ("if companion.status != CheckStatus.SKIPPED:\n"
+                "                report.add(companion)") in source
         assert "report.add(_setup_idb_companion(sim_bridge=False))" in source
 
     def test_a_missing_companion_is_offered_and_installed(self, monkeypatch):
