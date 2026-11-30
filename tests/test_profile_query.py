@@ -227,11 +227,23 @@ def _client(app):
 
 
 class TestRoute:
+    async def test_lists_are_repeated_query_keys(self, app, state, monkeypatch):
+        p = _profile(app.state.profiles)
+        _out(state, "|is heaviest|tree level|ID|Weight|\n|---|---|---|---|\n", monkeypatch)
+        async with _client(app) as http:
+            r = await http.get(f"/api/v1/profiles/{PID}/query", params=[
+                ("what", "show"), ("track", "Time Profiler"), ("calltree", "Profile"),
+                ("functions", "hide-system-libraries"), ("functions", "invert-calltree")])
+        assert r.status_code == 200, r.text
+        cmd = _asked(p)[0]
+        assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "--function"] == [
+            "hide-system-libraries", "invert-calltree"]
+
     async def test_show_turns_seconds_into_xctraces_window(self, app, state, monkeypatch):
         p = _profile(app.state.profiles)
         _out(state, "|Duration|\n|---|\n|1 s|\n", monkeypatch)
         async with _client(app) as http:
-            r = await http.post(f"/api/v1/profiles/{PID}/query", json={
+            r = await http.get(f"/api/v1/profiles/{PID}/query", params={
                 "what": "show", "track": "Hangs", "list": "Hangs",
                 "time_start_s": 1.5, "duration_s": 0.25})
         assert r.status_code == 200, r.text
@@ -254,7 +266,7 @@ class TestRoute:
     async def test_a_malformed_question_never_reaches_xctrace(self, app, body, said):
         p = _profile(app.state.profiles)
         async with _client(app) as http:
-            r = await http.post(f"/api/v1/profiles/{PID}/query", json=body)
+            r = await http.get(f"/api/v1/profiles/{PID}/query", params=body)
         messages = " ".join(d["msg"] for d in r.json()["detail"])
         assert r.status_code == 422 and said in messages, r.text
         assert _asked(p) == []
@@ -267,5 +279,5 @@ class TestRoute:
         monkeypatch.setattr(route.visibility, "current_caller",
                             lambda: visibility.Caller(session="s", principal="client:me"))
         async with _client(app) as http:
-            r = await http.post(f"/api/v1/profiles/{PID}/query", json={})
+            r = await http.get(f"/api/v1/profiles/{PID}/query")
         assert r.status_code == 404 and _asked(p) == []

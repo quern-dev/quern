@@ -307,6 +307,8 @@ ROUTES: dict[tuple[str, str], Rule] = {
     ("GET", "/api/v1/profiles"): _VIEW,
     ("GET", "/api/v1/profiles/{profile_id}"): _VIEW,
     ("GET", "/api/v1/profiles/{profile_id}/files/{name}"): _VIEW,
+    # A read of the caller's own profile's trace, asked of xctrace (#616).
+    ("GET", "/api/v1/profiles/{profile_id}/query"): _VIEW,
     ("GET", "/api/v1/recordings/events"): _OWNER,            # reads any directory on the Mac
     # Downloaded by their own principal, from another machine (#254, phase 3b).
     ("GET", "/api/v1/recordings/{recording_id}/files"): _VIEW,
@@ -405,6 +407,7 @@ BLIND: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/profiles"): "filtered",
     ("GET", "/api/v1/profiles/{profile_id}"): "filtered",
     ("GET", "/api/v1/profiles/{profile_id}/files/{name}"): "filtered",
+    ("GET", "/api/v1/profiles/{profile_id}/query"): "filtered",
     ("GET", "/api/v1/recordings/{recording_id}/files"): "filtered",
     ("GET", "/api/v1/screenshots"): "filtered",
     ("GET", "/api/v1/recordings/{recording_id}/files/{name}"): "filtered",

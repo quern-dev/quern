@@ -35,6 +35,7 @@ _NOT_ACTIONS: frozenset[str] = frozenset({
     "profiles.py:list_profiles",        # reads: kept profiles, their summaries and files
     "profiles.py:get_profile",
     "profiles.py:get_profile_file",
+    "profiles.py:query_profile",         # reads: asks xctrace about a kept trace (#616)
     "sessions.py:list_sessions",
     # Remote listener (#254, phase 3): its status is a read; the hello step
     # changes nothing -- the pairing it starts is logged when it completes.

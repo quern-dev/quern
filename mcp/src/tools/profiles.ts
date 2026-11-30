@@ -118,7 +118,7 @@ When xctrace refuses (a track or detail that is not there), the error is xctrace
   }, async ({ profile_id, ...question }) => {
     try {
       const id = checkId(profile_id);
-      const result = await apiRequest("POST", `/api/v1/profiles/${id}/query`, undefined, question,
+      const result = await apiRequest("GET", `/api/v1/profiles/${id}/query`, question, undefined,
         150_000) as { output: string } & Record<string, unknown>;
       const { output, ...meta } = result;
       return { content: [

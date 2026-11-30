@@ -6,8 +6,9 @@ import asyncio
 import contextlib
 import os
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
@@ -189,10 +190,13 @@ async def get_profile(request: Request, profile_id: str) -> dict:
     return await asyncio.to_thread(_own(request, profile_id).view)
 
 
-@router.post("/{profile_id}/query")
-async def query_profile(request: Request, profile_id: str, body: QueryProfileRequest) -> dict:
+@router.get("/{profile_id}/query")
+async def query_profile(request: Request, profile_id: str,
+                        body: Annotated[QueryProfileRequest, Query()]) -> dict:
     """Ask xctrace about a finished iOS profile's trace on this server (#616),
-    so an agent can dig in without downloading it."""
+    so an agent can dig in without downloading it. A GET, as the profile's
+    other reads are: it changes nothing, and a client key with view access
+    may ask of its own profiles (a POST would read as a change and need more)."""
     profile = _own(request, profile_id)
     show = {}
     if body.what == "show":

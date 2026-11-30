@@ -2203,8 +2203,9 @@ class StartProfileRequest(BaseModel):
 
 
 class QueryProfileRequest(BaseModel):
-    """Request body for POST /api/v1/profiles/{id}/query (#616): one question
-    of a finished iOS profile's trace, asked of xctrace itself."""
+    """Query parameters for GET /api/v1/profiles/{id}/query (#616): one question
+    of a finished iOS profile's trace, asked of xctrace itself. A list is
+    repeated keys: `functions=a&functions=b`."""
 
     model_config = ConfigDict(populate_by_name=True)
 
