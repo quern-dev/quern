@@ -23,8 +23,8 @@ Application [0,0 402x874] label="Settings" tap=201,437
   Button [16,380.3 370x52] id="com.apple.settings.general" label="General" tap=201,406.3
 ```
 
-- The frame is `[x,y widthxheight]` in points. Only the fields an element has are printed (`id`, `label`, `value`, JSON-quoted), then `disabled`, and `offscreen` where the read knows it (WDA only).
-- `tap` is the point `tap_element` taps for that element as it sits now: the frame's centre, or 85% across a switch, where the knob is. It is not XCTest's `hitPoint`.
+- The frame is `[x,y widthxheight]` in the screen's coordinates: points on iOS, device pixels on Android. Only the fields an element has are printed (`id`, `label`, `value`, JSON-quoted), then `disabled`, and `offscreen` where the read knows it (WDA only).
+- `tap` is the point the tree gives `tap_element` for that element as it sits now: the frame's centre, or 85% across a switch, where the knob is. On Android, `tap_element` by exact identifier alone goes through a uiautomator selector, which presses the frame's centre. It is not XCTest's `hitPoint`.
 - `interface orientation` is what the screen shows, read through sim-bridge on an iOS simulator. On a physical iPhone, on Android, and on a simulator without sim-bridge it reads `unknown`, with why. The device's own physical orientation is not reported.
 - Warnings the JSON answer carries (`warning`, `degraded`) are header lines here.
 - A read with no nesting -- `backend: coredevice`, `mode: "flat"` -- is listed flat, and the header says so. Elements found by probing a container the tree reported empty, or read from web content, follow the tree under a `not placed` line, because those reads do not place them.

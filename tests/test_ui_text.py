@@ -358,3 +358,24 @@ class TestRoute:
         resp = await _get(app, "?format=text&include_raw=true")
         assert resp.status_code == 400
         ctrl.get_ui_elements.assert_not_called()
+
+
+class TestTextInputsAreKept:
+    """An empty text input is somewhere to type, so drop_structural keeps it
+    (CodeRabbit on #810): UITextView is not one of the summary's interactive
+    types, and an unlabelled one was dropped."""
+
+    @pytest.mark.parametrize("kind", ["TextView", "TextField", "SecureTextField",
+                                      "TextArea", "SearchField"])
+    def test_an_unlabelled_text_input_is_not_structural(self, kind):
+        from server.device.ui_text import is_structural
+        from server.models import UIElement
+
+        el = UIElement(type=kind, label="", frame={"x": 0, "y": 0, "width": 100, "height": 40})
+        assert is_structural(el) is False
+
+    def test_the_list_is_the_one_quern_types_into(self):
+        from server.device.controller_ui import DeviceControllerUI
+        from server.device.ui_text import TEXT_INPUT_TYPES
+
+        assert TEXT_INPUT_TYPES == DeviceControllerUI._TEXT_FIELD_TYPES

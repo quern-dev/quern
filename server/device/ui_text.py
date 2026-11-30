@@ -4,10 +4,13 @@ One line per element, indented one space per level of nesting:
 
     Button [16,104 370x44] id="wifi" label="Wi-Fi" value="On" tap=201,126
 
-Type, then the frame as ``[x,y widthxheight]`` in points, then only the
+Type, then the frame as ``[x,y widthxheight]`` in the screen's coordinates --
+points on iOS, device pixels on Android, as the tree carries them -- then only the
 fields the element has: ``id``, ``label``, ``value``, and ``tap`` -- the point
-`tap_element` taps for it (`get_tap_point`), which is the frame's centre
-except for a switch, tapped at 85% of its width where the knob is. It is not
+the tree gives `tap_element` for it (`get_tap_point`): the frame's centre
+except for a switch, tapped at 85% of its width where the knob is. On Android
+an exact-identifier `tap_element` with no type or value goes through a
+uiautomator selector instead, which presses the frame's centre. It is not
 XCTest's hit point, and is labelled for what it is. Then the markers the
 element model carries: ``disabled``, and ``offscreen`` where the read says so
 (WDA only). Strings are JSON-quoted, so a label holding a newline or a quote
@@ -38,18 +41,30 @@ UNPLACED_HEADING = (
 )
 
 
+#: The element types quern types into, as `DeviceController._TEXT_FIELD_TYPES`
+#: has them; `tests/test_ui_text.py` holds the two equal.
+TEXT_INPUT_TYPES = frozenset(
+    {"textfield", "securetextfield", "textarea", "textview", "searchfield"})
+
+
 def is_structural(el: UIElement) -> bool:
     """An element that carries nothing an agent acts on or reads: no label,
     identifier or value, and not one of the kinds the screen summary keeps --
     an interactive type or navigation chrome (`generate_screen_summary`'s own
     predicates, so the two never disagree about what matters). The anonymous
-    `Other` and `Group` containers a tree is mostly made of. The Application
+    `Other` and `Group` containers a tree is mostly made of. A text input is
+    never one either, labelled or not. The Application
     element is never one: it is the screen."""
     if el.type == "Application":
         return False
     if el.label.strip() or el.identifier or el.value:
         return False
     if el.type.lower() in _INTERACTIVE_TYPES or _is_navigation_chrome(el):
+        return False
+    # An empty text input is still somewhere to type: UITextView is not in the
+    # summary's interactive types, and an unlabelled one was dropped
+    # (CodeRabbit on #810).
+    if el.type.lower() in TEXT_INPUT_TYPES:
         return False
     return True
 
