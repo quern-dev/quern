@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-11-29
+
+Its headline is a Mac's own say over what quern sends home: update checks can skip quern.dev, so the Mac isn't counted. Alongside that come a compact text form of `get_ui_tree` for agents, and setup fixes from an Intel MacBook: sim-bridge on Intel, no idb where nothing uses it, slow Homebrew builds waited out, and the pymobiledevice3 your shell uses.
+
 ### Added
 - **Update checks can skip quern.dev, so a Mac is not counted.** quern.dev counts installs and updates from the requests it receives: Cloudflare, which hosts it, records each one with its IP address. A new setting, **Include this Mac in usage counts** in the menu bar app's Settings or `quern set-usage-counts on|off` (`"usage_counts"` in `~/.quern/config.json`), decides where checks go. On, the default, nothing changes. Off, every update check, the automatic one, `quern check-updates`, the menu bar's Check for Updates and `quern update` alike, asks GitHub directly, and quern.dev is not contacted.
   - **Independent of the automatic check:** "Check for updates automatically" still decides whether quern checks on its own; usage counts decide where any check goes.
@@ -1083,7 +1087,8 @@ First versioned release — MVP with iOS and Android support.
 - Live device preview (CoreMediaIO for iOS, MJPEG streaming for Android).
 - `quern --version` command.
 
-[Unreleased]: https://github.com/quern-dev/quern/compare/v0.26.0...main
+[Unreleased]: https://github.com/quern-dev/quern/compare/v0.27.0...main
+[0.27.0]: https://github.com/quern-dev/quern/releases/tag/v0.27.0
 [0.26.0]: https://github.com/quern-dev/quern/releases/tag/v0.26.0
 [0.25.0]: https://github.com/quern-dev/quern/releases/tag/v0.25.0
 [0.25.0-beta.6]: https://github.com/quern-dev/quern/releases/tag/v0.25.0-beta.6
