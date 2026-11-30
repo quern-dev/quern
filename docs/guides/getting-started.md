@@ -16,8 +16,8 @@ That's it. The installer downloads the latest release to `~/.local/share/quern`,
 
 1. **Installs Python** (via Homebrew) if you don't already have a supported one (3.11–3.14), then creates a virtual environment and installs server dependencies
 2. **Checks for system tools** and offers to install what's missing:
-   - **Xcode Command Line Tools** — for `simctl` (simulator control) and `devicectl` (iOS 17+ devices). An Apple Silicon Mac that only drives iPhones on iOS 27 or later can do without them
-   - **idb + idb-companion** — only with Xcode before 26, on Apple Silicon or Intel. With Xcode 26 or later, simulator UI automation (accessibility tree, tapping, typing) runs on sim-bridge, which is built into Quern, and setup doesn't install idb or mention it
+   - **Xcode Command Line Tools** — for `simctl` (simulator control) and `devicectl` (iOS 17+ devices). An Apple Silicon Mac that only drives iPhones on iOS 27 or later can do without them. A release install ships the screen-mirror app already built; a git clone needs the tools to build it
+   - **idb + idb-companion** — only with Xcode before 26, on Apple Silicon or Intel. With Xcode 26 or later, simulator UI automation (accessibility tree, tapping, typing) runs on sim-bridge, which is built into Quern, and setup doesn't install idb or mention it. If sim-bridge can't load on a Mac, Quern says so and uses idb where it's installed; `quern setup` can install it
    - **pymobiledevice3** — for physical device screenshots, logs, and tunneling
    - **mitmproxy** — for network traffic interception
    - **Node.js** 22.19 or later — for the MCP wrapper
@@ -75,7 +75,7 @@ When everything's ready, you'll see a summary like this:
   All checks passed — ready to go!
 ```
 
-That run had Xcode 26, so the list has nothing about idb. With Xcode before 26, setup installs it, and the list also has `✓ idb_companion: installed` and `✓ idb (fb-idb): installed`.
+That run had Xcode 26, so the list has nothing about idb. With Xcode before 26, setup installs idb, and the list also has `✓ idb (fb-idb): installed`. On Apple Silicon it installs `idb_companion` too (`✓ idb_companion: installed`). The companion build setup offers is arm64-only, so on an Intel Mac install it yourself with `brew install facebook/fb/idb-companion`.
 
 Not everything needs to be green. If you're only working with simulators, you won't have tunneld or libimobiledevice — that's fine. Setup tells you what's missing and what it affects.
 
