@@ -119,8 +119,9 @@ def shadowing_roots() -> list[Path]:
 
 
 def find_pymobiledevice3_binary(
-    which: Callable[[str], str | None] | None = None,
+    which: Callable[..., str | None] | None = None,
     excluded_roots: list[Path] | None = None,
+    path: str | None = None,
 ) -> Path | None:
     """Find the pymobiledevice3 *CLI*, which is not the same file as the library.
 
@@ -136,10 +137,20 @@ def find_pymobiledevice3_binary(
     checks reported it as a problem with the user's pipx install, and the repair
     they advised would have caused it.
 
-    Both arguments are injected so the search can be replayed from a captured
+    So PATH is walked a directory at a time, in order, and the first copy outside
+    the shadowing roots wins. Only the first hit used to be read: one inside a
+    root sent the lookup straight to `pipx_candidates()`, skipping the rest of
+    PATH -- so during setup and update, with the venv prepended, a machine with
+    a per-user and a global copy got the global one even when the user's came
+    first on their PATH, and that is the copy that was reported, upgraded with
+    `sudo`, and baked into the daemon (#795).
+
+    `which`, `excluded_roots` and `path` (a PATH string; None reads the
+    environment) are injected so the search can be replayed from a captured
     machine (see tests/fixtures/envs/) and so "no roots to exclude" is a state a
     test can actually ask for -- it was previously indistinguishable from
-    "work it out yourself".
+    "work it out yourself". `which` is called as ``which(name, path=dir)``, the
+    `shutil.which` signature.
     """
     roots = shadowing_roots() if excluded_roots is None else excluded_roots
     # Resolved at call time, not bound as a default. `which=shutil.which` in the
@@ -148,33 +159,77 @@ def find_pymobiledevice3_binary(
     # real PATH. Caught by mutation: reverting this whole function to its old
     # behaviour still passed every test that claimed to cover it.
     lookup = which if which is not None else shutil.which
+    if path is None:
+        # What `shutil.which` itself falls back to when PATH is unset.
+        path = os.environ.get("PATH", os.defpath)
 
-    path = lookup("pymobiledevice3")
-    if path:
-        found = Path(path).resolve()
-        if not any(_is_inside(found, root) for root in roots):
+    seen: set[str] = set()
+    for directory in path.split(os.pathsep):
+        # An empty entry means the current directory to a shell. A copy found
+        # relative to wherever setup happened to be standing is not one to bake
+        # into a boot-time daemon, so it is not looked for.
+        if not directory or directory in seen:
+            continue
+        seen.add(directory)
+        hit = lookup("pymobiledevice3", path=directory)
+        if not hit:
+            continue
+        found = _usable_cli(Path(hit), roots)
+        if found is not None:
             return found
 
-    # The pipx CLI, wherever pipx put it. Only consulted when PATH yielded
-    # nothing usable, so this is a fallback rather than a preference -- if PATH
-    # resolves a real CLI, that one wins, whatever this order says.
+    # The pipx CLI, wherever pipx put it. Only consulted when no directory on
+    # PATH yielded a usable copy, so this is a fallback rather than a preference
+    # -- if PATH resolves a real CLI, that one wins, whatever this order says.
     for candidate in pipx_candidates():
         if not candidate.exists():
             continue
-        resolved = candidate.resolve()
-        # The same exclusion the PATH branch applies. Without it the fallback
+        # The same exclusion the PATH walk applies. Without it the fallback
         # was a way back in: `~/.local/bin/pymobiledevice3` is a shim whose
         # target is unconstrained, so it could resolve into the very venv the
-        # branch above had just rejected.
-        if any(_is_inside(resolved, root) for root in roots):
-            continue
-        return resolved
+        # walk above had just rejected.
+        found = _usable_cli(candidate, roots)
+        if found is not None:
+            return found
 
     return None
 
 
+def _usable_cli(candidate: Path, roots: list[Path]) -> Path | None:
+    """`candidate` resolved, or None if it is the library or cannot be told apart.
+
+    A path that cannot be resolved -- a symlink loop, an unreadable directory --
+    cannot be shown to lie outside the shadowing roots, so it is skipped rather
+    than returned: "could not tell" must not read as "this is the CLI".
+    """
+    try:
+        # Strict, because from Python 3.13 a non-strict resolve no longer
+        # raises on a symlink loop: it returns the loop's path, which would
+        # then be taken as the CLI (CodeRabbit on #809, and CI on 3.14).
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError:
+        # Not a loop: a path that is not on this machine. `which` and the
+        # pipx fallback only hand over files that exist, so in use this is a
+        # replayed capture (tests/fixtures/envs/), whose paths are another
+        # Mac's -- resolved as they always were.
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError):
+        # A loop, or a directory that cannot be read. RuntimeError is what a
+        # symlink loop raises before Python 3.13.
+        return None
+    if any(_is_inside(resolved, root) for root in roots):
+        return None
+    return resolved
+
+
 def pipx_candidates() -> list[Path]:
-    """Every place pipx puts a `pymobiledevice3`, newest layout first.
+    """Every place pipx puts a `pymobiledevice3`, global installs first.
+
+    The global ones lead because a global install is the one that survives an
+    unmounted home volume, and it is what setup installs when the home is
+    external -- so on a machine with both and nothing usable on PATH, the
+    global copy is the one a boot-time daemon can run. This order only decides
+    that case: a usable copy anywhere on PATH wins first (#795).
 
     pipx 1.5 moved the default `PIPX_HOME` on macOS to
     ``~/Library/Application Support/pipx``; before that it was ``~/.local/pipx``.
