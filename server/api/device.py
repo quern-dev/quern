@@ -40,6 +40,7 @@ from server.models import (
     SetHardwareKeyboardRequest,
     SetLocaleRequest,
     SetLocationRequest,
+    SetSimulatorAppearanceRequest,
     SetSimulatorSettingRequest,
     ShutdownDeviceRequest,
     SimBridgeSaturatedError,
@@ -1140,14 +1141,34 @@ async def grant_permission(request: Request, body: GrantPermissionRequest):
 @router.post("/locale")
 @logged_action("set_locale", category="device.action")
 async def set_locale(request: Request, body: SetLocaleRequest):
-    """Set the system locale (Android only)."""
+    """Set the system language and region: Android, a USB iPhone, or a
+    booted simulator (where apps see it once relaunched)."""
     controller = _get_controller(request)
     try:
-        udid = await controller.set_locale(
+        result = await controller.set_locale(
             lang=body.lang, country=body.country, udid=body.udid,
         )
         locale_tag = f"{body.lang}-{body.country}" if body.country else body.lang
-        return {"status": "ok", "udid": udid, "locale": locale_tag}
+        return {"status": "ok", "locale": locale_tag, **result}
+    except DeviceError as e:
+        raise _handle_device_error(e)
+
+
+@router.post("/appearance")
+@logged_action("set_simulator_appearance", category="device.action")
+async def set_simulator_appearance(request: Request, body: SetSimulatorAppearanceRequest):
+    """Dark mode, text size, Increase Contrast and Reduce Motion on a booted
+    simulator (#811). Fields left out are left alone; the answer says what
+    each changed from, and which need the app relaunched."""
+    controller = _get_controller(request)
+    act = current_action()
+    act.udid = body.udid
+    wanted = body.model_dump(exclude={"udid"}, exclude_none=True)
+    act.detail = " ".join(f"{k}={v}" for k, v in wanted.items())
+    try:
+        result = await controller.set_simulator_appearance(udid=body.udid, **wanted)
+        act.udid = result["udid"]
+        return {"status": "ok", **result}
     except DeviceError as e:
         raise _handle_device_error(e)
 
