@@ -564,9 +564,10 @@ holds in `flow_store`. `flows_captured` is only what survived.
 | `set_location` | POST | `/api/v1/device/location` | Set GPS location |
 | `open_url` | POST | `/api/v1/device/open-url` | Open a URL the way a tapped link does, through the system's routing: `simctl openurl` on a simulator whatever its UI backend, WDA `/url` on a physical iPhone, and on Android a VIEW intent with no package, with the BROWSABLE category for an http(s) link -- so universal links and App Links are checked as for a user. `direct=true` (Android only, needs `bundle_id`; 400 on iOS) delivers to the package instead, bypassing App Links verification, for staging builds. `bundle_id` names the app the link should open in: the response reports `opened_in_app` (null with `opened_in_app_error` when it could not tell), `foreground_app`, `foreground_activity` on Android, `crashed` on Android (from the crash buffer; null with `crash_check_error` when it could not be read), and a `warning` when it went elsewhere. `via` names the transport, `route` the routing |
 | `grant_permission` | POST | `/api/v1/device/permission` | Grant app permission |
-| `set_locale` | POST | `/api/v1/device/locale` | Set the system locale (Android) |
+| `set_locale` | POST | `/api/v1/device/locale` | Set the system language and region: Android, a USB iPhone, or a booted simulator (apps see it once relaunched; the answer says what it was before) |
 | `set_hardware_keyboard` | POST | `/api/v1/device/keyboard` | Attach/detach the simulated hardware keyboard (iOS simulators) |
 | `get_simulator_settings` | GET | `/api/v1/device/settings` | State of each simulator setting quern can change, and which runtimes each is verified on |
+| `set_simulator_appearance` | POST | `/api/v1/device/appearance` | Dark mode, text size (Dynamic Type), Increase Contrast and Reduce Motion on a booted simulator; each value read back, the answer says what it was before, `default` restores a new simulator's |
 | `set_simulator_setting` | POST | `/api/v1/device/settings` | Turn auto-correction, auto-capitalization, password AutoFill and other simulator settings on or off; 409 on a booted simulator unless `reboot: true` |
 | `set_font_scale` | POST | `/api/v1/device/font-scale` | Set the font scale (Android) |
 | `set_display_density` | POST | `/api/v1/device/display-density` | Set the display density / DPI (Android) |

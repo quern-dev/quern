@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Simulator appearance and language for testing like a user's phone (#811).** `set_simulator_appearance` sets a booted iOS simulator's dark mode, Dynamic Type size (up to the largest accessibility size), Increase Contrast and Reduce Motion, and `set_locale` now works on simulators too. These are the setups that find layout bugs nothing else does. A test-persona project's best finding was an iPhone SE at the largest text size where an app couldn't send a message at all. Measured on iOS 18.6, 26.5 and 27.2 simulators:
+  - **Live:** dark mode, text size and Increase Contrast reach an app that's already running, with no relaunch.
+  - **After a relaunch:** Reduce Motion and the language reach apps launched after them, and the answer's `relaunch_needed` says so. Settings came back in German after a relaunch, with no reboot.
+  - **Undo:** every value lasts until the simulator is erased, and quern doesn't put it back on its own. Each answer's `changed` says what the value was before, and `default` restores a new simulator's.
+  - **Confirmed:** each value is read back after it's set, so the answer is what the simulator now says. A simulator that isn't booted is refused with a reason.
 - **A physical iPhone says which tunnel reaches it** (#826, the route #781 asked for). `list_devices` and `resolve_device` carry `via`: `tunneld` (quern's own tunnel, over USB), `native` (the tunnel macOS keeps to a phone on Wi-Fi), `none` (no tunnel open yet; one opens on first use) or `unknown` (tunneld couldn't be asked), with `via_note` saying why for the last two. `tunnel` reads `native` or empty as before, and empty covered both tunneld and no tunnel at all. tunneld is asked once per listing, with a 2 s timeout, and a failed read is `unknown`, never `none`. Measured: an iPhone 11 on USB lists `via: "tunneld"`, as does `resolve_device` for it, and an iPhone 15 Pro and an iPad on Wi-Fi with no tunnel open list `none`.
 
 ## [0.27.0] - 2026-11-29
