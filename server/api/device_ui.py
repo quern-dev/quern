@@ -394,8 +394,8 @@ async def get_ui_elements(
         default=False,
         description=(
             "With format=text, leave out elements that carry no label, identifier "
-            "or value and are neither interactive nor navigation chrome -- the "
-            "anonymous containers. Their children move up a level."
+            "or value and are neither interactive, a text input nor navigation "
+            "chrome -- the anonymous containers. Their children move up a level."
         ),
     ),
 ):

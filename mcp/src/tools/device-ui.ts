@@ -52,7 +52,7 @@ format: "text" answers the same elements as compact text, a fraction of the JSON
       drop_structural: z
         .coerce.boolean()
         .optional()
-        .describe("With format='text' only: leave out anonymous containers (no label, identifier or value, not interactive or navigation chrome); their children move up a level. Default false."),
+        .describe("With format='text' only: leave out anonymous containers (no label, identifier or value, and not interactive, a text input or navigation chrome); their children move up a level. Default false."),
     }),
   }, async ({ udid, children_of, snapshot_depth, strategy, source_timeout, mode, include_raw, format, drop_structural }) => {
     try {
