@@ -4569,7 +4569,8 @@ class DeviceControllerUI:
 
         try:
             if self._is_android(udid):
-                found = check(elements, "android", await self.u2.px_per_dp(udid))
+                found = check(elements, "android", await self.u2.px_per_dp(udid),
+                              keyboard_package=await self.u2.keyboard_package(udid))
             else:
                 found = check(elements, "ios")
         except Exception:  # noqa: BLE001 -- advice, never the reason a read fails

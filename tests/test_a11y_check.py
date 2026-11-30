@@ -20,9 +20,10 @@ def ios(type_, label, x, y, w, h, **kw):
     return UIElement(type=type_, label=label, frame={"x": x, "y": y, "width": w, "height": h}, **kw)
 
 
-def droid(type_, label, x1, y1, x2, y2, depth, clickable=True, scrollable=False, **kw):
+def droid(type_, label, x1, y1, x2, y2, depth, clickable=True, scrollable=False,
+          package="com.android.settings", **kw):
     attrs = {"clickable": "true" if clickable else "false",
-             "scrollable": "true" if scrollable else "false"}
+             "scrollable": "true" if scrollable else "false", "package": package}
     return UIElement(type=type_, label=label, depth=depth, extra_attrs=attrs,
                      frame={"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1}, **kw)
 
@@ -175,10 +176,49 @@ class TestOnTheRead:
         ctrl = DeviceController()
         ctrl._is_android = lambda u: True
         ctrl.u2.px_per_dp = AsyncMock(return_value=2.625)
+        ctrl.u2.keyboard_package = AsyncMock(return_value="com.lge.ime")
+        key = droid("Button", "q", 0, 2000, 100, 2100, 1, package="com.lge.ime")
         summary: dict = {}
         await ctrl._note_accessibility(
-            summary, [TestAndroid.WINDOW, droid("Button", "Go", 543, 283, 627, 367, 1)], "emu")
+            summary, [TestAndroid.WINDOW, droid("Button", "Go", 543, 283, 627, 367, 1), key],
+            "emu")
         assert summary["accessibility"]["small_targets"][0]["width"] == 32
+        assert summary["accessibility"]["small_target_count"] == 1     # not the key
+
+
+class TestTheKeyboardIsNotTheApps:
+    def test_ios_keys_and_the_predictive_bar_are_left_out(self):
+        """Measured with Settings' search up on an iOS 27.2 simulator: 26
+        letter keys at 39-40 pt, and unlabelled suggestion cells above."""
+        keyboard = ios("GenericElement", "", 0, 590, 402, 284)
+        keys = [ios("Button", "Q", 5, 597, 39, 54), ios("Button", "shift", 5, 705, 51, 54,
+                identifier="shift"), ios("Button", "delete", 348, 705, 52, 54,
+                identifier="delete"), ios("Button", "", 20, 550, 120, 36)]
+        app_button = ios("Button", "Dictate", 302, 503, 17, 22)
+        found = check(screen_ios(keyboard, *keys, app_button), "ios")
+        assert [t["label"] for t in found["small_targets"]] == ["Dictate"]
+        assert "unnamed" not in found
+
+    def test_with_no_container_the_rows_above_the_lowest_key_are_left_out(self):
+        keys = [ios("Button", "Q", 5, 597, 39, 54), ios("Button", "space", 103, 759, 197, 54,
+                identifier="space"), ios("Button", "emoji", 54, 759, 49, 54,
+                identifier="emoji")]
+        assert check(screen_ios(*keys), "ios") is None
+
+    def test_without_its_keys_a_full_width_bottom_area_is_not_a_keyboard(self):
+        found = check(screen_ios(ios("Group", "", 0, 590, 402, 284),
+                                 ios("Button", "Go", 20, 600, 30, 30)), "ios")
+        assert found["small_target_count"] == 1
+
+    def test_android_keys_are_told_by_the_keyboards_package(self):
+        """An LG's keyboard is com.lge.ime, with no "inputmethod" in it."""
+        els = [TestAndroid.WINDOW,
+               droid("Button", "q", 0, 2000, 100, 2100, 1, package="com.lge.ime"),
+               droid("Button", "q", 0, 2000, 100, 2100, 1,
+                     package="com.google.android.inputmethod.latin"),
+               droid("Button", "Back", 0, 2300, 100, 2400, 1, package="com.android.systemui")]
+        assert check(els, "android", 3.0, keyboard_package="com.lge.ime") is None
+        assert check(els[:2], "android", 3.0)["small_target_count"] == 1    # unread: kept
 
 
 class TestTheRuleIsUnrounded:

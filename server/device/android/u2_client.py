@@ -480,8 +480,9 @@ class U2Backend:
 
     def __init__(self) -> None:
         self._devices: dict[str, object] = {}  # serial → u2.Device
-        #: (pixels per dp, when read), by serial, for the accessibility check (#812).
-        self._px_per_dp: dict[str, tuple[float, float]] = {}
+        #: (pixels per dp, keyboard package or None, when read), by serial,
+        #: for the accessibility check (#812).
+        self._px_per_dp: dict[str, tuple[float, str | None, float]] = {}
         #: Advanced by every forget_density: a read that began before one is
         #: not stored after it (CodeRabbit on #825).
         self._density_generation: dict[str, int] = {}
@@ -656,25 +657,43 @@ class U2Backend:
         dropped connection clear it at once. A failed read is not cached, and
         a read overlapping a clear is not stored.
         """
+        facts = await self._screen_facts(udid)
+        return facts[0] if facts else None
+
+    async def keyboard_package(self, udid: str) -> str | None:
+        """The package of the phone's current keyboard, read with the density
+        (`settings get secure default_input_method`): its keys are in every
+        tree read while it is up, and are not the app's. None when unread."""
+        facts = await self._screen_facts(udid)
+        return facts[1] if facts else None
+
+    async def _screen_facts(self, udid: str) -> tuple[float, str | None] | None:
         cached = self._px_per_dp.get(udid)
-        if cached is not None and time.monotonic() - cached[1] < DENSITY_TTL_S:
-            return cached[0]
+        if cached is not None and time.monotonic() - cached[2] < DENSITY_TTL_S:
+            return cached[0], cached[1]
         generation = self._density_generation.get(udid, 0)
 
-        def _read() -> float:
-            info = self._connect(udid).info
-            return float(info["displayWidth"]) / float(info["displaySizeDpX"])
+        def _read() -> tuple[float, str | None]:
+            device = self._connect(udid)
+            info = device.info
+            unit = float(info["displayWidth"]) / float(info["displaySizeDpX"])
+            try:
+                ime = device.shell(["settings", "get", "secure",
+                                    "default_input_method"]).output.strip()
+            except Exception:  # noqa: BLE001 -- the density alone still serves
+                ime = ""
+            return unit, (ime.split("/", 1)[0] or None) if ime and ime != "null" else None
 
         try:
-            unit = await asyncio.to_thread(_read)
+            unit, ime = await asyncio.to_thread(_read)
         except Exception:  # noqa: BLE001 -- could not tell, and the caller says so
             logger.debug("could not read the density of %s", udid, exc_info=True)
             return None
         if not unit or unit <= 0:
             return None
         if self._density_generation.get(udid, 0) == generation:
-            self._px_per_dp[udid] = (unit, time.monotonic())
-        return unit
+            self._px_per_dp[udid] = (unit, ime, time.monotonic())
+        return unit, ime
 
     def forget_density(self, udid: str) -> None:
         self._px_per_dp.pop(udid, None)

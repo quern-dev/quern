@@ -8,6 +8,11 @@ the read already has, so they cost no call to the device:
 - **Small touch targets:** under 44 pt on iOS (Apple's HIG) or 48 dp on
   Android (Material).
 
+The keyboard is the system's, and is left out: on iOS found by its keys'
+identifiers (`_keyboard_region`), its predictive bar included; on Android by
+its package, read from the phone's default input method (an LG's is
+com.lge.ime), along with the system bars.
+
 The rules follow pierridotite/mobile-agent-testers' `scripts/a11y.py` (MIT),
 which runs them on every screen its agents read: a control covering more than
 40% of the screen is a background tap area, not one to name; switches (which quern
@@ -75,6 +80,45 @@ def _cut(box: Box, frames: list[Box], small_is_height: bool) -> bool:
     return False
 
 
+#: Identifiers the iOS keyboard's own keys carry. Measured on an iOS 27.2
+#: simulator (sim-bridge) and an iPhone 11's tree push: shift, delete, space,
+#: more, emoji, dictation; the keys themselves are Buttons with no type to
+#: tell them from the app's.
+KEY_IDENTIFIERS = frozenset({"shift", "delete", "space", "more", "emoji", "dictation"})
+#: How far above the keyboard its predictive bar reaches, in points.
+PREDICTIVE_BAR_PT = 50.0
+
+
+def _keyboard_region(elements: list[UIElement], screen: Box) -> Box | None:
+    """Where the iOS keyboard is, its predictive bar included, or None.
+
+    The keyboard is the system's, not the app's: its letter keys are 39 pt
+    wide, and its suggestion cells have no labels, so without this every
+    screen with a keyboard up reported 26 small targets and 3 unnamed
+    controls (CodeRabbit on #825, measured). Found by its keys: the smallest
+    full-width element holding two of them that reaches the screen's bottom,
+    else the rows above the lowest key.
+    """
+    keys = [b for e in elements if (e.identifier or "") in KEY_IDENTIFIERS
+            and (b := _box(e)) is not None]
+    if len(keys) < 2:
+        return None
+    width = screen[2] - screen[0]
+    holders = []
+    for e in elements:
+        b = _box(e)
+        if (b is None or b[2] - b[0] < 0.9 * width or b[3] < screen[3] - 2
+                or sum(_inside(k, b) for k in keys) < 2):
+            continue
+        holders.append(b)
+    if holders:
+        top = min(holders, key=lambda b: (b[3] - b[1]))[1]
+    else:
+        row = max(k[3] - k[1] for k in keys)
+        top = min(k[1] for k in keys) - 3 * row
+    return (screen[0], top - PREDICTIVE_BAR_PT, screen[2], screen[3])
+
+
 def _attr(el: UIElement, name: str) -> bool:
     return (el.extra_attrs or {}).get(name) == "true"
 
@@ -107,7 +151,21 @@ def _named_inside(i: int, els: list[UIElement], box: Box) -> bool:
     return False
 
 
-def check(elements: list[UIElement], platform: str, px_per_unit: float | None = 1.0) -> dict | None:
+#: Never the app's on Android: the status and navigation bars.
+SYSTEM_PACKAGES = frozenset({"com.android.systemui"})
+
+
+def _not_the_apps(el: UIElement, keyboard_package: str | None) -> bool:
+    """An Android element the system draws: the keyboard (its window is in
+    the tree while it is up -- measured, Gboard's keys gave 39 small targets
+    on a moto x4) or the system bars."""
+    package = (el.extra_attrs or {}).get("package") or ""
+    return (package in SYSTEM_PACKAGES or "inputmethod" in package
+            or (keyboard_package is not None and package == keyboard_package))
+
+
+def check(elements: list[UIElement], platform: str, px_per_unit: float | None = 1.0,
+          keyboard_package: str | None = None) -> dict | None:
     """The screen's accessibility findings, or None when it passes.
 
     `platform` is "ios" (frames in points) or "android" (frames in pixels,
@@ -124,6 +182,8 @@ def check(elements: list[UIElement], platform: str, px_per_unit: float | None = 
             return None
         screen = (0.0, 0.0, max(b[2] for b in boxes), max(b[3] for b in boxes))
     area = (screen[2] - screen[0]) * (screen[3] - screen[1])
+    # Android's keyboard is told by its package instead (`_not_the_apps`).
+    keyboard = None if android else _keyboard_region(elements, screen)
 
     unnamed: list[dict] = []
     small: list[dict] = []
@@ -140,6 +200,10 @@ def check(elements: list[UIElement], platform: str, px_per_unit: float | None = 
             if _attr(el, "scrollable"):
                 scrolls.append((list(box), el.depth))
         if not _active(el, android):
+            continue
+        if keyboard is not None and _inside(box, keyboard):
+            continue
+        if android and _not_the_apps(el, keyboard_package):
             continue
         cx, cy = round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)
         if not (screen[0] <= cx <= screen[2] and screen[1] <= cy <= screen[3]):
