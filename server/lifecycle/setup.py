@@ -359,8 +359,23 @@ def _brew_has(formula: str) -> bool:
     Answers False when brew cannot be asked; a caller uses it only to turn a
     reported failure into a success, never the other way.
     """
+    return _brew_presence(formula) is True
+
+
+def _brew_presence(formula: str) -> bool | None:
+    """Whether Homebrew has *formula*: True, False, or None when it can't say.
+
+    `brew list --versions` exits 1 with no output for a formula that is not
+    installed, and 0 with its versions for one that is. Anything else -- brew
+    unreachable, an error -- is None, so "could not tell" is never read as
+    either answer.
+    """
     rc, stdout, _ = _run(["brew", "list", "--versions", formula], timeout=30)
-    return rc == 0 and bool(stdout)
+    if rc == 0 and stdout.strip():
+        return True
+    if rc == 1 and not stdout.strip():
+        return False
+    return None
 
 
 def _brew_install(formula: str) -> bool:
@@ -385,10 +400,16 @@ def _brew_install(formula: str) -> bool:
     if not _is_apple_silicon() and not _source_build_notice_shown:
         _source_build_notice_shown = True
         print(
-            "    Note: Homebrew has no prebuilt packages for Intel Macs, so it "
-            "builds each one from source. That can take many minutes per "
+            "    Note: Homebrew no longer builds new packages for Intel Macs, so "
+            "many build from source here. That can take many minutes per "
             "package; it is working, not stuck."
         )
+    # Asked before the install, so ownership is recorded only for a formula
+    # this install brought in. A formula already present -- an older version
+    # brew then failed to upgrade, or one installed outside PATH -- is the
+    # user's, and `quern uninstall` must not remove it (CodeRabbit on #758).
+    # Not knowing counts as not ours: leaving a tool behind is the safe side.
+    present_before = _brew_presence(formula)
     print(f"    Installing {formula} via Homebrew...")
     try:
         result = subprocess.run(
@@ -398,7 +419,8 @@ def _brew_install(formula: str) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     if result.returncode == 0 or _brew_has(formula):
-        _record_install("brew", formula)
+        if present_before is False:
+            _record_install("brew", formula)
         return True
     return False
 
