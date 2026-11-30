@@ -691,8 +691,10 @@ class ProfileManager:
     async def _export(self, trace: Path, schema: str | None) -> str:
         return await self._run_xctrace(xt.export_command(self.xctrace, trace, schema))
 
-    async def _run_xctrace(self, cmd: list[str]) -> str:
-        """One xctrace reading command: its output, or ProfileError with its words."""
+    async def _run_xctrace(self, cmd: list[str], refused_status: int = 500) -> str:
+        """One xctrace reading command: its output, or ProfileError with its words.
+        `refused_status` is the status when xctrace answers with an error: a
+        server fault for quern's own reads, the caller's for a query it wrote."""
         verb = f"xctrace {cmd[len(self.xctrace)]}"
         if not await asyncio.to_thread(xcode_available):
             # A profile resumed at start-up, recorded before Xcode went, is
@@ -711,7 +713,7 @@ class ProfileManager:
             raise
         if proc.returncode != 0:
             raise ProfileError(f"{verb} failed: {err.decode(errors='replace').strip()}"
-                               f" (exit {proc.returncode})", 500)
+                               f" (exit {proc.returncode})", refused_status)
         return out.decode(errors="replace")
 
     async def summarize(self, profile: Profile) -> dict:
@@ -929,6 +931,51 @@ class ProfileManager:
         return {"evicted": evicted, "used_bytes": used, "budget_bytes": limit}
 
     # -- files -----------------------------------------------------------------
+
+    async def query(self, profile: Profile, *, what: str, max_chars: int,
+                    track_type: str | None = None, max_depth: int | None = None,
+                    min_weight_percent: float | None = None, **show) -> dict:
+        """Ask xctrace about a finished iOS profile's own trace (#616): its
+        table of contents, the tracks of one dynamic type, or one detail.
+        The answer is capped at `max_chars`, and says how much was left out."""
+        if self._profiles.get(profile.id) is not profile:
+            raise ProfileError(f"{profile.id} was removed to make room", 404)
+        if profile.android:
+            raise ProfileError(
+                f"{profile.id} is an Android profile: its perfetto trace is read with "
+                "trace_processor or ui.perfetto.dev, not xctrace. download_profile fetches it.",
+                422)
+        if profile.state != "finished":
+            raise ProfileError(
+                f"{profile.id} is {profile.state}: its trace can be queried once finished", 409)
+        if not profile.trace.is_dir() or profile.trace.is_symlink():
+            raise ProfileError(f"{profile.id} has no trace bundle to query", 404)
+        if what == "toc":
+            cmd = xt.toc_command(self.xctrace, profile.trace)
+        elif what == "tracks":
+            cmd = xt.tracks_command(self.xctrace, profile.trace, track_type or "")
+        else:
+            cmd = xt.show_command(self.xctrace, profile.trace, **show)
+        profile.readers += 1
+        try:
+            out = await self._run_xctrace(cmd, refused_status=422)
+        finally:
+            profile.readers -= 1
+        dropped = 0
+        if what == "show" and show.get("detail") == "calltree":
+            out, dropped = xt.cut_calltree(out, max_depth=max_depth,
+                                           min_weight_percent=min_weight_percent)
+        text, truncated = xt.cap(out, max_chars)
+        answer = {"profile_id": profile.id, "what": what, "output": text,
+                  "chars": len(text), "total_chars": len(out), "truncated": truncated}
+        if dropped:
+            answer["rows_dropped"] = dropped
+        if truncated:
+            answer["note"] = (
+                f"Cut at {len(text):,} of {len(out):,} characters. Narrow it: a time window "
+                "(time_start_s, duration_s), filters or minimum_values, and for a call tree "
+                "max_depth, min_weight_percent, or functions such as hide-system-libraries.")
+        return answer
 
     async def zip_trace(self, profile: Profile) -> Path:
         """A temporary zip of the trace bundle; the caller removes it."""
