@@ -112,7 +112,7 @@ When xctrace refuses (a track or detail that is not there), the error is xctrace
       focus: z.string().optional().describe("A summary row's node id: follow its focus action to the detail behind it"),
       title: z.string().optional().describe("With focus: which focus action, when a row has several"),
       max_depth: z.number().int().min(1).optional().describe("A call tree: leave out rows deeper than this"),
-      min_weight_percent: z.number().positive().max(100).optional().describe("A call tree: leave out rows lighter than this share of the whole (e.g. 5)"),
+      min_weight_percent: z.number().positive().max(100).optional().describe("A call tree: leave out rows lighter than this percentage of the tree shown -- a thread's own tree when track is a thread (e.g. 5)"),
       max_chars: z.number().int().min(500).max(200000).optional().describe("Cut the answer here (default 20000)"),
     }),
   }, async ({ profile_id, ...question }) => {
