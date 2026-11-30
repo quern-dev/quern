@@ -348,21 +348,81 @@ def _find_brew_binary(name: str) -> str | None:
     return None
 
 
+#: Printed once per setup run, before the first install on a Mac where
+#: Homebrew compiles from source (#757), so a long build is not read as a hang.
+_source_build_notice_shown = False
+
+
+def _brew_has(formula: str) -> bool:
+    """True when Homebrew reports *formula* installed.
+
+    Answers False when brew cannot be asked; a caller uses it only to turn a
+    reported failure into a success, never the other way.
+    """
+    return _brew_presence(formula) is True
+
+
+def _brew_presence(formula: str) -> bool | None:
+    """Whether Homebrew has *formula*: True, False, or None when it can't say.
+
+    `brew list --versions` exits 1 with no output for a formula that is not
+    installed, and 0 with its versions for one that is. Anything else -- brew
+    unreachable, an error -- is None, so "could not tell" is never read as
+    either answer.
+    """
+    rc, stdout, _ = _run(["brew", "list", "--versions", formula], timeout=30)
+    if rc == 0 and stdout.strip():
+        return True
+    if rc == 1 and not stdout.strip():
+        return False
+    return None
+
+
 def _brew_install(formula: str) -> bool:
-    """Install a Homebrew formula. Returns True on success."""
+    """Install a Homebrew formula. Returns True when it ends up installed.
+
+    No timeout (#757). This had one of five minutes, which a bottle never
+    comes near but a source build routinely passes -- and Homebrew builds
+    every formula from source on an Intel Mac now, and on any Mac for a
+    formula without a bottle. Measured on a 2018 MacBook Pro: libimobiledevice
+    took about 22 minutes, so setup killed `brew`, reported "Homebrew install
+    failed", and the build finished anyway; node's was killed inside its cmake
+    dependency at the five-minute mark. Setup asks before each install,
+    Homebrew streams its own progress, and Ctrl-C still stops it, so a hang
+    is visible and interruptible; a timer cannot tell one from a long build,
+    and killing the build is the worst way to end either.
+
+    A non-zero exit is checked against what Homebrew then reports, so an
+    install that completed but failed a later step (linking, a post-install
+    hook) is not reported as missing.
+    """
+    global _source_build_notice_shown
+    if not _is_apple_silicon() and not _source_build_notice_shown:
+        _source_build_notice_shown = True
+        print(
+            "    Note: Homebrew no longer builds new packages for Intel Macs, so "
+            "many build from source here. That can take many minutes per "
+            "package; it is working, not stuck."
+        )
+    # Asked before the install, so ownership is recorded only for a formula
+    # this install brought in. A formula already present -- an older version
+    # brew then failed to upgrade, or one installed outside PATH -- is the
+    # user's, and `quern uninstall` must not remove it (CodeRabbit on #758).
+    # Not knowing counts as not ours: leaving a tool behind is the safe side.
+    present_before = _brew_presence(formula)
     print(f"    Installing {formula} via Homebrew...")
     try:
         result = subprocess.run(
             ["brew", "install", formula],
             stdin=subprocess.DEVNULL,
-            timeout=300,  # 5 min timeout for installs
         )
-        if result.returncode == 0:
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if result.returncode == 0 or _brew_has(formula):
+        if present_before is False:
             _record_install("brew", formula)
-            return True
-        return False
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+        return True
+    return False
 
 
 def _brew_python(formula: str, version: str) -> str | None:

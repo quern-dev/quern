@@ -18,6 +18,7 @@ from server.lifecycle.setup import (
     CheckResult,
     CheckStatus,
     SetupReport,
+    _brew_install,
     _diagnose_developer_dir,
     _fix_developer_dir_for_setup,
     _home_is_on_external,
@@ -1287,9 +1288,10 @@ class TestInstallManifest:
 class TestBrewInstallTracking:
     def test_successful_install_recorded(self, tmp_path):
         manifest_path = tmp_path / ".quern" / "installed-by-setup.json"
+        run, _ = TestBrewInstallLongBuilds._runner(install_rc=0, listed="libimobiledevice 1.4.0_3")
         with (
             patch("server.lifecycle.setup.INSTALL_MANIFEST", manifest_path),
-            patch("server.lifecycle.setup.subprocess.run", return_value=_mock_run(returncode=0)),
+            patch("server.lifecycle.setup.subprocess.run", side_effect=run),
         ):
             from server.lifecycle.setup import _brew_install
 
@@ -1308,6 +1310,119 @@ class TestBrewInstallTracking:
             assert _brew_install("node") is False
             data = _read_manifest()
             assert "node" not in data.get("brew", [])
+
+
+class TestBrewInstallLongBuilds:
+    """#757: source builds outlast any fixed timer, and a non-zero exit is not
+    the last word on whether the formula got installed."""
+
+    @staticmethod
+    def _runner(install_rc: int, listed: str, before: str | int = ""):
+        """`listed` is what `brew list --versions` says after the install,
+        `before` what it says before: a version string, "" for absent, or an
+        exit code other than 0 and 1 for "brew could not be asked"."""
+        calls: list[tuple[list[str], dict]] = []
+        state = {"installed": False}
+
+        def run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            if cmd[:2] == ["brew", "install"]:
+                state["installed"] = True
+                return _mock_run(returncode=install_rc)
+            if cmd[:3] == ["brew", "list", "--versions"]:
+                answer = listed if state["installed"] else before
+                if isinstance(answer, int):
+                    return _mock_run(returncode=answer)
+                return _mock_run(stdout=answer, returncode=0 if answer else 1)
+            raise AssertionError(f"unexpected command {cmd}")
+
+        return run, calls
+
+    def test_install_has_no_timeout(self, tmp_path):
+        """Measured: a 22-minute libimobiledevice build was killed at five."""
+        run, calls = self._runner(install_rc=0, listed="")
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST", tmp_path / "m.json"),
+            patch("server.lifecycle.setup.subprocess.run", side_effect=run),
+        ):
+            assert _brew_install("libimobiledevice") is True
+        install = [kw for cmd, kw in calls if cmd[:2] == ["brew", "install"]]
+        assert install and "timeout" not in install[0]
+
+    def test_nonzero_exit_but_installed_is_success(self, tmp_path):
+        manifest_path = tmp_path / ".quern" / "installed-by-setup.json"
+        run, _ = self._runner(install_rc=1, listed="libimobiledevice 1.4.0_3")
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST", manifest_path),
+            patch("server.lifecycle.setup.subprocess.run", side_effect=run),
+        ):
+            assert _brew_install("libimobiledevice") is True
+            assert "libimobiledevice" in _read_manifest()["brew"]
+
+    def test_a_formula_already_present_is_not_recorded_as_setups(self, tmp_path):
+        """`quern uninstall` removes what the manifest names, so a formula the
+        user had before must never be written there (CodeRabbit on #758)."""
+        manifest_path = tmp_path / ".quern" / "installed-by-setup.json"
+        for install_rc in (0, 1):   # an upgrade that succeeded, and one that failed
+            run, _ = self._runner(install_rc=install_rc, listed="python@3.13 3.13.9",
+                                  before="python@3.13 3.13.1")
+            with (
+                patch("server.lifecycle.setup.INSTALL_MANIFEST", manifest_path),
+                patch("server.lifecycle.setup.subprocess.run", side_effect=run),
+            ):
+                assert _brew_install("python@3.13") is True
+                assert "python@3.13" not in _read_manifest().get("brew", []), install_rc
+
+    def test_unknown_presence_before_is_not_ownership(self, tmp_path):
+        manifest_path = tmp_path / ".quern" / "installed-by-setup.json"
+        run, _ = self._runner(install_rc=0, listed="node 22.19.0", before=2)
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST", manifest_path),
+            patch("server.lifecycle.setup.subprocess.run", side_effect=run),
+        ):
+            assert _brew_install("node") is True
+            assert "node" not in _read_manifest().get("brew", [])
+
+    def test_nonzero_exit_and_not_installed_is_failure(self, tmp_path):
+        manifest_path = tmp_path / ".quern" / "installed-by-setup.json"
+        run, _ = self._runner(install_rc=1, listed="")
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST", manifest_path),
+            patch("server.lifecycle.setup.subprocess.run", side_effect=run),
+        ):
+            assert _brew_install("node") is False
+            assert "node" not in _read_manifest().get("brew", [])
+
+    def test_brew_that_cannot_be_executed_is_a_failure_not_a_crash(self, tmp_path):
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST", tmp_path / "m.json"),
+            patch("server.lifecycle.setup.subprocess.run",
+                  side_effect=PermissionError("brew lost its exec bit")),
+        ):
+            assert _brew_install("node") is False
+
+    def test_intel_notice_is_printed_once(self, tmp_path, capsys, monkeypatch):
+        run, _ = self._runner(install_rc=0, listed="")
+        monkeypatch.setattr("server.lifecycle.setup._source_build_notice_shown", False)
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST", tmp_path / "m.json"),
+            patch("server.lifecycle.setup.subprocess.run", side_effect=run),
+            patch("server.lifecycle.setup._is_apple_silicon", return_value=False),
+        ):
+            _brew_install("libplist")
+            _brew_install("node")
+        assert capsys.readouterr().out.count("many build from source") == 1
+
+    def test_no_notice_on_apple_silicon(self, tmp_path, capsys, monkeypatch):
+        run, _ = self._runner(install_rc=0, listed="")
+        monkeypatch.setattr("server.lifecycle.setup._source_build_notice_shown", False)
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST", tmp_path / "m.json"),
+            patch("server.lifecycle.setup.subprocess.run", side_effect=run),
+            patch("server.lifecycle.setup._is_apple_silicon", return_value=True),
+        ):
+            _brew_install("node")
+        assert "from source" not in capsys.readouterr().out
 
 
 # ── Prompt TTY fallback ───────────────────────────────────────────────
