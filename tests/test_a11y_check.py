@@ -205,6 +205,14 @@ class TestTheKeyboardIsNotTheApps:
                 identifier="emoji")]
         assert check(screen_ios(*keys), "ios") is None
 
+    def test_the_window_is_never_the_keyboard(self):
+        """With no container in the tree, the full-screen Application holds
+        the keys too: taking it would hide every control on the screen."""
+        keys = [ios("Button", "space", 103, 759, 197, 54, identifier="space"),
+                ios("Button", "emoji", 54, 759, 49, 54, identifier="emoji")]
+        found = check(screen_ios(*keys, ios("Button", "Go", 20, 100, 30, 30)), "ios")
+        assert [t["label"] for t in found["small_targets"]] == ["Go"]
+
     def test_without_its_keys_a_full_width_bottom_area_is_not_a_keyboard(self):
         found = check(screen_ios(ios("Group", "", 0, 590, 402, 284),
                                  ios("Button", "Go", 20, 600, 30, 30)), "ios")

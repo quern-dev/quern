@@ -105,9 +105,13 @@ def _keyboard_region(elements: list[UIElement], screen: Box) -> Box | None:
         return None
     width = screen[2] - screen[0]
     holders = []
+    height = screen[3] - screen[1]
     for e in elements:
         b = _box(e)
-        if (b is None or b[2] - b[0] < 0.9 * width or b[3] < screen[3] - 2
+        # Not the window itself, nor anything most of the screen tall: either
+        # would make every control "the keyboard's" (mutation found it).
+        if (b is None or e.type == "Application" or b[3] - b[1] > 0.6 * height
+                or b[2] - b[0] < 0.9 * width or b[3] < screen[3] - 2
                 or sum(_inside(k, b) for k in keys) < 2):
             continue
         holders.append(b)
