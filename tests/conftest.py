@@ -333,6 +333,20 @@ def _no_native_tunnels(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_tunneld_listing(monkeypatch):
+    """Never ask the real tunneld for its tunnels from a listing (#826): it
+    runs as root on a developer's Mac, and its answer would decide what a test
+    reports. Answered as "could not be asked", which claims nothing about a
+    phone. Tests of the read keep the real function, imported before this."""
+    from server.device.ios import tunneld
+
+    async def _not_asked(timeout: float = 2.0):
+        return None, "tunneld not asked from a test"
+
+    monkeypatch.setattr(tunneld, "tunneld_listing", _not_asked)
+
+
+@pytest.fixture(autouse=True)
 def _transports_forgotten(monkeypatch):
     """How devicectl last saw each phone (#781) is per test: one test's
     listing must not decide another's no-tunnel wording."""

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A physical iPhone says which tunnel reaches it** (#826, the route #781 asked for). `list_devices` and `resolve_device` carry `via`: `tunneld` (quern's own tunnel, over USB), `native` (the tunnel macOS keeps to a phone on Wi-Fi), `none` (no tunnel open yet; one opens on first use) or `unknown` (tunneld couldn't be asked), with `via_note` saying why for the last two. `tunnel` reads `native` or empty as before, and empty covered both tunneld and no tunnel at all. tunneld is asked once per listing, with a 2 s timeout, and a failed read is `unknown`, never `none`. Measured: an iPhone 11 on USB lists `via: "tunneld"`, as does `resolve_device` for it, and an iPhone 15 Pro and an iPad on Wi-Fi with no tunnel open list `none`.
+
 ## [0.27.0] - 2026-11-29
 
 Its headline is a Mac's own say over what quern sends home: update checks can skip quern.dev, so the Mac isn't counted. Alongside that come a compact text form of `get_ui_tree` for agents, and setup fixes from an Intel MacBook: sim-bridge on Intel, no idb where nothing uses it, slow Homebrew builds waited out, and the pymobiledevice3 your shell uses.

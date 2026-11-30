@@ -284,6 +284,34 @@ async def get_tunneld_devices() -> dict[str, list[dict]]:
         return {}
 
 
+async def tunneld_listing(timeout: float = 2.0) -> tuple[dict[str, list[dict]] | None, str]:
+    """tunneld's tunnels, telling "no tunnels" from "could not ask" (#826).
+
+    `get_tunneld_devices` answers {} for both, which is fine where a missing
+    tunnel only means "try another way", but not for reporting a phone's
+    route: there an empty answer is a claim that no tunnel is open. So this
+    answers (tunnels, "") when tunneld answered, ({}, why) when it is not
+    running -- known, and so no tunneld route -- and (None, why) when it could
+    not be asked, which says nothing about the phone.
+    """
+    try:
+        async with httpx.AsyncClient(trust_env=False) as client:
+            resp = await client.get(TUNNELD_URL, timeout=timeout)
+    except httpx.ConnectError:
+        return {}, "tunneld is not running"
+    except (httpx.HTTPError, OSError) as e:
+        return None, f"tunneld could not be asked ({type(e).__name__})"
+    if resp.status_code != 200:
+        return None, f"tunneld answered HTTP {resp.status_code}"
+    try:
+        tunnels = resp.json()
+    except ValueError:
+        return None, "tunneld answered something that is not JSON"
+    if not isinstance(tunnels, dict):
+        return None, "tunneld answered something that is not a list of tunnels"
+    return tunnels, ""
+
+
 async def _map_through_devicectl(devices: dict[str, list[dict]]) -> None:
     """Cache the tunnel UDID of each CoreDevice UUID devicectl lists among
     `devices`: its JSON carries both, the UUID and `hardwareProperties.udid`.
