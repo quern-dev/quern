@@ -95,14 +95,37 @@ gh api "repos/$OWNER/$NAME/issues/$N/comments?per_page=100" --paginate \
 | python3 -c '
 import re, sys
 
+# Two tally formats. The first, to about #780:  Pre-merge checks | ✅ 4 | ❌ 1
+# The second draws each count as an image and puts its word in the alt text:
+#   Pre-merge checks: <sup>...alt="Passed"...</sup> 3 · <sup>...alt="Failed"...</sup> 1
+# A parser that knew only the first printed "the phrase appears but no table
+# does" for every PR from about #785 on, five of them carrying a failing or
+# inconclusive check -- the blind spot this section exists to close, back
+# again on a format change (#824). So both are read, and an unknown format
+# still lands on that line rather than on a passing report.
 TALLY = re.compile(r"Pre-merge checks \| ([^<\n]*)")
+TALLY_IMG = re.compile(r"Pre-merge checks:(.*?)</summary>", re.DOTALL)
+COUNTER = re.compile(r"alt=\"([^\"]+)\"[^>]*>\s*(?:</picture>\s*)?</sup>\s*(\d+)")
+
+def tally_of(c):
+    """(tally as printed, failing count it declares), or None for no table."""
+    if (m := TALLY.findall(c)):
+        tally = m[-1].strip()
+        declared = re.search(r"❌\s*(\d+)", tally)
+        return tally, int(declared.group(1)) if declared else 0
+    for block in reversed(TALLY_IMG.findall(c)):
+        counters = COUNTER.findall(block)
+        if counters:
+            tally = " · ".join(f"{word} {n}" for word, n in counters)
+            return tally, sum(int(n) for word, n in counters if word.lower() != "passed")
+    return None
 
 comments = [c for c in sys.stdin.read().split("\x00CR-COMMENT\x00") if c.strip()]
 # Select on "yields a tally", not "mentions the phrase". A comment can name
 # "Pre-merge checks" in prose -- a reply about them, a quoted heading -- and
 # then the tally regex finds nothing, so indexing [-1] raises IndexError and
 # takes the whole script'"'"'s exit code with it.
-withtable = [(c, m[-1].strip()) for c in comments if (m := TALLY.findall(c))]
+withtable = [(c, t) for c in comments if (t := tally_of(c))]
 if not withtable:
     if any("Pre-merge checks" in c for c in comments):
         print("  (the phrase appears but no table does -- read the comments by hand)")
@@ -113,7 +136,7 @@ if len(withtable) > 1:
     print(f"  note: {len(withtable)} comments carry a table; reading the newest")
 
 # The newest one, and everything below is parsed from it alone.
-text, tally = withtable[-1]
+text, (tally, declared) = withtable[-1]
 print(f"  tally: {tally}")
 
 # Rows look like:  | Check name | <status> | explanation | resolution |
@@ -144,14 +167,22 @@ print(f"  tally: {tally}")
 start = text.rfind("Pre-merge checks")
 region = text[start:]
 END = re.compile(
-    r"(?:<summary>|^\s*#{1,6}\s*)[^<\n]*"
+    r"<!-- pre_merge_checks_walkthrough_end -->"
+    r"|(?:<summary>|^\s*#{1,6}\s*)[^<\n]*"
     r"(?:Finishing Touches|Generate docstrings|Generate unit tests)",
     re.MULTILINE,
 )
 end = END.search(region)
 if end:
     region = region[:end.start()]
-rows = re.findall(r"\|([^|\n]{1,60})\|([^|\n]{0,40})\|([^|\n]*)", region)
+# The status cell is either text ("⚠️ Warning") or, in the image format, an
+# image whose alt text is the status: ![Warning](https://.../pre-merge-checks-
+# warning.svg), about 95 characters. A 40-character cell dropped every row of
+# that format, so it is wide enough for the URL and read by its alt text.
+STATUS_IMG = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+rows = [(name, (m.group(1) if (m := STATUS_IMG.search(status)) else status), why)
+        for name, status, why in
+        re.findall(r"\|([^|\n]{1,60})\|([^|\n]{0,240})\|([^|\n]*)", region)]
 NOISE = "docstring coverage"
 real, noise = [], []
 for name, status, why in rows:
@@ -186,8 +217,6 @@ if noise:
 # The count is the real guard. Widening a regex fixes the case you thought of;
 # comparing what was parsed against what the tally claims catches the next one
 # too, which is the whole complaint this script exists to make.
-declared = re.search(r"\u274c\s*(\d+)", tally)
-declared = int(declared.group(1)) if declared else 0
 parsed = len(real) + len(noise)
 if declared and parsed != declared:
     print(f"  WARNING: tally declares {declared} failing but {parsed} row(s) "
