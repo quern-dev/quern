@@ -174,6 +174,50 @@ def find_simulator_kit(developer_dir: str | Path) -> Path | None:
     return None
 
 
+def _source_digest() -> str | None:
+    """The digest of the sim-bridge source, which names the binary built from it."""
+    source = _find_source()
+    if source is None:
+        return None
+    try:
+        return hashlib.sha256(source.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def load_problem(report: dict | None) -> str | None:
+    """Why a started bridge cannot drive simulators, or None if it can.
+
+    From the ready message (#748). A bridge used to report ready whatever
+    `loadFrameworks()` managed, so one that could resolve no touch input passed
+    the handshake and every gesture was routed to it.
+
+    A report without the fields is a failure, not a pass. The binary is always
+    rebuilt from the current source (`ensure_binary` keys on its digest), so a
+    bridge that does not say what loaded is not one this server built, and
+    "could not tell" must not read as "works".
+    """
+    if not isinstance(report, dict):
+        return "sim-bridge cannot drive simulators: it sent no ready report."
+    failures = report.get("load_failures")
+    hid = report.get("hid")
+    if not isinstance(failures, dict) or not isinstance(hid, bool):
+        return ("sim-bridge cannot drive simulators: its ready message did not say "
+                "what loaded.")
+    if not failures and hid:
+        return None
+    parts = [f"{name}: {why}" for name, why in sorted(failures.items())]
+    if not hid and not failures:
+        parts.append("the touch-input symbols in SimulatorKit did not resolve")
+    return (
+        "sim-bridge cannot drive simulators on this Mac ("
+        + "; ".join(parts)
+        + "). Simulators use idb instead where it is installed (`quern setup` "
+        "installs it); without it, simulator gestures fail until this is fixed. "
+        "Check the selected Xcode with `xcode-select -p`."
+    )
+
+
 class SimBridgeManager:
     """Manages the sim-bridge subprocess lifecycle and communication."""
 
@@ -190,6 +234,19 @@ class SimBridgeManager:
         self._stamp_path = QUERN_BIN_DIR / f"{BINARY_NAME}.sha256"
         self._pending_response: asyncio.Future | None = None
         self._operations = 0
+        #: The ready message's own account of what loaded (#748), or None
+        #: before a bridge has started.
+        self._load_report: dict | None = None
+        #: Set when a bridge started but reported it cannot drive simulators:
+        #: ``(source digest, developer dir, message)``. `is_available` answers
+        #: False while both still match, so routing moves to idb instead of
+        #: sending every gesture to a bridge known not to work. Either one
+        #: changing -- a new quern, `xcode-select -s` -- is worth trying again.
+        self._load_failure: tuple[str, str, str] | None = None
+        #: Called with the message when a started bridge reports it cannot
+        #: drive simulators. The controller adopts "unavailable" at once, so
+        #: the very next call routes to idb rather than the next refresh.
+        self.on_load_failure = None
 
     async def is_available(self) -> bool:
         """Check if sim-bridge can be compiled and used."""
@@ -206,7 +263,21 @@ class SimBridgeManager:
         dev_dir = out.strip()
         if not dev_dir:
             return False
-        return find_simulator_kit(dev_dir) is not None
+        if find_simulator_kit(dev_dir) is None:
+            return False
+        if self._load_failure is not None:
+            digest, failed_dir, _ = self._load_failure
+            if failed_dir == dev_dir and digest == _source_digest():
+                return False
+            # Something moved since the failure. Clear it and let the next
+            # start report afresh rather than carry a stale verdict.
+            self._load_failure = None
+        return True
+
+    @property
+    def load_failure(self) -> str | None:
+        """Why the last bridge started could not drive simulators, if it couldn't."""
+        return self._load_failure[2] if self._load_failure else None
 
     async def ensure_binary(self) -> Path:
         """Lazy-compile sim-bridge if needed. Returns path to binary."""
@@ -294,6 +365,12 @@ class SimBridgeManager:
         self._cleanup_state()
 
         binary = await self.ensure_binary()
+        # The toolchain this bridge is started on, taken now rather than once
+        # it has failed: a failure must be recorded against the Xcode that
+        # produced it, not whichever one is selected by the time it is
+        # recorded, or switching to a working Xcode mid-failure would block
+        # that one (CodeRabbit on #807).
+        identity = (_source_digest() or "", await self._developer_dir())
         logger.info("Starting sim-bridge")
 
         self._ready.clear()
@@ -313,6 +390,38 @@ class SimBridgeManager:
             logger.error("sim-bridge did not become ready in 15s")
             await self._kill_process()
             raise DeviceError("sim-bridge failed to start (timeout)", tool=_TOOL)
+
+        problem = load_problem(self._load_report)
+        if problem is not None:
+            await self._record_load_failure(problem, identity)
+            raise DeviceError(problem, tool=_TOOL)
+
+    async def _developer_dir(self) -> str:
+        """`xcode-select -p`, or "" when it cannot be read."""
+        try:
+            out = await probe_stdout("xcode-select", "-p", tool="xcode-select")
+        except Exception:
+            logger.debug("xcode-select probe failed", exc_info=True)
+            return ""
+        return (out or "").strip()
+
+    async def _record_load_failure(self, problem: str, identity: tuple[str, str]) -> None:
+        """Stop a bridge that cannot drive simulators, and say so where it counts.
+
+        Logged at error, not left on stderr at debug where the failures used to
+        go. Recorded against the source and developer directory, so routing
+        does not come back here until one of them changes.
+        """
+        logger.error("%s", problem)
+        await self._kill_process()
+        digest, dev_dir = identity
+        self._load_failure = (digest, dev_dir, problem)
+        callback = self.on_load_failure
+        if callback is not None:
+            try:
+                callback(problem)
+            except Exception:
+                logger.exception("sim-bridge load-failure handler raised")
 
     async def _stdout_reader(self) -> None:
         """Background task: reads JSON lines from subprocess stdout."""
@@ -369,6 +478,7 @@ class SimBridgeManager:
         if "event" in msg:
             event = msg["event"]
             if event == "ready":
+                self._load_report = msg
                 logger.info("sim-bridge ready")
                 self._ready.set()
             return

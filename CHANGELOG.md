@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **The docs no longer say quern.dev keeps no data.** The README and the updates guide said the check involved "no IP logging" and "no data is stored". Cloudflare records each request with its IP address, and the counts are made from those records. Both now say so, and point to quern.dev's privacy page.
+- **A sim-bridge that can't drive simulators no longer passes as working** (#748). sim-bridge reported ready whatever its frameworks did, and wrote load failures only to its own stderr, which the server logs at debug. The server routed simulators to it on a static check (`swiftc`, the source, a SimulatorKit file), so a bridge that could resolve no touch input got every simulator gesture, and the idb that setup installed sat unused.
+  - **What the bridge reports:** its ready message now says which frameworks failed to load, and why, and whether SimulatorKit's touch-input symbols resolved.
+  - **What the server does with it:** a bridge that can't drive simulators is stopped, the error names what failed, and simulators move to idb at once.
+  - **How long that lasts:** until quern or the selected Xcode changes. Either one makes the bridge worth trying again.
 
 ## [0.26.0] - 2026-11-28
 
