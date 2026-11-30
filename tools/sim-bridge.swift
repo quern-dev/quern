@@ -1290,7 +1290,8 @@ func objectAtPointOnTranslator(
     ) as? NSObject
 }
 
-func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? = nil) -> Any? {
+func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? = nil,
+                augment: AugmentOptions = AugmentOptions()) -> Any? {
     guard sharedTranslator != nil else {
         logErr("[ax] translator not available")
         return nil
@@ -1323,11 +1324,23 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
     stampElementTranslation(token: token, on: rootElement)
     stampSubtree(rootElement, token: token)
 
+    let lit = litPanel(udid: udid, device: device)
     let transform = axTransform(udid: udid, device: device, root: rootElement,
-                                front: translation, lit: litPanel(udid: udid, device: device))
+                                front: translation, lit: lit)
 
-    let tree = walkElement(rootElement, transform: transform, depth: 0,
+    let walkStart = Date()
+    var tree = walkElement(rootElement, transform: transform, depth: 0,
                           deadline: deadline, nested: true)
+    if augment.fill || augment.web || augment.occlusion {
+        // SPIKE: hit-test passes in this process (augmentTree).
+        let walkMs = Int(Date().timeIntervalSince(walkStart) * 1000)
+        tree = augmentTree(tree, translator: translator, token: token, transform: transform,
+                           displayId: lit?.screenID ?? 0, deadline: deadline, options: augment)
+        if var stats = tree["ax_stats"] as? [String: Any] {
+            stats["walk_ms"] = walkMs
+            tree["ax_stats"] = stats
+        }
+    }
 
     if let hx = hitX, let hy = hitY {
         return hitTest(tree, x: hx, y: hy) ?? tree
@@ -1415,6 +1428,268 @@ func probePoint(udid: String, x: Double, y: Double, nested: Bool) -> Any? {
     } else {
         return flattenTree(subtree)
     }
+}
+
+// MARK: - Tree augmentation by hit test (spike, not shipped)
+//
+// SPIKE (spike/ax-gaps). Three passes over a tree describeUI has already
+// walked, each made of AXPTranslator hit tests issued in this process with the
+// read's own token -- no round trip to the server per point:
+//
+//   fill       childless, visible Group/Toolbar/TabGroup: hit along the
+//              container and add what answers inside it as its children.
+//   web        a 4x8 grid at points no native leaf covers: a hit in a
+//              WebKit WebContent process is climbed to its web area, which is
+//              read and added under the application.
+//   occlusion  each element's centre: another element answering there marks
+//              it `occluded`, with `occluded_by`.
+//
+// The approach follows the one loupe's simcap describes (Apache-2.0); the code
+// here is written against quern's own dict shape.
+
+struct AugmentOptions {
+    var fill = false
+    var web = false
+    var occlusion = false
+    var maxFillProbes = 96
+}
+
+/// One hit test, as a flat element dict in device points, with the element
+/// and translation it came from. Nil when the point hits nothing.
+func hitElement(translator: NSObject, token: String, transform: AXFrameTransform,
+                displayId: UInt32, x: Double, y: Double, deadline: Date)
+    -> (dict: [String: Any], element: NSObject, translation: NSObject)? {
+    let mac = transform.unmap(CGPoint(x: x, y: y))
+    guard let t = objectAtPointOnTranslator(translator: translator, point: mac,
+                                            displayId: displayId, token: token) else { return nil }
+    stampTranslation(token: token, on: t)
+    guard let e = macPlatformElement(translator: translator, translation: t) else { return nil }
+    stampElementTranslation(token: token, on: e)
+    let d = walkElement(e, transform: transform, depth: 0, deadline: deadline, nested: false)
+    return (d, e, t)
+}
+
+typealias Rect4 = (Double, Double, Double, Double)
+
+func frameTuple(_ d: [String: Any]) -> Rect4? {
+    guard let f = d["frame"] as? [String: Double], let x = f["x"], let y = f["y"],
+          let w = f["width"], let h = f["height"] else { return nil }
+    return (x, y, w, h)
+}
+
+func elementKey(_ d: [String: Any]) -> String {
+    let f = frameTuple(d) ?? (0, 0, 0, 0)
+    return "\(d["type"] ?? "")|\(d["AXLabel"] ?? "")|\(d["AXUniqueId"] ?? "")|"
+        + "\(Int(f.0.rounded())),\(Int(f.1.rounded())),\(Int(f.2.rounded())),\(Int(f.3.rounded()))"
+}
+
+func within(_ a: Rect4, _ b: Rect4, slack: Double = 1) -> Bool {
+    a.2 > 0 && a.3 > 0 && a.0 >= b.0 - slack && a.1 >= b.1 - slack
+        && a.0 + a.2 <= b.0 + b.2 + slack && a.1 + a.3 <= b.1 + b.3 + slack
+}
+
+func isWebContentPid(_ pid: Int32) -> Bool {
+    var buf = [CChar](repeating: 0, count: 4096)
+    guard pid > 0, proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
+    return (String(cString: buf) as NSString).lastPathComponent == "com.apple.WebKit.WebContent"
+}
+
+func translationPid(_ t: NSObject) -> Int32 {
+    (t.value(forKey: "pid") as? NSNumber)?.int32Value ?? 0
+}
+
+/// The walked tree as objects, so the passes can edit nested dicts in place.
+final class AugNode {
+    var d: [String: Any]
+    var kids: [AugNode] = []
+    weak var parent: AugNode?
+    init(_ dict: [String: Any], parent: AugNode?) {
+        var own = dict
+        let children = own.removeValue(forKey: "children") as? [[String: Any]] ?? []
+        d = own
+        self.parent = parent
+        kids = children.map { AugNode($0, parent: self) }
+    }
+    var json: [String: Any] {
+        var out = d
+        out["children"] = kids.map(\.json)
+        return out
+    }
+    func all(_ into: inout [AugNode]) { into.append(self); for k in kids { k.all(&into) } }
+}
+
+func augmentTree(_ tree: [String: Any], translator: NSObject, token: String,
+                 transform: AXFrameTransform, displayId: UInt32, deadline: Date,
+                 options: AugmentOptions) -> [String: Any] {
+    let root = AugNode(tree, parent: nil)
+    var stats: [String: Any] = [:]
+    var nodes: [AugNode] = []
+    root.all(&nodes)
+    var seen = Set(nodes.map { elementKey($0.d) })
+    let screen = frameTuple(root.d) ?? (0, 0, 0, 0)
+    func onScreen(_ f: Rect4) -> Bool {
+        let cx = f.0 + f.2 / 2, cy = f.1 + f.3 / 2
+        return f.2 > 0 && f.3 > 0 && cx >= screen.0 && cy >= screen.1
+            && cx < screen.0 + screen.2 && cy < screen.1 + screen.3
+    }
+    func hit(_ x: Double, _ y: Double) -> (dict: [String: Any], element: NSObject, translation: NSObject)? {
+        hitElement(translator: translator, token: token, transform: transform,
+                   displayId: displayId, x: x, y: y, deadline: deadline)
+    }
+
+    if options.fill {
+        let t0 = Date()
+        var budget = options.maxFillProbes, probes = 0, added = 0, containers = 0
+        let fillTypes: Set<String> = ["Group", "Toolbar", "TabGroup"]
+        for c in nodes where c !== root && c.kids.isEmpty && fillTypes.contains(c.d["type"] as? String ?? "") {
+            guard let f = frameTuple(c.d), onScreen(f), budget > 0 else { continue }
+            containers += 1
+            let ckey = elementKey(c.d)
+            budget -= 1; probes += 1
+            // A container that answers at its centre as itself is a leaf.
+            guard let mid = hit(f.0 + f.2 / 2, f.1 + f.3 / 2) else { continue }
+            if elementKey(mid.dict) == ckey { continue }
+            func take(_ h: [String: Any]) {
+                guard let hf = frameTuple(h), within(hf, f), elementKey(h) != ckey else { return }
+                let k = elementKey(h)
+                guard !seen.contains(k) else { return }
+                seen.insert(k)
+                var dd = h; dd["probed"] = true
+                c.kids.append(AugNode(dd, parent: c))
+                added += 1
+            }
+            take(mid.dict)
+            // One row through the middle of a bar, one per 44pt otherwise.
+            var ys: [Double] = []
+            if f.3 <= 88 { ys = [f.1 + f.3 / 2] } else {
+                var y = f.1 + 22
+                while y < f.1 + f.3 { ys.append(y); y += 44 }
+            }
+            for y in ys {
+                var x = f.0 + 8
+                while x < f.0 + f.2 && budget > 0 {
+                    budget -= 1; probes += 1
+                    var next = x + 16
+                    if let h = hit(x, y) {
+                        take(h.dict)
+                        if let hf = frameTuple(h.dict), elementKey(h.dict) != ckey,
+                           hf.0 <= x, hf.0 + hf.2 >= next, hf.2 < f.2 * 0.5 { next = hf.0 + hf.2 + 1 }
+                    }
+                    x = next
+                }
+            }
+            c.kids.sort { a, b in
+                let fa = frameTuple(a.d)!, fb = frameTuple(b.d)!
+                let ra = Int((fa.1 + fa.3 / 2 - f.1) / 44), rb = Int((fb.1 + fb.3 / 2 - f.1) / 44)
+                return ra != rb ? ra < rb : fa.0 < fb.0
+            }
+        }
+        stats["fill"] = ["containers": containers, "probes": probes, "added": added,
+                         "ms": Int(Date().timeIntervalSince(t0) * 1000)]
+    }
+
+    if options.web {
+        let t0 = Date()
+        var probes = 0, added = 0, areas = 0
+        nodes = []; root.all(&nodes)
+        let leaves = nodes.dropFirst().compactMap { $0.kids.isEmpty ? frameTuple($0.d) : nil }
+            .filter { $0.2 * $0.3 < screen.2 * screen.3 * 0.6 }
+        func contains(_ r: Rect4, _ x: Double, _ y: Double) -> Bool {
+            x >= r.0 && y >= r.1 && x < r.0 + r.2 && y < r.1 + r.3
+        }
+        var covered: [Rect4] = []
+        var areaKeys = Set<String>()
+        for r in 0..<8 {
+            for col in 0..<4 {
+                let x = screen.0 + screen.2 * (Double(col) + 0.5) / 4
+                let y = screen.1 + screen.3 * (Double(r) + 0.5) / 8
+                if leaves.contains(where: { contains($0, x, y) }) || covered.contains(where: { contains($0, x, y) }) { continue }
+                probes += 1
+                guard let h = hit(x, y), isWebContentPid(translationPid(h.translation)) else { continue }
+                var cur = h.element
+                for _ in 0..<maxDepth {
+                    guard let p = cur.value(forKey: "accessibilityParent") as? NSObject else { break }
+                    stampElementTranslation(token: token, on: p)
+                    cur = p
+                }
+                var area = walkElement(cur, transform: transform, depth: 0, deadline: deadline, nested: false)
+                let k = elementKey(area)
+                if let af = frameTuple(area) { covered.append(af) }
+                guard !areaKeys.contains(k) else { continue }
+                areaKeys.insert(k); areas += 1
+                var kids = axChildren(of: cur)
+                if kids.isEmpty {
+                    // Only ever asked of a WebKit element: UIKit throws from
+                    // this search on an application element (per loupe's notes).
+                    let search: [String: Any] = [
+                        "AXSearchKey": "AXAnyTypeSearchKey", "AXDirection": "AXDirectionNext",
+                        "AXImmediateDescendantsOnly": true, "AXResultsLimit": 1000,
+                    ]
+                    kids = (cur.perform(NSSelectorFromString("accessibilityAttributeValue:forParameter:"),
+                                        with: "AXUIElementsForSearchPredicate", with: search)?
+                        .takeUnretainedValue() as? [NSObject]) ?? []
+                }
+                area["children"] = kids.map { kid -> [String: Any] in
+                    stampElementTranslation(token: token, on: kid)
+                    return walkElement(kid, transform: transform, depth: 1, deadline: deadline, nested: true)
+                }
+                let node = AugNode(area, parent: root)
+                var sub: [AugNode] = []; node.all(&sub)
+                for s in sub { s.d["web"] = true; seen.insert(elementKey(s.d)) }
+                added += sub.count
+                root.kids.append(node)
+            }
+        }
+        stats["web"] = ["probes": probes, "areas": areas, "added": added,
+                        "ms": Int(Date().timeIntervalSince(t0) * 1000)]
+    }
+
+    if options.occlusion {
+        let t0 = Date()
+        var probes = 0, marked = 0
+        nodes = []; root.all(&nodes)
+        var byKey: [String: AugNode] = [:]
+        for n in nodes where byKey[elementKey(n.d)] == nil { byKey[elementKey(n.d)] = n }
+        // Leaves only: a container's centre lands on whichever child or
+        // sibling is there, and marking the container says nothing a tap
+        // could use (measured: Safari's page Group and Settings' results
+        // Group both read occluded).
+        for n in nodes where n !== root && n.kids.isEmpty {
+            guard let f = frameTuple(n.d), f.2 > 0, f.3 > 0 else { continue }
+            if !onScreen(f) { n.d["occluded"] = true; n.d["occluded_by"] = "off_screen"; marked += 1; continue }
+            probes += 1
+            // Nothing at the point proves nothing.
+            guard let h = hit(f.0 + f.2 / 2, f.1 + f.3 / 2), let hf = frameTuple(h.dict) else { continue }
+            let hk = elementKey(h.dict)
+            if hk == elementKey(n.d) { continue }
+            if let owner = byKey[hk] {
+                // An element the tree has: placed by the tree, not by frames.
+                // Its own descendant or ancestor is not in the way; anything
+                // else is -- including a search field that fits inside the
+                // row it covers, which a frame rule reads as the row's child.
+                var a: AugNode? = owner, related = false
+                while let p = a { if p === n { related = true; break }; a = p.parent }
+                a = n.parent
+                while !related, let p = a { if p === owner { related = true }; a = p.parent }
+                if related { continue }
+            } else {
+                // Not in the tree: inside the target is part of it, around it
+                // is inconclusive (a container, as Maps' map is around its
+                // Legal link) -- the rules quern's _covering_element uses.
+                if within(hf, f) || within(f, hf) { continue }
+            }
+            n.d["occluded"] = true
+            n.d["occluded_by"] = ["type": h.dict["type"] ?? "", "label": h.dict["AXLabel"] ?? "",
+                                  "identifier": h.dict["AXUniqueId"] ?? NSNull()]
+            marked += 1
+        }
+        stats["occlusion"] = ["probes": probes, "marked": marked,
+                              "ms": Int(Date().timeIntervalSince(t0) * 1000)]
+    }
+
+    var out = root.json
+    out["ax_stats"] = stats
+    return out
 }
 
 // MARK: - HID Input Injection
@@ -2530,7 +2805,11 @@ func handleCommand(_ dict: [String: Any]) {
         let hitX = dict["x"] as? Double
         let hitY = dict["y"] as? Double
 
-        if let result = describeUI(udid: udid, nested: nested, hitX: hitX, hitY: hitY) {
+        var augment = AugmentOptions()
+        augment.fill = dict["fill"] as? Bool ?? false
+        augment.web = dict["web"] as? Bool ?? false
+        augment.occlusion = dict["occlusion"] as? Bool ?? false
+        if let result = describeUI(udid: udid, nested: nested, hitX: hitX, hitY: hitY, augment: augment) {
             if hitX != nil && hitY != nil {
                 respond(["ok": true, "element": result])
             } else {
