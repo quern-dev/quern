@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Simulator appearance and language for testing like a user's phone (#811).** `set_simulator_appearance` sets a booted iOS simulator's dark mode, Dynamic Type size (up to the largest accessibility size), Increase Contrast and Reduce Motion, and `set_locale` now works on simulators too. These are the setups that find layout bugs nothing else does. A test-persona project's best finding was an iPhone SE at the largest text size where an app couldn't send a message at all. Measured on iOS 18.6, 26.5 and 27.2 simulators:
+  - **Live:** dark mode, text size and Increase Contrast reach an app that's already running, with no relaunch.
+  - **After a relaunch:** Reduce Motion and the language reach apps launched after them, and the answer's `relaunch_needed` says so. Settings came back in German after a relaunch, with no reboot.
+  - **Undo:** every value lasts until the simulator is erased, and quern doesn't put it back on its own. Each answer's `changed` says what the value was before, and `default` restores a new simulator's.
+  - **Confirmed:** each value is read back after it's set, so the answer is what the simulator now says. A simulator that isn't booted is refused with a reason.
+
 ## [0.27.0] - 2026-11-29
 
 Its headline is a Mac's own say over what quern sends home: update checks can skip quern.dev, so the Mac isn't counted. Alongside that come a compact text form of `get_ui_tree` for agents, and setup fixes from an Intel MacBook: sim-bridge on Intel, no idb where nothing uses it, slow Homebrew builds waited out, and the pymobiledevice3 your shell uses.

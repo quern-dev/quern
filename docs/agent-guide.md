@@ -69,7 +69,8 @@ From there, use the right tool for your task. If any tool fails with a connectio
 | Get a device | `resolve_device`, `ensure_devices` | `quern://guide/devices/pool` |
 | Install, launch or stop an app | `install_app`, `launch_app`, `terminate_app` | `quern://guide/devices/controlling` |
 | Build and install an app | `build_and_install` | `quern://guide/devices/builds` |
-| Change location, permissions or locale | `set_location`, `grant_permission`, `set_simulator_setting`; `set_locale` (Android and physical iPhones, not simulators) | `quern://guide/devices/settings` |
+| Change location, permissions or locale | `set_location`, `grant_permission`, `set_simulator_setting`; `set_locale` (Android, physical iPhones and simulators) | `quern://guide/devices/settings` |
+| Test at a large text size, in dark mode, with Increase Contrast or Reduce Motion | `set_simulator_appearance` (simulators); `set_font_scale` (Android) | `quern://guide/devices/settings` |
 | Start an app from a known state | `save_app_state` / `restore_app_state`, plist tools (simulators) | `quern://guide/devices/checkpoints` |
 | Share a server with other agents | `reserve_devices`, `release_devices` | `quern://guide/sharing/shared-server` |
 | Use another Mac's server | `list_remotes`, `use_remote` | `quern://guide/sharing/remote-servers` |

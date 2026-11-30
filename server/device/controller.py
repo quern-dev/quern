@@ -14,7 +14,7 @@ from server.device import performance, thread_stacks
 from server.device.android.adb import AdbBackend
 from server.device.android.u2_client import U2Backend
 from server.device.controller_ui import DeviceControllerUI
-from server.device.ios import native_tunnel, sim_settings
+from server.device.ios import native_tunnel, sim_appearance, sim_settings
 from server.device.ios.coredevice_apps import CoreDeviceApps
 from server.device.ios.coredevice_ax import CoreDeviceAxReader
 from server.device.ios.coredevice_input import CoreDeviceInput
@@ -2551,14 +2551,22 @@ class DeviceController(DeviceControllerUI):
 
     async def set_locale(
         self, lang: str, country: str = "", udid: str | None = None,
-    ) -> str:
-        """Set the system locale. Returns the resolved udid.
+    ) -> dict:
+        """Set the system locale. Returns {"udid": ...} and, on a simulator,
+        what changed and that apps need relaunching.
 
         Android: via Quern Driver broadcast receiver or setprop fallback.
         iOS physical (USB): via pymobiledevice3 lockdown language + locale.
-        iOS simulators: not yet supported.
+        iOS simulators: the AppleLanguages and AppleLocale preferences (#811).
         """
         resolved = await self.resolve_udid(udid)
+        if self._device_type(resolved) == DeviceType.SIMULATOR:
+            await self._require_booted_simulator(resolved, "set_locale")
+            language_tag = f"{lang}-{country}" if country else lang
+            locale_tag = f"{lang}_{country}" if country else lang
+            detail = await sim_appearance.set_language(
+                self.simctl._run_simctl, resolved, language_tag, locale_tag)
+            return {"udid": resolved, **detail}
         if self._is_android(resolved):
             await self.adb.set_locale(resolved, lang, country)
         elif self._is_physical(resolved):
@@ -2582,10 +2590,31 @@ class DeviceController(DeviceControllerUI):
             )
         else:
             raise DeviceError(
-                "set_locale is not yet supported for iOS simulators",
-                tool="simctl",
-            )
-        return resolved
+                f"set_locale does not know this device: {resolved}", tool="quern")
+        return {"udid": resolved}
+
+    async def _require_booted_simulator(self, udid: str, what: str) -> None:
+        """Refuse anything but a booted iOS simulator: these settings are
+        written into the running simulator."""
+        self._require_simulator(udid, what)
+        state = await _simctl_state(udid)
+        if state != "Booted":
+            raise InvalidDeviceRequestError(
+                f"{what} needs the simulator booted; it is {state}. "
+                "Boot it first (boot_device).")
+
+    async def set_simulator_appearance(
+        self, udid: str | None = None, **wanted: str | None,
+    ) -> dict:
+        """Dark mode, text size, Increase Contrast and Reduce Motion on a
+        booted simulator (#811). See ios/sim_appearance.py."""
+        resolved = await self.resolve_udid(udid)
+        values = sim_appearance.resolve_wanted(wanted)
+        await self._require_booted_simulator(resolved, "set_simulator_appearance")
+        result = await sim_appearance.apply(self.simctl._run_simctl, resolved, values)
+        if result["changed"]:
+            self._invalidate_ui_cache(resolved)   # the screen redrew
+        return {"udid": resolved, **result}
 
     async def set_hardware_keyboard(
         self, enabled: bool, udid: str | None = None,

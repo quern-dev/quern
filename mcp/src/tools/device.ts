@@ -1016,7 +1016,7 @@ bundle_id names the app the link should open in, and quern reports whether it di
   });
 
   server.registerTool("set_locale", {
-    description: `Set the system locale/language. Android: changes take effect immediately (API ≤ 32) or via setprop (rootable API 33+). iOS physical: changes language and locale via USB (device will briefly restart SpringBoard). iOS simulators: not yet supported.`,
+    description: `Set the system locale/language. Android: changes take effect immediately (API ≤ 32) or via setprop (rootable API 33+). iOS physical: changes language and locale via USB (device will briefly restart SpringBoard). iOS simulators (booted): the preferred language and region are set at once, and apps see them once relaunched (terminate_app, then launch_app); the home screen keeps its language until the simulator restarts. A simulator's answer says what the languages and region were before, so they can be put back.`,
     inputSchema: strictParams({
       lang: z.string().describe("Language code (e.g. 'en', 'ja', 'fr', 'de')"),
       country: z.string().optional().describe("Country code (e.g. 'US', 'JP', 'FR', 'DE')"),
@@ -1091,6 +1091,35 @@ Applying a change needs the simulator rebooted, which ENDS THE RUNNING APP. On a
       const body: Record<string, unknown> = { name, value, reboot };
       if (udid) body.udid = udid;
       const data = await apiRequest("POST", "/api/v1/device/settings", undefined, body);
+      return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
+    } catch (e) {
+      return {
+        content: [{ type: "text" as const, text: errorText(e) }],
+        isError: true,
+      };
+    }
+  });
+
+  server.registerTool("set_simulator_appearance", {
+    description: `Set a booted iOS simulator's appearance the way a user's phone might be set up: dark mode, the text size (Dynamic Type, up to the largest accessibility size), Increase Contrast and Reduce Motion. These are what find layout bugs nothing else does -- cut-off labels and buttons pushed off screen at large text sizes, unreadable colours in dark mode. Pass only what to change; the rest is left as it is.
+
+appearance, text_size and increase_contrast reach a running app at once, with no relaunch. reduce_motion reaches apps launched after it: the answer's relaunch_needed names it, and relaunching the app (terminate_app, then launch_app) shows it. Every value lasts until the simulator is erased, and quern does not put it back on its own: the answer's changed field says what each one was before, and "default" restores a new simulator's value (light, large, off, off). Each value is read back after it is set, so the answer reports what the simulator now says. For the language and region use set_locale. Android: set_font_scale.`,
+    inputSchema: strictParams({
+      appearance: z.enum(["light", "dark", "default"]).optional().describe("Light or dark mode"),
+      text_size: z.enum(["extra-small", "small", "medium", "large", "extra-large", "extra-extra-large", "extra-extra-extra-large", "accessibility-medium", "accessibility-large", "accessibility-extra-large", "accessibility-extra-extra-large", "accessibility-extra-extra-extra-large", "default"]).optional().describe("Dynamic Type size; large is iOS's default, the accessibility- sizes are the larger ones under Accessibility > Display & Text Size"),
+      increase_contrast: z.enum(["on", "off", "default"]).optional().describe("Accessibility > Display & Text Size > Increase Contrast"),
+      reduce_motion: z.enum(["on", "off", "default"]).optional().describe("Accessibility > Motion > Reduce Motion; reaches apps launched after it"),
+      udid: z.string().optional().describe("Target simulator UDID (defaults to active device)"),
+    }),
+  }, async ({ appearance, text_size, increase_contrast, reduce_motion, udid }) => {
+    try {
+      const body: Record<string, unknown> = {};
+      if (appearance !== undefined) body.appearance = appearance;
+      if (text_size !== undefined) body.text_size = text_size;
+      if (increase_contrast !== undefined) body.increase_contrast = increase_contrast;
+      if (reduce_motion !== undefined) body.reduce_motion = reduce_motion;
+      if (udid) body.udid = udid;
+      const data = await apiRequest("POST", "/api/v1/device/appearance", undefined, body);
       return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
     } catch (e) {
       return {
