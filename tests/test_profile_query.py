@@ -113,7 +113,8 @@ class TestCut:
         column and nearly nothing was cut: 53 of 17,226 rows, measured."""
         md = CALLTREE.read_text()
         assert md.count("\n||") > 1000                      # the fixture has such rows
-        out, dropped = xt.cut_calltree(md, max_depth=5)
+        out, dropped, ignored = xt.cut_calltree(md, max_depth=5)
+        assert ignored == []
         levels = [int(xt._cells(line)[1]) for line in out.splitlines()[2:]]
         assert levels and max(levels) == 5
         assert dropped == sum(1 for line in md.splitlines()[2:]
@@ -121,18 +122,32 @@ class TestCut:
 
     def test_min_weight_drops_the_light_rows_only(self):
         md = CALLTREE.read_text()
-        out, dropped = xt.cut_calltree(md, min_weight_percent=5)
+        out, dropped, _ = xt.cut_calltree(md, min_weight_percent=5)
         assert dropped > 0
         for line in out.splitlines()[2:]:
             assert float(xt._WEIGHT.search(xt._cells(line)[4]).group(1)) >= 5
 
-    def test_a_table_without_the_columns_is_left_alone(self):
-        md = "|Name|Duration|\n|---|---|\n|a|1 s|\n"
-        assert xt.cut_calltree(md, max_depth=1) == (md, 0)
+    def test_a_table_without_the_columns_is_left_alone_and_says_so(self):
+        md = "|Name|Size|\n|---|---|\n|a|1 MB|\n"
+        assert xt.cut_calltree(md, max_depth=1, min_weight_percent=5) == (
+            md, 0, ["max_depth", "min_weight_percent"])
 
     def test_no_cut_asked_changes_nothing(self):
         md = CALLTREE.read_text()
-        assert xt.cut_calltree(md) == (md, 0)
+        assert xt.cut_calltree(md) == (md, 0, [])
+
+    def test_a_system_calls_tree_is_cut_by_depth_and_by_its_duration(self):
+        """It has `tree level` and Duration, no Weight. One try around both
+        lookups made a missing Weight cancel the depth cut too (review)."""
+        md = (FIXTURES / "sim-syscall-calltree.md").read_text()
+        assert "|Weight|" not in md
+        out, dropped, ignored = xt.cut_calltree(md, max_depth=3)
+        assert ignored == [] and dropped > 0
+        assert max(int(xt._cells(line)[1]) for line in out.splitlines()[2:]) == 3
+        out, dropped, ignored = xt.cut_calltree(md, min_weight_percent=50)
+        assert ignored == [] and dropped > 0
+        for line in out.splitlines()[2:]:
+            assert float(xt._WEIGHT.search(xt._cells(line)[4]).group(1)) >= 50
 
     def test_a_cap_ends_at_a_line(self):
         assert xt.cap("aa\nbbbb\ncc\n", 6) == ("aa\n", True)
@@ -152,6 +167,39 @@ class TestAnswer:
         assert answer["truncated"] is True and answer["chars"] <= 2_000
         assert answer["total_chars"] > answer["chars"]
         assert "max_depth" in answer["note"] and "time window" in answer["note"]
+
+    async def test_rows_left_out_are_said_even_when_the_rest_fits(self, state, monkeypatch):
+        """rows_dropped without truncated: the note still says what went (review)."""
+        m = ProfileManager(xctrace=FAKE)
+        p = _profile(m)
+        _out(state, CALLTREE.read_text(), monkeypatch)
+        answer = await m.query(p, what="show", max_chars=200_000, track="Time Profiler",
+                               detail="calltree", name="Profile", max_depth=5)
+        assert answer["truncated"] is False and answer["rows_dropped"] > 0
+        assert "left out by max_depth" in answer["note"]
+        assert "Cut at" not in answer["note"]
+
+    async def test_a_cut_the_tree_has_no_column_for_is_ignored_aloud(self, state, monkeypatch):
+        m = ProfileManager(xctrace=FAKE)
+        p = _profile(m)
+        _out(state, "|tree level|Name|\n|---|---|\n|1|a|\n|2|b|\n", monkeypatch)
+        answer = await m.query(p, what="show", max_chars=20_000, track="T",
+                               detail="calltree", name="P", max_depth=1, min_weight_percent=5)
+        assert answer["ignored"] == ["min_weight_percent"] and answer["rows_dropped"] == 1
+        assert "min_weight_percent could not be applied" in answer["note"]
+
+    async def test_a_query_xctrace_never_answers_is_a_504_that_says_how_to_narrow(
+            self, state, monkeypatch):
+        m = ProfileManager(xctrace=FAKE)
+        p = _profile(m)
+        monkeypatch.setattr(manager_mod, "EXPORT_TIMEOUT_S", 0.5)
+        monkeypatch.setenv("FAKE_QUERY_SLEEP_S", "5")
+        with pytest.raises(ProfileError) as e:
+            await m.query(p, what="show", max_chars=20_000, track="Time Profiler",
+                          detail="calltree", name="Profile")
+        assert e.value.status == 504
+        assert "did not answer within" in str(e.value) and "min_weight_percent" in str(e.value)
+        assert p.readers == 0
 
     async def test_the_cut_applies_to_a_calltree_only(self, state, monkeypatch):
         m = ProfileManager(xctrace=FAKE)
@@ -262,6 +310,10 @@ class TestRoute:
         ({"what": "show", "track": "T", "list": "L", "max_depth": 3}, "give calltree"),
         ({"what": "show", "track": "--output", "list": "L"}, "may not start with '-'"),
         ({"what": "show", "track": "T", "calltree": "P", "functions": ["--x"]}, "functions"),
+        # Overflowed to inf in the conversion to ns, a bare 500 (review).
+        ({"what": "show", "track": "T", "list": "L", "time_start_s": "1e300"},
+         "less than or equal"),
+        ({"what": "show", "track": "T", "list": "L", "duration_s": "inf"}, "finite"),
     ])
     async def test_a_malformed_question_never_reaches_xctrace(self, app, body, said):
         p = _profile(app.state.profiles)

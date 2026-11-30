@@ -38,6 +38,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Unpack
 
 from server import config as config_mod
 from server.device.ios._xcode import needs_xcode, xcode_available
@@ -262,6 +263,12 @@ def _records_into(command: str | None, trace: Path) -> bool:
     reused pid never passes for the profile's process."""
     return bool(command) and "xctrace" in command and f" --output {trace} " in f" {command} "
 
+
+
+#: How to ask a smaller question of a trace (#616).
+NARROW = ("Narrow it: a time window (time_start_s, duration_s), filters or minimum_values, "
+          "and for a call tree max_depth, min_weight_percent, or functions such as "
+          "hide-system-libraries.")
 
 
 def _why(e: BaseException) -> str:
@@ -934,7 +941,8 @@ class ProfileManager:
 
     async def query(self, profile: Profile, *, what: str, max_chars: int,
                     track_type: str | None = None, max_depth: int | None = None,
-                    min_weight_percent: float | None = None, **show) -> dict:
+                    min_weight_percent: float | None = None,
+                    **show: Unpack[xt.ShowArgs]) -> dict:
         """Ask xctrace about a finished iOS profile's own trace (#616): its
         table of contents, the tracks of one dynamic type, or one detail.
         The answer is capped at `max_chars`, and says how much was left out."""
@@ -959,22 +967,39 @@ class ProfileManager:
         profile.readers += 1
         try:
             out = await self._run_xctrace(cmd, refused_status=422)
+        except TimeoutError as e:
+            # A bare TimeoutError reached the route as a 500 with no words
+            # (review). The likeliest cause is a whole call tree, and the
+            # same question asked again times out again, so say how to narrow.
+            raise ProfileError(f"{_why(e)}. {NARROW}", 504) from e
         finally:
             profile.readers -= 1
-        dropped = 0
+        dropped, ignored = 0, []
         if what == "show" and show.get("detail") == "calltree":
-            out, dropped = xt.cut_calltree(out, max_depth=max_depth,
-                                           min_weight_percent=min_weight_percent)
+            out, dropped, ignored = xt.cut_calltree(out, max_depth=max_depth,
+                                                    min_weight_percent=min_weight_percent)
         text, truncated = xt.cap(out, max_chars)
         answer = {"profile_id": profile.id, "what": what, "output": text,
                   "chars": len(text), "total_chars": len(out), "truncated": truncated}
+        notes = []
         if dropped:
+            # Rows dropped by a cut are not a truncation: total_chars counts
+            # what was left, so say so whether or not the cap cut too.
             answer["rows_dropped"] = dropped
+            applied = [name for name, value in (("max_depth", max_depth),
+                                                ("min_weight_percent", min_weight_percent))
+                       if value is not None and name not in ignored]
+            notes.append(f"{dropped:,} call tree rows were left out by {' and '.join(applied)}; "
+                         "total_chars counts what was left.")
+        if ignored:
+            answer["ignored"] = ignored
+            notes.append(f"{' and '.join(ignored)} could not be applied: this call tree has "
+                         "no column for it (tree level for max_depth, Weight or Duration for "
+                         "min_weight_percent).")
         if truncated:
-            answer["note"] = (
-                f"Cut at {len(text):,} of {len(out):,} characters. Narrow it: a time window "
-                "(time_start_s, duration_s), filters or minimum_values, and for a call tree "
-                "max_depth, min_weight_percent, or functions such as hide-system-libraries.")
+            notes.append(f"Cut at {len(text):,} of {len(out):,} characters. {NARROW}")
+        if notes:
+            answer["note"] = " ".join(notes)
         return answer
 
     async def zip_trace(self, profile: Profile) -> Path:

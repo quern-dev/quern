@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **`query_profile`: ask xctrace about an iOS profile's trace where it is kept** (#616). Until now an agent got the summary `stop_profile` wrote, or downloaded the whole trace to read it. Now it can ask the server's own copy: `what: "toc"` lists the tracks and the details each offers, `what: "tracks"` with a `type` lists one dynamic shape (each thread, say), and `what: "show"` prints one call tree, summary or list. xctrace's own narrowing passes through: a time window, call tree functions such as `hide-system-libraries` and `invert-calltree`, filters, minimum values, sorting and focus. REST: `GET /api/v1/profiles/{id}/query`, its lists as repeated keys (`functions=a&functions=b`).
   - **A call tree is cut to what's worth reading.** Measured on a 5 s simulator recording, the whole Time Profiler call tree was 1.86 MB in 17,226 rows, and 84 of them carried 5% of the weight or more. `min_weight_percent` and `max_depth` drop rows by xctrace's own weight and tree-level columns: 5% left 6 KB, depth 10 left 20 KB.
-  - **Every answer is capped** at `max_chars` (20,000 by default), says when it was cut and by how much, and suggests how to narrow it.
-  - **A refusal is xctrace's own words,** which name the tracks that do exist, and is the caller's error (422), not the server's. Querying waits for the profile to finish (409), and an Android profile, a perfetto trace, is pointed to `download_profile` (422).
+  - **Every answer is capped** at `max_chars` (20,000 by default), says when it was cut and by how much, and suggests how to narrow it. Rows a call tree cut left out are counted apart, in `rows_dropped`, and a cut the tree has no column for is listed in `ignored`. A query xctrace takes over 120 s to answer is a 504 that says how to narrow it.
+  - **A refusal is xctrace's own words,** which name the tracks that do exist, and is the caller's error (422), not the server's. A profile that has not finished answers 409: query it again once it has. An Android profile, a perfetto trace, is pointed to `download_profile` (422).
 
 ## [0.27.0] - 2026-11-29
 

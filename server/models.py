@@ -2219,8 +2219,10 @@ class QueryProfileRequest(BaseModel):
     summary: str | None = Field(default=None, min_length=1)
     #: `list` on the wire; renamed here so it does not shadow the builtin.
     list_: str | None = Field(default=None, min_length=1, alias="list")
-    time_start_s: float | None = Field(default=None, ge=0)
-    duration_s: float | None = Field(default=None, gt=0)
+    #: Finite and at most a day, so the nanoseconds xctrace is given stay an
+    #: int: 1e300 or inf overflowed in the conversion to a bare 500 (review).
+    time_start_s: float | None = Field(default=None, ge=0, le=86_400, allow_inf_nan=False)
+    duration_s: float | None = Field(default=None, gt=0, le=86_400, allow_inf_nan=False)
     #: xctrace's call tree functions, e.g. invert-calltree, hide-system-libraries.
     functions: list[str] = Field(default_factory=list, max_length=16)
     #: "Column=value", as xctrace's --filter and --minimum-value take them.

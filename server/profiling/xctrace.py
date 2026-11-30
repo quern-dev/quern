@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 
 #: The xctrace output that means the recording has begun, and any of these
 #: before it means it never will. Measured on Xcode 27.2.
@@ -124,6 +125,24 @@ def export_command(xctrace: tuple[str, ...], trace: Path, schema: str | None) ->
 DETAILS = ("calltree", "summary", "list")
 
 
+class ShowArgs(TypedDict, total=False):
+    """What `show_command` takes beyond the xctrace and trace: the handoff
+    from the route, through `ProfileManager.query`, typed so the three agree."""
+
+    track: str
+    detail: str
+    name: str
+    time_start_ns: int | None
+    duration_ns: int | None
+    functions: list[str]
+    filters: list[str]
+    sort: str | None
+    ascending: bool
+    minimum_values: list[str]
+    focus: str | None
+    title: str | None
+
+
 def toc_command(xctrace: tuple[str, ...], trace: Path) -> list[str]:
     return [*xctrace, "toc", "--input", str(trace), "--format", "markdown"]
 
@@ -164,43 +183,60 @@ def show_command(xctrace: tuple[str, ...], trace: Path, *, track: str, detail: s
 _WEIGHT = re.compile(r"([\d.]+)%")
 
 
+#: The column whose percentage a weight cut reads: Time Profiler's trees say
+#: Weight, a System Call Trace tree says Duration (measured, Xcode 27.2).
+WEIGHT_COLUMNS = ("Weight", "Duration")
+
+
 def cut_calltree(markdown: str, *, max_depth: int | None = None,
-                 min_weight_percent: float | None = None) -> tuple[str, int]:
+                 min_weight_percent: float | None = None) -> tuple[str, int, list[str]]:
     """A markdown call tree without the rows deeper than `max_depth` or
-    lighter than `min_weight_percent` of the whole, and how many it dropped.
-    Rows are read by their `tree level` and `Weight` columns, found by header
-    name; a table without them is left as it is, never guessed at."""
-    if max_depth is None and min_weight_percent is None:
-        return markdown, 0
+    lighter than `min_weight_percent` of the tree shown; how many rows it
+    dropped; and the cuts it could not make. Columns are found by header
+    name, each only for its own cut: a tree with levels but no weight column
+    is still cut by depth (review). A cut whose column is missing is named,
+    never quietly skipped."""
+    asked = [n for n, v in (("max_depth", max_depth), ("min_weight_percent", min_weight_percent))
+             if v is not None]
+    if not asked:
+        return markdown, 0, []
     lines = markdown.splitlines(keepends=True)
     header = next((i for i, line in enumerate(lines)
                    if line.startswith("|") and "tree level" in line), None)
-    if header is None:
-        return markdown, 0
-    columns = [c.strip() for c in _cells(lines[header])]
-    try:
-        level_at, weight_at = columns.index("tree level"), columns.index("Weight")
-    except ValueError:
-        return markdown, 0
+    columns = [c.strip() for c in _cells(lines[header])] if header is not None else []
+    level_at = columns.index("tree level") if "tree level" in columns else None
+    weight_at = next((columns.index(c) for c in WEIGHT_COLUMNS if c in columns), None)
+    if level_at is None:
+        max_depth = None
+    if weight_at is None:
+        min_weight_percent = None
+    ignored = [n for n, v in (("max_depth", max_depth), ("min_weight_percent", min_weight_percent))
+               if n in asked and v is None]
+    if header is None or (max_depth is None and min_weight_percent is None):
+        return markdown, 0, ignored
     kept, dropped = lines[:header + 2], 0
     for line in lines[header + 2:]:
         if not line.startswith("|"):
             kept.append(line)
             continue
         cells = _cells(line)
-        try:
-            level = int(cells[level_at].strip())
-        except (IndexError, ValueError):
-            kept.append(line)
-            continue
-        weight = _WEIGHT.search(cells[weight_at]) if weight_at < len(cells) else None
-        if (max_depth is not None and level > max_depth) or (
+        level = _int(cells, level_at)
+        weight = _WEIGHT.search(cells[weight_at]) if weight_at is not None and weight_at < len(
+            cells) else None
+        if (max_depth is not None and level is not None and level > max_depth) or (
                 min_weight_percent is not None and weight is not None
                 and float(weight.group(1)) < min_weight_percent):
             dropped += 1
             continue
         kept.append(line)
-    return "".join(kept), dropped
+    return "".join(kept), dropped, ignored
+
+
+def _int(cells: list[str], at: int | None) -> int | None:
+    try:
+        return int(cells[at].strip()) if at is not None else None
+    except (IndexError, ValueError):
+        return None
 
 
 def _cells(line: str) -> list[str]:
