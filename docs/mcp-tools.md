@@ -1,6 +1,6 @@
 # MCP tools
 
-147 tools available via MCP. All tools are lazy-loaded and won't hog your context just by connecting the MCP. They are lightweight API wrappers and are easy for the Agent to use.
+148 tools available via MCP. All tools are lazy-loaded and won't hog your context just by connecting the MCP. They are lightweight API wrappers and are easy for the Agent to use.
 
 | Category | Tools |
 |----------|-------|
@@ -13,7 +13,7 @@
 | Device | `list_devices`, `boot_device`, `shutdown_device`, `erase_device`, `install_app`, `launch_app`, `terminate_app`, `uninstall_app`, `list_apps`, `get_performance`, `get_thread_stacks`, `get_device_condition`, `set_device_condition`, `clear_device_condition`, `start_profile`, `stop_profile`, `get_profile`, `download_profile`, `build_and_install`, `record_android_build` |
 | UI | `get_ui_tree`, `get_element_state`, `wait_for_element`, `get_screen_summary`, `tap`, `tap_element`, `swipe`, `gesture`, `scroll_to_element`, `type_text`, `clear_text`, `press_button`, `get_web_content`, `evaluate_web_js`, `get_web_console`, `wait_for_settle`, `restore_simulator_input`, `set_hinge`, `get_hinge`, `set_orientation`, `set_standby`, `get_standby` |
 | Screenshots | `take_screenshot`, `take_annotated_screenshot`, `start_screenshot_timeline`, `stop_screenshot_timeline`, `get_screenshot_timeline` |
-| Device Config | `set_location`, `open_url`, `grant_permission`, `set_locale`, `set_hardware_keyboard`, `get_simulator_settings`, `set_simulator_setting`, `set_font_scale`, `set_display_density` |
+| Device Config | `set_location`, `open_url`, `grant_permission`, `set_locale`, `set_hardware_keyboard`, `get_simulator_settings`, `set_simulator_setting`, `set_simulator_appearance`, `set_font_scale`, `set_display_density` |
 | App State | `save_app_state`, `restore_app_state`, `list_app_states`, `delete_app_state` |
 | Plist | `read_app_plist`, `set_app_plist_value`, `set_app_plist_values`, `diff_app_plist`, `delete_app_plist_key`, `start_plist_watch`, `stop_plist_watch`, `configure_plist_watch`, `get_plist_watch_config`, `unconfigure_plist_watch` |
 | Device Pool | `resolve_device`, `ensure_devices` |

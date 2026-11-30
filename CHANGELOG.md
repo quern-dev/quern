@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Simulator appearance and language for testing like a user's phone (#811).** `set_simulator_appearance` sets a booted iOS simulator's dark mode, Dynamic Type size (up to the largest accessibility size), Increase Contrast and Reduce Motion, and `set_locale` now works on simulators too. These are the setups that find layout bugs nothing else does. A test-persona project's best finding was an iPhone SE at the largest text size where an app couldn't send a message at all. Measured on iOS 18.6, 26.5 and 27.2 simulators:
+  - **Live:** dark mode, text size and Increase Contrast reach an app that's already running, with no relaunch.
+  - **After a relaunch:** Reduce Motion and the language reach apps launched after them, and the answer's `relaunch_needed` says so. Settings came back in German after a relaunch, with no reboot.
+  - **Undo:** every value lasts until the simulator is erased, and quern doesn't put it back on its own. Each answer's `changed` says what the value was before, and `default` restores a new simulator's.
+  - **Confirmed:** each value is read back after it's set, so the answer is what the simulator now says. A simulator that isn't booted is refused with a reason.
+
 ### Fixed
 - **`tap_element` on a simulator no longer answers `ok` for a tap an overlay inside the target took** (#816). Before tapping, it asks what is at the target's point, and it counted any answer whose frame lay inside the target's as the target itself: its own text, say. Settings' floating search field (346x28) lies inside the StandBy row (370x52) on iOS 27.2, so `tap_element StandBy` answered `ok` while the field took the tap and search opened. #793's `shares_point_with` warning didn't fire either, since it skips a control that sits inside the target. Now the read the target was found in decides: the answer is the target's only if it is the target or one of its own parts in the tree, and anything else is a **409** `obstructed` with `covered_by`, as for any covered tap. Where the read can't say (it is older than 10 s, has no nesting, or the answer is an element placed by probing), frames decide as before. Measured on an iPhone 17 Pro simulator (iOS 27.2): StandBy, refused twice with `covered_by: TextField`; General, still tapped and opened.
 

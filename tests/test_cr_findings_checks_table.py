@@ -109,6 +109,61 @@ not part of the checks table
 </details>
 """
 
+# The image format, trimmed from #810's walkthrough (2026-11-29): each count
+# and each status is an image, and the word is the alt text. The first parser
+# knew only the "Pre-merge checks | ✅ 4" line and a 40-character status
+# cell, so it printed "the phrase appears but no table does" for every PR in
+# this format -- five of the 25 surveyed carried a failing or inconclusive
+# check (#824).
+_A = "https://storage.googleapis.com/coderabbit_public_assets"
+
+
+def _counter(word: str) -> str:
+    """A tally counter as CodeRabbit draws it: the word is only in the alt text."""
+    return (f'<sup><picture><img src="{_A}/pre-merge-checks-counter-{word.lower()}-14-v2.svg"'
+            f' width="14" height="14" align="middle" alt="{word}" title="{word}">'
+            "</picture></sup>")
+
+
+def _status(word: str) -> str:
+    """A status cell: an image whose alt text is the status, ~95 characters."""
+    return f"![{word}]({_A}/pre-merge-checks-{word.lower()}.svg)"
+
+
+_PAD = " " * 40  # CodeRabbit pads its header cells to the width of the status image
+IMAGE_FORMAT = "\n".join([
+    "<details>",
+    f"<summary><strong>Pre-merge checks: {_counter('Passed')} 2 · {_counter('Failed')} 1"
+    f" · {_counter('Inconclusive')} 1</strong></summary>",
+    "<dl>", "<dd>", "<br>", "",
+    f"<strong>{_counter('Failed')} Failed checks: 1 warning</strong>",
+    "",
+    f"|      Check name     | {_PAD}Status{_PAD} | Explanation | Resolution |",
+    f"| :----------------- | :{'-' * 90}: | :---------- | :--------- |",
+    f"| Linked Issues check | {_status('Warning')} | IMAGE-FORMAT-WARNING orientation | do it |",
+    f"| Title check | {_status('Inconclusive')} | IMAGE-FORMAT-INCONCLUSIVE | do a thing |",
+    "",
+    "<details>",
+    f"<summary><strong>{_counter('Passed')} Passed checks: 2 passed</strong></summary>",
+    "",
+    f"|         Check name         | {_PAD}Status{_PAD} | Explanation |",
+    f"| :------------------------ | :{'-' * 90}: | :---------- |",
+    f"|      Description Check     | {_status('Passed')} | fine |",
+    f"| Out of Scope Changes check | {_status('Passed')} | fine |",
+    "",
+    "</details>", "</dd>", "</dl>", "</details>",
+    "",
+    "<!-- pre_merge_checks_walkthrough_end -->",
+    "<!-- finishing_touch_checkbox_start -->",
+    "<details>",
+    "<summary><strong>✨ Finishing Touches</strong></summary>",
+    "",
+    f"| Docstring Coverage | {_status('Warning')} | NOT-IN-THE-CHECKS-TABLE | x |",
+    "</details>",
+    "",
+])
+
+
 GH_STUB = """#!/bin/bash
 # Only the issue-comments call returns anything; everything else is silent, so
 # the threads and review-body sections render empty and this test is about the
@@ -277,3 +332,52 @@ class TestTheRegionEndsOnStructureNotOnLabelText:
         )
 
         assert "not part of the checks table" not in out, out
+
+
+class TestTheImageFormat:
+    """CodeRabbit's walkthrough now draws counts and statuses as images. A
+    parser that knew only the text format saw no table at all (#824)."""
+
+    def run(self, run_script, body=IMAGE_FORMAT):
+        return run_script(older=body, newer=body)
+
+    def test_the_tally_is_read(self, run_script):
+        out = self.run(run_script)
+        assert "no table does" not in out, out
+        assert "tally: Passed 2 · Failed 1 · Inconclusive 1" in out, out
+
+    def test_a_failing_and_an_inconclusive_check_are_reported(self, run_script):
+        out = self.run(run_script)
+        failed = out.split("FAILED -- look at these")[1]
+        assert "Linked Issues check [Warning]" in failed, out
+        assert "Title check [Inconclusive]" in failed, out
+
+    def test_passed_rows_are_not_reported(self, run_script):
+        out = self.run(run_script)
+        assert "Description Check" not in out and "Out of Scope" not in out, out
+
+    def test_the_count_agrees_with_the_tally(self, run_script):
+        """Inconclusive has a counter of its own in this format, and counts
+        towards what the tally declares as not passing."""
+        out = self.run(run_script)
+        assert "something was dropped" not in out, out
+        assert "no rows parsed" not in out, out
+
+    def test_a_dropped_row_is_still_caught(self, run_script):
+        body = "\n".join(line for line in IMAGE_FORMAT.splitlines()
+                         if not line.startswith("| Title check |"))
+        out = self.run(run_script, body)
+        assert "WARNING: tally declares 2 failing but 1 row(s) parsed" in out, out
+
+    def test_the_table_ends_at_the_walkthrough_end_marker(self, run_script):
+        """The text format ended at a `<summary>` naming Finishing Touches; in
+        this one a `<strong>` sits between, so the end marker decides."""
+        assert "NOT-IN-THE-CHECKS-TABLE" not in self.run(run_script)
+
+    def test_an_all_passing_table_reports_no_failure(self, run_script):
+        head, _ = IMAGE_FORMAT.split("<strong><sup>", 1)
+        clean = head.replace(" · <sup>", "<!--", 1).replace(
+            "</strong></summary>", "--></strong></summary>", 1)
+        out = self.run(run_script, clean)
+        assert "tally: Passed 2" in out, out
+        assert "FAILED" not in out and "no table does" not in out, out

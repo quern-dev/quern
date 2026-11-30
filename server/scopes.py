@@ -203,6 +203,7 @@ ROUTES: dict[tuple[str, str], Rule] = {
     ("POST", "/api/v1/device/permission"): _RESOLVED,
     ("POST", "/api/v1/device/preview/stop"): _NAMED,         # none named: every preview
     ("POST", "/api/v1/device/settings"): _RESOLVED,
+    ("POST", "/api/v1/device/appearance"): _RESOLVED,
     ("POST", "/api/v1/device/shutdown"): _RESOLVED,
     ("POST", "/api/v1/device/ui/clear"): _RESOLVED,
     ("POST", "/api/v1/device/ui/gesture"): _RESOLVED,
