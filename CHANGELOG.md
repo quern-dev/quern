@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`tap_element` on a simulator no longer answers `ok` for a tap an overlay inside the target took** (#816). Before tapping, it asks what is at the target's point, and it counted any answer whose frame lay inside the target's as the target itself: its own text, say. Settings' floating search field (346x28) lies inside the StandBy row (370x52) on iOS 27.2, so `tap_element StandBy` answered `ok` while the field took the tap and search opened. #793's `shares_point_with` warning didn't fire either, since it skips a control that sits inside the target. Now the read the target was found in decides: the answer is the target's only if it is the target or one of its own parts in the tree, and anything else is a **409** `obstructed` with `covered_by`, as for any covered tap. Where the read can't say (it is older than 10 s, has no nesting, or the answer is an element placed by probing), frames decide as before. Measured on an iPhone 17 Pro simulator (iOS 27.2): StandBy, refused twice with `covered_by: TextField`; General, still tapped and opened.
+
 ## [0.27.0] - 2026-11-29
 
 Its headline is a Mac's own say over what quern sends home: update checks can skip quern.dev, so the Mac isn't counted. Alongside that come a compact text form of `get_ui_tree` for agents, and setup fixes from an Intel MacBook: sim-bridge on Intel, no idb where nothing uses it, slow Homebrew builds waited out, and the pymobiledevice3 your shell uses.
