@@ -14,7 +14,7 @@ It is a prompt to look, not a verdict. Confirm each one on a screenshot before r
 What is left out on purpose:
 
 - **iOS controls whose tap area is larger than their frame:** switches (which quern calls `CheckBox`), cells, sliders and text fields aren't size-checked. In Settings a switch reads as 28 pt inside the 52 pt row that takes the tap.
-- **Partial elements:** an element cut by the screen edge along its short side, and on Android one at the edge of a scrolling area, are partly scrolled off rather than small. Android reports bounds clipped to what is visible, so a control flush with a scrolling area's edge isn't size-checked either, even when it is fully visible.
+- **Partial elements:** an element cut by the screen edge along its short side, and on Android one at the edge of a scrolling area, are partly scrolled off rather than small. Android reports bounds clipped to what is visible, so a control flush with a scrolling area's edge isn't size-checked either, even when it is fully visible. For the same reason such a control isn't asked for a name on Android: its text may be clipped out of the tree.
 - **Disabled controls** and controls off screen.
 - **Partial reads:** a `strategy: "skeleton"` read and a read that timed out carry no check, since they aren't the whole screen.
 

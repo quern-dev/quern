@@ -118,6 +118,22 @@ class TestAndroid:
                        droid("Button", "Gear", 480, 262, 543, 325, 2)], "android", 2.625)
         assert found is None
 
+    def test_a_clipped_control_is_not_asked_for_a_name(self):
+        """The moto x4's last Settings tile, 22 px into view under the list's
+        bottom edge: its text was clipped out of the tree."""
+        found = check([self.WINDOW,
+                       droid("Group", "", 0, 312, 1080, 1776, 1, clickable=False,
+                             scrollable=True),
+                       droid("Group", "", 0, 1754, 1080, 1776, 2)], "android", 3.0)
+        assert found is None
+
+    def test_an_unnamed_control_clear_of_the_edges_is_still_found(self):
+        found = check([self.WINDOW,
+                       droid("Group", "", 0, 312, 1080, 1776, 1, clickable=False,
+                             scrollable=True),
+                       droid("Group", "", 0, 890, 1080, 1106, 2)], "android", 3.0)
+        assert found["unnamed_count"] == 1
+
     def test_a_scroller_stops_applying_after_its_subtree(self):
         found = check([self.WINDOW,
                        droid("Group", "", 0, 262, 1080, 800, 1, clickable=False,

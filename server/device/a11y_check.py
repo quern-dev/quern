@@ -146,15 +146,19 @@ def check(elements: list[UIElement], platform: str, px_per_unit: float | None = 
             continue
         seen.add(key)
         w, h = box[2] - box[0], box[3] - box[1]
+        frames = [screen] + ([tuple(s[0]) for s in scrolls] if android else [])
+        # Android bounds are clipped to what is visible, and a clipped
+        # control's text can be clipped away entirely: measured on a moto x4,
+        # a Settings tile 22 px into view had no child left to name it.
+        clipped = android and _cut(box, frames, h <= w)
         named = (el.label.strip() or (el.type in _FIELDS and (el.value or "").strip())
                  or _named_inside(i, elements, box))
-        if not named and w * h <= BACKGROUND_SHARE * area:
+        if not named and not clipped and w * h <= BACKGROUND_SHARE * area:
             unnamed.append({"type": el.type, "x": cx, "y": cy,
                             **({"identifier": el.identifier} if el.identifier else {})})
         if px_per_unit is None or (not android and el.type in IOS_SIZE_EXEMPT):
             continue
         wu, hu = round(w / px_per_unit), round(h / px_per_unit)
-        frames = [screen] + ([tuple(s[0]) for s in scrolls] if android else [])
         if min(wu, hu) < minimum and not _cut(box, frames, hu <= wu):
             small.append({"type": el.type, "label": el.label[:40], "width": wu,
                           "height": hu, "x": cx, "y": cy})
