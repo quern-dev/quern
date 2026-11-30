@@ -921,7 +921,11 @@ def _covering_element(target: UIElement, hit: dict | None, *,
         # so neither frame held the other and it was refused as covered by
         # itself (#709, iPhone 11). Unless the screen says the hit is some
         # other element's, smaller than the target: an overlay with the same
-        # label, its title inside the target (CodeRabbit on #712).
+        # label, its title inside the target (CodeRabbit on #712). On a
+        # simulator the tree says the same of an overlay inside the target
+        # (CodeRabbit on #824).
+        if not leaf and inside and tree and _hit_is_the_targets(target, frame, tree) is False:
+            return covering
         owner = _hit_owner(screen, frame) if leaf and screen else None
         if owner is None or _same_element(owner, target) or _encloses(owner, tframe):
             return None

@@ -67,6 +67,17 @@ def test_the_targets_own_text_is_still_the_target():
     assert _covering_element(STANDBY, hit("", 24, 806, 32, 32, "Image"), tree=TREE) is None
 
 
+def test_an_overlay_saying_what_the_target_says_still_covers_it():
+    """A hit with the target's label that sits inside it reads as the target
+    read a moment apart (#709), unless the tree places it elsewhere: a
+    suggestion titled like the row, floating over it (CodeRabbit on #824)."""
+    suggestion = el("StandBy", 28, 808, 346, 28, "Button", 2)
+    tree = [APP, LIST, STANDBY, STANDBY_ICON, NEXT_ROW, SEARCH_BAR, suggestion]
+    covering = _covering_element(STANDBY, hit("StandBy", 28, 808, 346, 28), tree=tree)
+    assert covering is not None and covering["label"] == "StandBy"
+    assert _covering_element(STANDBY, hit("StandBy", 28, 808, 346, 28)) is None
+
+
 def test_a_hit_the_tree_does_not_list_belongs_to_the_smallest_element_holding_it():
     """A part the read left out, inside the row's text, is the row's."""
     assert _covering_element(STANDBY, hit("", 70, 812, 20, 10, "Image"), tree=TREE) is None
