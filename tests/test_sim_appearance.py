@@ -128,6 +128,44 @@ class TestApply:
             await sim_appearance.apply(broken, SIM, {"reduce_motion": "on"})
 
 
+class TestAPartialFailure:
+    """A failure after some values changed says which, and what they were
+    (CodeRabbit on #822)."""
+
+    async def test_a_later_write_that_fails_names_the_earlier_ones(self, sim):
+        async def contrast_fails(*args):
+            if args[:3] == ("ui", SIM, "increase_contrast") and len(args) == 4:
+                raise DeviceError("simctl ui failed: boom", tool="simctl")
+            return await sim(*args)
+
+        with pytest.raises(DeviceError) as e:
+            await sim_appearance.apply(contrast_fails, SIM,
+                                       {"appearance": "dark", "increase_contrast": "on"})
+        message = str(e.value)
+        assert "boom" in message
+        assert "appearance=dark (it was light)" in message
+        assert sim.ui["appearance"] == "dark"          # it did land
+
+    async def test_a_language_write_that_fails_gives_what_it_was(self, sim):
+        async def locale_fails(*args):
+            if "AppleLocale" in args and "write" in args:
+                raise DeviceError("simctl spawn failed: boom", tool="simctl")
+            return await sim(*args)
+
+        with pytest.raises(DeviceError, match=r"were \['en-US'\] and the region 'en_US'"):
+            await sim_appearance.set_language(locale_fails, SIM, "de-DE", "de_DE")
+
+
+class TestTheRuntime:
+    def test_a_measured_runtime_has_no_warning(self):
+        assert sim_appearance.runtime_note("iOS 26.5") == {"runtime": "iOS 26.5"}
+
+    @pytest.mark.parametrize("runtime", ["iOS 17.5", None])
+    def test_another_or_an_unreadable_one_is_warned_about(self, runtime):
+        note = sim_appearance.runtime_note(runtime)
+        assert note["runtime"] == runtime and "Measured on iOS 18, 26, 27" in note["warning"]
+
+
 class TestLanguage:
     async def test_the_language_goes_first_and_the_others_stay(self, sim):
         sim.prefs[("-g", "AppleLanguages")] = '(\n    "en-US",\n    "ja-JP"\n)'
@@ -186,6 +224,23 @@ class TestTheController:
         monkeypatch.setattr(mod, "_simctl_state", AsyncMock(return_value="Booted"))
         result = await ctrl.set_simulator_appearance(appearance="dark", text_size=None)
         assert result["udid"] == SIM and result["changed"]["appearance"]["to"] == "dark"
+
+    async def test_a_failed_write_still_clears_the_ui_cache(self, sim, monkeypatch):
+        ctrl, mod = _controller("Booted", sim=sim)
+        monkeypatch.setattr(mod, "_simctl_state", AsyncMock(return_value="Booted"))
+        sim.ignore.add("appearance")                    # read back wrong: an error
+        cleared = []
+        monkeypatch.setattr(ctrl, "_invalidate_ui_cache", lambda u: cleared.append(u))
+        with pytest.raises(DeviceError):
+            await ctrl.set_simulator_appearance(appearance="dark")
+        assert cleared == [SIM]
+
+    async def test_the_answer_names_the_runtime(self, sim, monkeypatch):
+        ctrl, mod = _controller("Booted", sim=sim)
+        monkeypatch.setattr(mod, "_simctl_state", AsyncMock(return_value="Booted"))
+        monkeypatch.setattr(mod.sim_settings, "runtime_of", lambda u: "iOS 17.5")
+        result = await ctrl.set_simulator_appearance(appearance="dark")
+        assert result["runtime"] == "iOS 17.5" and "not iOS 17.5" in result["warning"]
 
     async def test_set_locale_on_a_simulator(self, sim, monkeypatch):
         ctrl, mod = _controller("Booted", sim=sim)

@@ -2566,7 +2566,8 @@ class DeviceController(DeviceControllerUI):
             locale_tag = f"{lang}_{country}" if country else lang
             detail = await sim_appearance.set_language(
                 self.simctl._run_simctl, resolved, language_tag, locale_tag)
-            return {"udid": resolved, **detail}
+            return {"udid": resolved, **detail,
+                    **sim_appearance.runtime_note(sim_settings.runtime_of(resolved))}
         if self._is_android(resolved):
             await self.adb.set_locale(resolved, lang, country)
         elif self._is_physical(resolved):
@@ -2611,10 +2612,14 @@ class DeviceController(DeviceControllerUI):
         resolved = await self.resolve_udid(udid)
         values = sim_appearance.resolve_wanted(wanted)
         await self._require_booted_simulator(resolved, "set_simulator_appearance")
-        result = await sim_appearance.apply(self.simctl._run_simctl, resolved, values)
-        if result["changed"]:
-            self._invalidate_ui_cache(resolved)   # the screen redrew
-        return {"udid": resolved, **result}
+        try:
+            result = await sim_appearance.apply(self.simctl._run_simctl, resolved, values)
+        finally:
+            # A write may have landed before a failure, and the screen redrew
+            # (CodeRabbit on #822).
+            self._invalidate_ui_cache(resolved)
+        return {"udid": resolved, **result,
+                **sim_appearance.runtime_note(sim_settings.runtime_of(resolved))}
 
     async def set_hardware_keyboard(
         self, enabled: bool, udid: str | None = None,

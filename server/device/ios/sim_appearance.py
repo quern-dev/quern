@@ -129,9 +129,20 @@ async def apply(run: Run, udid: str, wanted: dict[str, str]) -> dict:
     names = list(wanted)
     previous = await read(run, udid, names)
     changed = {n: v for n, v in wanted.items() if previous[n] != v}
-    for name, value in changed.items():
-        await _write(run, udid, name, value)
-    now = await read(run, udid, list(changed)) if changed else {}
+    tried: list[str] = []
+    try:
+        for name, value in changed.items():
+            tried.append(name)
+            await _write(run, udid, name, value)
+        now = await read(run, udid, list(changed)) if changed else {}
+    except DeviceError as e:
+        # Some may have changed before this one failed: say which, and what
+        # each was, so it can be put back (CodeRabbit on #822).
+        raise DeviceError(
+            f"{e} -- before it failed, quern had tried to set "
+            + ", ".join(f"{n}={changed[n]} (it was {previous[n]})" for n in tried)
+            + "; read the simulator again before relying on any of them",
+            tool="simctl") from e
     wrong = {n: now[n] for n in changed if now[n] != changed[n]}
     if wrong:
         raise DeviceError(
@@ -149,6 +160,24 @@ async def apply(run: Run, udid: str, wanted: dict[str, str]) -> dict:
                           + " reaches apps launched after it: relaunch the app under test "
                           "(terminate_app, then launch_app) to see it.")
     return result
+
+
+#: The runtimes every setting here was measured on (#811), by major version.
+VERIFIED_MAJORS = ("18", "26", "27")
+
+
+def runtime_note(runtime: str | None) -> dict:
+    """The simulator's runtime, and a warning when it is not one these were
+    measured on: the answer is still read back, but how an app takes it up
+    was only seen on these."""
+    out: dict = {"runtime": runtime}
+    major = (runtime or "").removeprefix("iOS ").split(".")[0]
+    if runtime is None or major not in VERIFIED_MAJORS:
+        out["warning"] = (
+            f"Measured on iOS {', '.join(VERIFIED_MAJORS)} simulators, not "
+            f"{runtime or 'this one (its runtime could not be read)'}: the value is read "
+            "back, but check that the app shows it before relying on it.")
+    return out
 
 
 # -- language and region ----------------------------------------------------------
@@ -170,8 +199,15 @@ async def set_language(run: Run, udid: str, language: str, locale: str) -> dict:
     before_languages = _parse_array(await _defaults_read(run, udid, "-g", "AppleLanguages"))
     before_locale = await _defaults_read(run, udid, "-g", "AppleLocale")
     languages = [language, *(lang for lang in before_languages if lang != language)]
-    await run("spawn", udid, "defaults", "write", "-g", "AppleLanguages", "-array", *languages)
-    await run("spawn", udid, "defaults", "write", "-g", "AppleLocale", locale)
+    try:
+        await run("spawn", udid, "defaults", "write", "-g", "AppleLanguages",
+                  "-array", *languages)
+        await run("spawn", udid, "defaults", "write", "-g", "AppleLocale", locale)
+    except DeviceError as e:
+        raise DeviceError(
+            f"{e} -- the languages were {before_languages} and the region "
+            f"{before_locale!r} before this; read them again before relying on either",
+            tool="simctl") from e
     after_languages = _parse_array(await _defaults_read(run, udid, "-g", "AppleLanguages"))
     after_locale = await _defaults_read(run, udid, "-g", "AppleLocale")
     if after_languages[:1] != [language] or after_locale != locale:
