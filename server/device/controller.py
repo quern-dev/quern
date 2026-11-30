@@ -2658,6 +2658,7 @@ class DeviceController(DeviceControllerUI):
         if not self._is_android(resolved):
             raise DeviceError("set_display_density is currently Android-only", tool="simctl")
         await self.adb.set_display_density(resolved, dpi)
+        self.u2.forget_density(resolved)    # the accessibility check's scale (#812)
         return resolved
 
     async def clear_app_data(self, bundle_id: str, udid: str | None = None) -> str:

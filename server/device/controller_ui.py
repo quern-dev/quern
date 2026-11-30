@@ -4556,8 +4556,27 @@ class DeviceControllerUI:
                 "counts are not trustworthy. Retry with a larger "
                 "source_timeout."
             )
+        elif not asked_for_skeleton:
+            await self._note_accessibility(summary, elements, resolved)
 
         return summary, elements, resolved
+
+    async def _note_accessibility(self, summary: dict, elements: list, udid: str) -> None:
+        """Unnamed controls and small touch targets on the screen read (#812).
+        Not on a partial read: a skeleton or a timed-out fallback is not the
+        screen. A check that fails is left out, never a failed read."""
+        from server.device.a11y_check import check
+
+        try:
+            if self._is_android(udid):
+                found = check(elements, "android", await self.u2.px_per_dp(udid))
+            else:
+                found = check(elements, "ios")
+        except Exception:  # noqa: BLE001 -- advice, never the reason a read fails
+            logger.debug("accessibility check failed", exc_info=True)
+            return
+        if found:
+            summary["accessibility"] = found
 
     async def _warn_if_input_is_suppressed(self, resolved: str) -> None:
         """Say once per device when Device Hub holds its input services.

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`get_screen_summary` reports controls with no name and small touch targets (#812).** Each screen read now checks its tree for tappable controls a screen reader has nothing to say for, and touch targets under 44 pt on iOS or 48 dp on Android. It costs no extra call to the device; on Android quern reads the screen's density once and keeps it. Found problems come back as an `accessibility` field with up to four of each and a note to confirm on a screenshot, and a clean screen adds nothing. The rules follow mobile-agent-testers' check: switches, cells, sliders and text fields aren't size-checked on iOS (their tap area is larger than their frame), and elements cut by the screen or a scrolling area aren't judged small. Measured:
+  - **Planted faults:** a scratch copy of the probe app on an iOS 27.2 simulator had its 24 pt and 30 pt buttons caught. The Android copy, on an Android 13 emulator, had its unlabelled image button and its 32 dp button caught.
+  - **Clean screens:** Apple's Settings and Google's Clock come back clean, apart from Settings' 17×22 pt Dictate button.
+  - **Known limit:** Android reports clipped bounds, so a control flush with a scrolling area's edge isn't size-checked.
+
 ## [0.27.0] - 2026-11-29
 
 Its headline is a Mac's own say over what quern sends home: update checks can skip quern.dev, so the Mac isn't counted. Alongside that come a compact text form of `get_ui_tree` for agents, and setup fixes from an Intel MacBook: sim-bridge on Intel, no idb where nothing uses it, slow Homebrew builds waited out, and the pymobiledevice3 your shell uses.

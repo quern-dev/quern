@@ -70,6 +70,7 @@ From there, use the right tool for your task. If any tool fails with a connectio
 | Install, launch or stop an app | `install_app`, `launch_app`, `terminate_app` | `quern://guide/devices/controlling` |
 | Build and install an app | `build_and_install` | `quern://guide/devices/builds` |
 | Change location, permissions or locale | `set_location`, `grant_permission`, `set_simulator_setting`; `set_locale` (Android and physical iPhones, not simulators) | `quern://guide/devices/settings` |
+| Find controls a screen reader can't name, or touch targets too small to hit | `get_screen_summary` (its `accessibility` field) | `quern://guide/ui/accessibility` |
 | Start an app from a known state | `save_app_state` / `restore_app_state`, plist tools (simulators) | `quern://guide/devices/checkpoints` |
 | Share a server with other agents | `reserve_devices`, `release_devices` | `quern://guide/sharing/shared-server` |
 | Use another Mac's server | `list_remotes`, `use_remote` | `quern://guide/sharing/remote-servers` |

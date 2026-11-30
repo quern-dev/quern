@@ -476,6 +476,8 @@ class U2Backend:
 
     def __init__(self) -> None:
         self._devices: dict[str, object] = {}  # serial → u2.Device
+        #: Pixels per dp, by serial, for the accessibility check (#812).
+        self._px_per_dp: dict[str, float] = {}
         from server.device.android.ime import ImeKeeper
 
         #: The keyboard each device had before typing replaced it (#513).
@@ -636,6 +638,32 @@ class U2Backend:
                 raise InvalidDeviceRequestError(
                     f"point ({x:.0f}, {y:.0f}) is off the {width}x{height} screen", tool="u2")
         await self._touch.perform(udid, plan, int(width), int(height))
+
+    async def px_per_dp(self, udid: str) -> float | None:
+        """Pixels per dp on this screen, or None when it cannot be read.
+
+        Cached per device: a screen's density changes only through
+        `set_display_density`, which clears it. A failed read is not cached.
+        """
+        if udid in self._px_per_dp:
+            return self._px_per_dp[udid]
+
+        def _read():
+            info = self._connect(udid).info
+            return float(info["displayWidth"]) / float(info["displaySizeDpX"])
+
+        try:
+            unit = await asyncio.to_thread(_read)
+        except Exception:  # noqa: BLE001 -- could not tell, and the caller says so
+            logger.debug("could not read the density of %s", udid, exc_info=True)
+            return None
+        if not unit or unit <= 0:
+            return None
+        self._px_per_dp[udid] = unit
+        return unit
+
+    def forget_density(self, udid: str) -> None:
+        self._px_per_dp.pop(udid, None)
 
     async def gesture_defaults(self, udid: str) -> dict:
         """The default finger distances for this screen, in its pixels.

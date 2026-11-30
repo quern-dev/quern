@@ -1,0 +1,21 @@
+# Accessibility problems on a screen
+
+*`quern://guide/ui/accessibility` -- part of `quern://guide/ui` in the Quern agent guide. Start from `quern://guide`.*
+
+`get_screen_summary` checks each screen it reads for two problems, from the tree it already has, so the check costs no extra call to the device:
+
+- **Controls with no name:** a tappable element with no label of its own and no labelled element inside it, so VoiceOver or TalkBack has nothing to say for it. A text field named only by its placeholder counts as named, and a control covering most of the screen (a background tap area) is not asked for one.
+- **Small touch targets:** under 44 pt on iOS (Apple's guideline) or 48 dp on Android (Material's). On Android, quern reads the screen's density to turn pixels into dp; when it can't, the answer says sizes were not checked, rather than saying nothing.
+
+The answer carries an `accessibility` field only when something is found: up to four of each kind, with their type, label and centre (`x`, `y`, in the read's own coordinates, as `tap` takes them), the total count, and a `note`. A clean screen adds nothing.
+
+It is a prompt to look, not a verdict. Confirm each one on a screenshot before reporting it, report each kind once with the screens it was seen on, and call it minor unless it stops a task.
+
+What is left out on purpose:
+
+- **iOS controls whose tap area is larger than their frame:** switches (which quern calls `CheckBox`), cells, sliders and text fields aren't size-checked. In Settings a switch reads as 28 pt inside the 52 pt row that takes the tap.
+- **Partial elements:** an element cut by the screen edge along its short side, and on Android one at the edge of a scrolling area, are partly scrolled off rather than small. Android reports bounds clipped to what is visible, so a control flush with a scrolling area's edge isn't size-checked either, even when it is fully visible.
+- **Disabled controls** and controls off screen.
+- **Partial reads:** a `strategy: "skeleton"` read and a read that timed out carry no check, since they aren't the whole screen.
+
+The rules follow [mobile-agent-testers](https://github.com/pierridotite/mobile-agent-testers)' check, which its agents run on every screen they read.
