@@ -100,6 +100,34 @@ test("every API request carries the session header", async () => {
   }
 });
 
+test("a text answer comes back as it was sent, and a refusal still throws (#636)", async () => {
+  const body = 'udid: X\n---\nButton [0,0 10x10] label="a \\"b\\"" tap=5,5\n';
+  const seen = [];
+  const server = await serve((req, res) => {
+    seen.push(req.url);
+    if (req.url.includes("format=yaml")) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end('{"detail":"format must be one of json, text"}');
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(body);
+  });
+  const before = process.env.QUERN_SERVER_URL;
+  try {
+    process.env.QUERN_SERVER_URL = `http://127.0.0.1:${server.address().port}`;
+    const { apiRequestText, ServerRefused } = await import("../dist/http.js");
+    assert.equal(await apiRequestText("GET", "/api/v1/device/ui", { format: "text" }), body);
+    assert.deepEqual(seen, ["/api/v1/device/ui?format=text"]);
+    await assert.rejects(apiRequestText("GET", "/api/v1/device/ui", { format: "yaml" }),
+      (e) => e instanceof ServerRefused && /json, text/.test(String(e.message ?? e)));
+  } finally {
+    if (before === undefined) delete process.env.QUERN_SERVER_URL;
+    else process.env.QUERN_SERVER_URL = before;
+    server.close();
+  }
+});
+
 test("QUERN_CLIENT_KEY is the key sent, over the owner's (#254, phase 2)", async () => {
   const seen = [];
   const server = await serve((req, res) => {

@@ -10,6 +10,7 @@ from collections.abc import Coroutine
 from typing import Any, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 
 from server.api.actions import action as _action
 from server.api.actions import logged_action
@@ -22,6 +23,7 @@ from server.api.device import (
 from server.device import frames
 from server.device.controller import DeviceController
 from server.device.ios.wda_client import ask_for_wda
+from server.device.ui_text import UI_TREE_FORMATS, render_ui_text
 from server.knowledge import navigation
 from server.knowledge.landmarks import LandmarkRegistry, needs_page_urls, pushed_container_note
 from server.knowledge.session_landmarks import SessionLandmarks
@@ -380,11 +382,47 @@ async def get_ui_elements(
             "populates extra_attrs; iOS responses are unchanged either way."
         ),
     ),
+    output_format: str | None = Query(
+        default=None, alias="format",
+        description=(
+            "'json' (the default) or 'text': one indented line per element "
+            "with type, frame, the fields it has and the point tap_element taps, "
+            "under a header with the interface orientation. Answered as text/plain."
+        ),
+    ),
+    drop_structural: bool = Query(
+        default=False,
+        description=(
+            "With format=text, leave out elements that carry no label, identifier "
+            "or value and are neither interactive, a text input nor navigation "
+            "chrome -- the anonymous containers. Their children move up a level."
+        ),
+    ),
 ):
     """Get all UI accessibility elements from the current screen.
 
     Optionally scope to children of a specific element using the `children_of` parameter.
+    `format=text` answers the same elements as compact text (#636).
     """
+    # Checked before anything is read: a bad request costs no tree read, and
+    # starts no WDA.
+    if output_format is not None and output_format not in UI_TREE_FORMATS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"format must be one of {', '.join(UI_TREE_FORMATS)}, not {output_format!r}",
+        )
+    as_text = output_format == "text"
+    if drop_structural and not as_text:
+        raise HTTPException(
+            status_code=400,
+            detail="drop_structural applies to format=text only; the JSON tree is never pruned",
+        )
+    if include_raw and as_text:
+        raise HTTPException(
+            status_code=400,
+            detail=("include_raw applies to the JSON tree; "
+                    "format=text does not print raw attributes"),
+        )
     # Asked for WDA by name: on a phone in no-WDA mode, only this starts it (#780).
     ask_for_wda(snapshot_depth is not None)
     controller = _get_controller(request)
@@ -453,9 +491,28 @@ async def get_ui_elements(
             note = controller.read_note()
             if note:
                 body["warning"] = note
+            if as_text:
+                act.detail += ", text"
+                return await _ui_text_response(controller, elements, body, drop_structural)
             return body
         except DeviceError as e:
             raise _handle_device_error(e)
+
+
+async def _ui_text_response(
+    controller: DeviceController, elements: list, body: dict, drop_structural: bool,
+) -> PlainTextResponse:
+    """The text form of a tree already read (#636). Every warning the JSON
+    answer would carry goes in the header, so choosing text loses none."""
+    udid = body["udid"]
+    orientation, why = await controller.interface_orientation(udid)
+    notes = [(key, body[key]) for key in ("degraded", "warning") if body.get(key)]
+    text = render_ui_text(
+        elements, udid=udid, backend=body.get("backend"),
+        orientation=orientation, orientation_note=why,
+        drop_structural=drop_structural, notes=notes,
+    )
+    return PlainTextResponse(text, media_type="text/plain; charset=utf-8")
 
 
 @router.get("/ui/element")

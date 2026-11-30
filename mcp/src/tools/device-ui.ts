@@ -1,13 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { apiRequest } from "../http.js";
+import { apiRequest, apiRequestText } from "../http.js";
 import { strictParams, errorText } from "./helpers.js";
 
 export function registerDeviceUITools(server: McpServer): void {
   server.registerTool("get_ui_tree", {
     description: `Get the full accessibility tree (all UI elements) from the current screen. Optionally scope to children of a specific element using children_of.
 
-Pass include_raw=true when debugging the platform normalizer itself — e.g., to see whether an Android node carries selected="true" or some other source attribute that didn't make it into our canonical fields. Each element gains an extra_attrs dict of the raw source attributes from the underlying provider (uiautomator2 XML on Android; iOS not yet populated). Default false to keep payloads small.\n\nThe response carries "backend": which of quern's UI backends actually did the work ('sim-bridge' or 'idb' on a simulator, 'wda' on a physical iPhone or a simulator after start_driver, 'coredevice' on a physical iPhone whose server reads whole screens without WDA, 'u2' on Android). You do not choose it and normally need not care -- quern probes at start-up and re-probes periodically. It is there for when behaviour surprises you: the simulator backends differ in ways that show up as odd results rather than errors, so "backend" is the first thing to check before assuming the app did something unexpected. When "backend" is 'coredevice', a list row's label is its whole spoken label -- "Wi-Fi, Home" where WDA has "Wi-Fi". tap_element, wait_for_element and get_element_state on that device read the same tree, and take either the whole label or the row's title ("Wi-Fi"); an identifier is still the surest way to name a row.`,
+Pass include_raw=true when debugging the platform normalizer itself — e.g., to see whether an Android node carries selected="true" or some other source attribute that didn't make it into our canonical fields. Each element gains an extra_attrs dict of the raw source attributes from the underlying provider (uiautomator2 XML on Android; iOS not yet populated). Default false to keep payloads small.\n\nThe response carries "backend": which of quern's UI backends actually did the work ('sim-bridge' or 'idb' on a simulator, 'wda' on a physical iPhone or a simulator after start_driver, 'coredevice' on a physical iPhone whose server reads whole screens without WDA, 'u2' on Android). You do not choose it and normally need not care -- quern probes at start-up and re-probes periodically. It is there for when behaviour surprises you: the simulator backends differ in ways that show up as odd results rather than errors, so "backend" is the first thing to check before assuming the app did something unexpected. When "backend" is 'coredevice', a list row's label is its whole spoken label -- "Wi-Fi, Home" where WDA has "Wi-Fi". tap_element, wait_for_element and get_element_state on that device read the same tree, and take either the whole label or the row's title ("Wi-Fi"); an identifier is still the surest way to name a row.
+
+format: "text" answers the same elements as compact text, a fraction of the JSON's size: a header (udid, backend, interface orientation, element count, and any warning the JSON would carry), a "---" line, then one line per element indented one space per level of nesting -- type, frame as [x,y widthxheight] in the screen's coordinates (points on iOS, pixels on Android), then only what the element has: id, label, value (JSON-quoted), tap=x,y, and the markers disabled and offscreen (offscreen only through WDA). tap is the tree's point for tap_element as the element sits now -- the frame's centre, or 85% across a switch -- not XCTest's hitPoint; on Android, tap_element by exact identifier alone presses the frame's centre through a selector. "interface orientation" is what the screen shows, read on an iOS simulator through sim-bridge; anywhere else it says unknown, with why, and is never a guess. A read with no nesting (backend 'coredevice', mode=flat) is listed flat and says so; elements found by probing a container or read from web content follow the tree under a "not placed" line. drop_structural=true (text only) leaves out elements with no label, identifier or value that are neither interactive, a text input nor navigation chrome, and moves their children up. It is a read format: keep calling tap_element by label or identifier.`,
     inputSchema: strictParams({
       udid: z
         .string()
@@ -41,10 +43,18 @@ Pass include_raw=true when debugging the platform normalizer itself — e.g., to
         .coerce.boolean()
         .optional()
         .describe(
-          "Include raw source attributes (extra_attrs) on each element — useful when debugging the normalizer to see what the underlying provider actually emitted. Default false. Currently only Android populates extra_attrs."
+          "Include raw source attributes (extra_attrs) on each element — useful when debugging the normalizer to see what the underlying provider actually emitted. Default false. Currently only Android populates extra_attrs. JSON only: refused with format=text."
         ),
+      format: z
+        .enum(["json", "text"])
+        .optional()
+        .describe("'json' (default) or 'text': one indented line per element under a header with the interface orientation. See the description."),
+      drop_structural: z
+        .coerce.boolean()
+        .optional()
+        .describe("With format='text' only: leave out anonymous containers (no label, identifier or value, and not interactive, a text input or navigation chrome); their children move up a level. Default false."),
     }),
-  }, async ({ udid, children_of, snapshot_depth, strategy, source_timeout, mode, include_raw }) => {
+  }, async ({ udid, children_of, snapshot_depth, strategy, source_timeout, mode, include_raw, format, drop_structural }) => {
     try {
       const params: Record<string, string> = {};
       if (udid) params.udid = udid;
@@ -54,6 +64,14 @@ Pass include_raw=true when debugging the platform normalizer itself — e.g., to
       if (source_timeout !== undefined) params.source_timeout = String(source_timeout);
       if (mode) params.mode = mode;
       if (include_raw) params.include_raw = "true";
+      if (format) params.format = format;
+      if (drop_structural) params.drop_structural = "true";
+      if (format === "text") {
+        // As it came: a JSON string of it would escape every newline and
+        // quote, and give back much of what the format saves.
+        const text = await apiRequestText("GET", "/api/v1/device/ui", params);
+        return { content: [{ type: "text" as const, text }] };
+      }
       const data = await apiRequest("GET", "/api/v1/device/ui", params);
 
       return {

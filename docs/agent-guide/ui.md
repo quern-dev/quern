@@ -6,7 +6,7 @@ Reading what is on screen and acting on it.
 
 This topic is split into pages, one per subject. Read the one you need:
 
-- `quern://guide/ui/reading` -- Reading the screen: get_screen_summary vs get_ui_tree vs screenshots, and keeping reads small
+- `quern://guide/ui/reading` -- Reading the screen: get_screen_summary vs get_ui_tree vs screenshots, the tree as compact text, and keeping reads small
 - `quern://guide/ui/tapping` -- Tapping and gestures: tap_element and its selectors, when coordinates are fine, obstructed taps, swipes and typing
 - `quern://guide/ui/waiting` -- Waiting for the screen: wait_for_element and wait_for_settle instead of polling
 - `quern://guide/ui/debugging` -- Debugging UI issues: summary vs full tree, launches that did not happen, elements off screen, the platform normalizer, an empty screen, web lookups

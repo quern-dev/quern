@@ -87,14 +87,21 @@ def find_empty_containers(items: list[dict]) -> list[dict]:
     return containers
 
 
-def flatten_nested(items: list[dict]) -> list[dict]:
-    """Flatten a nested element tree, mutating items to drop their children key."""
+def flatten_nested(items: list[dict], depth: int = 0) -> list[dict]:
+    """Flatten a nested element tree, mutating items to drop their children key.
+
+    Each item is stamped with its ``depth`` in the tree (0 at the top), the
+    only record of the nesting once it is flat: the text form of the UI tree
+    indents by it (#636). Probed elements merged in afterwards carry none,
+    because hit-testing finds them without placing them.
+    """
     result: list[dict] = []
     for item in items:
         children = item.pop("children", [])
+        item["depth"] = depth
         result.append(item)
         if children:
-            result.extend(flatten_nested(children))
+            result.extend(flatten_nested(children, depth + 1))
     return result
 
 

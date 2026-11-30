@@ -10,9 +10,30 @@ Both `take_screenshot` and `take_annotated_screenshot` support a `save_path` par
 
 **UI Tree**: Use `get_screen_summary` with a reasonable `max_elements` limit. If you need detail, scope `get_ui_tree` with `children_of` to a specific container rather than fetching the full 500+ element hierarchy.
 
+**The tree as text.** `get_ui_tree` with `format: "text"` returns the same elements as one line each, indented one space per level of nesting -- about a third of the JSON's size or less, measured on simulator screens (#636):
+
+```text
+udid: A93F1EE7-4D72-4CF5-9C7E-B320E74A0BB0
+backend: sim-bridge
+interface orientation: portrait
+elements: 16
+---
+Application [0,0 402x874] label="Settings" tap=201,437
+ Group [0,0 402x874] id="com.apple.settings.sidebar.collectionView" tap=201,437
+  Button [16,380.3 370x52] id="com.apple.settings.general" label="General" tap=201,406.3
+```
+
+- The frame is `[x,y widthxheight]` in the screen's coordinates: points on iOS, device pixels on Android. Only the fields an element has are printed (`id`, `label`, `value`, JSON-quoted), then `disabled`, and `offscreen` where the read knows it (WDA only).
+- `tap` is the point the tree gives `tap_element` for that element as it sits now: the frame's centre, or 85% across a switch, where the knob is. On Android, `tap_element` by exact identifier alone goes through a uiautomator selector, which presses the frame's centre. It is not XCTest's `hitPoint`.
+- `interface orientation` is what the screen shows, read through sim-bridge on an iOS simulator. On a physical iPhone, on Android, and on a simulator without sim-bridge it reads `unknown`, with why. The device's own physical orientation is not reported.
+- Warnings the JSON answer carries (`warning`, `degraded`) are header lines here.
+- A read with no nesting -- `backend: coredevice`, `mode: "flat"` -- is listed flat, and the header says so. Elements found by probing a container the tree reported empty, or read from web content, follow the tree under a `not placed` line, because those reads do not place them.
+- `drop_structural: true` leaves out elements with no label, identifier or value that are neither interactive nor navigation chrome -- the anonymous containers -- and moves their children up a level. The header counts what it dropped.
+- `children_of` and `snapshot_depth` apply as they do to the JSON tree. It is a read format only: keep naming elements to `tap_element` by label or identifier.
+
 **"I need to see what's on screen"**
 - Quick overview: `get_screen_summary`
-- Full detail: `get_ui_tree`
+- Full detail: `get_ui_tree`, or `get_ui_tree` with `format: "text"` to read it at a fraction of the size
 - Visual for humans: `take_screenshot`
 - Accessibility overlay: `take_annotated_screenshot` — draws bounding boxes on interactive elements, useful for debugging why `tap_element` can't find an element
 

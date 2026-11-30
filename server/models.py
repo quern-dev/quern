@@ -2495,6 +2495,12 @@ class UIElement(BaseModel):
     #: on an 896-point screen. Absent from the output when unset, so the other
     #: backends' elements carry no new key (F32).
     on_screen: bool | None = None
+    #: How deep the element sat in the tree it was read from (0 at the top),
+    #: for the text form of the UI tree to indent by (#636). None where the
+    #: read has no nesting to give: the accessibility push is flat, and an
+    #: element found by probing a container or read from web content is not
+    #: placed in the tree. Never serialised, so every JSON answer is unchanged.
+    depth: int | None = Field(default=None, exclude=True)
 
     @model_serializer(mode="wrap")
     def _omit_unset_on_screen(self, handler):

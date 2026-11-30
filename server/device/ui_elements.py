@@ -22,6 +22,16 @@ from server.models import UIElement
 logger = logging.getLogger(__name__)
 
 
+def _depth_of(item: dict) -> int | None:
+    """The depth a flattener stamped on a raw element, or None where it did
+    not stamp one (a flat read, a probed hit, web content). A bool is an int
+    to Python and is not a depth."""
+    depth = item.get("depth")
+    if isinstance(depth, int) and not isinstance(depth, bool) and depth >= 0:
+        return depth
+    return None
+
+
 def parse_elements(raw: list[dict], filter_label: str | None = None,
                    filter_identifier: str | None = None,
                    filter_type: str | None = None) -> list[UIElement]:
@@ -126,6 +136,7 @@ def parse_elements(raw: list[dict], filter_label: str | None = None,
             help=item.get("help"),
             custom_actions=custom_actions_val,
             extra_attrs=item.get("extra_attrs"),
+            depth=_depth_of(item),
         ))
         parsed_count += 1
 
@@ -546,16 +557,18 @@ def _find_node(tree: list[dict], identifier: str | None, label: str | None) -> d
     return None
 
 
-def _flatten_children(nodes: list[dict]) -> list[dict]:
-    """Flatten nested tree WITHOUT mutating input."""
+def _flatten_children(nodes: list[dict], depth: int = 0) -> list[dict]:
+    """Flatten nested tree WITHOUT mutating input, stamping each copy with its
+    ``depth`` below the parent the caller started from (#636)."""
     result: list[dict] = []
     for node in nodes:
         # Copy without children key to avoid mutation
         flat_node = {k: v for k, v in node.items() if k != "children"}
+        flat_node["depth"] = depth
         result.append(flat_node)
         children = node.get("children", [])
         if children:
-            result.extend(_flatten_children(children))
+            result.extend(_flatten_children(children, depth + 1))
     return result
 
 
