@@ -203,9 +203,19 @@ def _usable_cli(candidate: Path, roots: list[Path]) -> Path | None:
     than returned: "could not tell" must not read as "this is the CLI".
     """
     try:
+        # Strict, because from Python 3.13 a non-strict resolve no longer
+        # raises on a symlink loop: it returns the loop's path, which would
+        # then be taken as the CLI (CodeRabbit on #809, and CI on 3.14).
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError:
+        # Not a loop: a path that is not on this machine. `which` and the
+        # pipx fallback only hand over files that exist, so in use this is a
+        # replayed capture (tests/fixtures/envs/), whose paths are another
+        # Mac's -- resolved as they always were.
         resolved = candidate.resolve()
     except (OSError, RuntimeError):
-        # RuntimeError is what a symlink loop raises before Python 3.13.
+        # A loop, or a directory that cannot be read. RuntimeError is what a
+        # symlink loop raises before Python 3.13.
         return None
     if any(_is_inside(resolved, root) for root in roots):
         return None
