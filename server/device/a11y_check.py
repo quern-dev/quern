@@ -29,6 +29,9 @@ from __future__ import annotations
 
 from server.models import UIElement
 
+#: (x1, y1, x2, y2): an element's frame by its edges.
+Box = tuple[float, float, float, float]
+
 #: Listed of each kind; the rest are counted.
 MAX_LISTED = 4
 #: Larger than this share of the screen: a background tap area.
@@ -47,7 +50,7 @@ IOS_SIZE_EXEMPT = frozenset({"Switch", "CheckBox", "Toggle", "Cell", "Slider",
 _FIELDS = frozenset({"TextField", "SecureTextField", "SearchField"})
 
 
-def _box(el: UIElement) -> tuple[float, float, float, float] | None:
+def _box(el: UIElement) -> Box | None:
     f = el.frame or {}
     try:
         x, y, w, h = (float(f[k]) for k in ("x", "y", "width", "height"))
@@ -56,12 +59,12 @@ def _box(el: UIElement) -> tuple[float, float, float, float] | None:
     return (x, y, x + w, y + h) if w > 0 and h > 0 else None
 
 
-def _inside(inner, outer, slack: float = 1.0) -> bool:
+def _inside(inner: Box, outer: Box, slack: float = 1.0) -> bool:
     return (outer[0] - slack <= inner[0] and outer[1] - slack <= inner[1]
             and inner[2] <= outer[2] + slack and inner[3] <= outer[3] + slack)
 
 
-def _cut(box, frames, small_is_height: bool) -> bool:
+def _cut(box: Box, frames: list[Box], small_is_height: bool) -> bool:
     """Whether `box` touches or crosses one of `frames`' edges along its small side."""
     x1, y1, x2, y2 = box
     for fx1, fy1, fx2, fy2 in frames:
@@ -84,7 +87,7 @@ def _active(el: UIElement, android: bool) -> bool:
     return el.type in IOS_ACTIVE
 
 
-def _named_inside(i: int, els: list[UIElement], box) -> bool:
+def _named_inside(i: int, els: list[UIElement], box: Box) -> bool:
     """Whether a labelled element sits inside the control: its own text, as
     a screen reader reads it. By nesting where the read has it, else by frame."""
     depth = els[i].depth
@@ -158,8 +161,11 @@ def check(elements: list[UIElement], platform: str, px_per_unit: float | None = 
                             **({"identifier": el.identifier} if el.identifier else {})})
         if px_per_unit is None or (not android and el.type in IOS_SIZE_EXEMPT):
             continue
-        wu, hu = round(w / px_per_unit), round(h / px_per_unit)
-        if min(wu, hu) < minimum and not _cut(box, frames, hu <= wu):
+        # Compared before rounding: 125 px at 2.625 px/dp is 47.6 dp, short of
+        # 48, though it rounds to it (CodeRabbit on #825).
+        wd, hd = w / px_per_unit, h / px_per_unit
+        wu, hu = round(wd), round(hd)
+        if min(wd, hd) < minimum and not _cut(box, frames, hd <= wd):
             small.append({"type": el.type, "label": el.label[:40], "width": wu,
                           "height": hu, "x": cx, "y": cy})
 

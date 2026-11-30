@@ -442,6 +442,10 @@ def _interruptible_wait(stop: threading.Event, seconds: float) -> bool:
     return stop.wait(seconds) if seconds > 0 else stop.is_set()
 
 
+#: How long a screen's density reading is trusted (#812).
+DENSITY_TTL_S = 60.0
+
+
 class U2Backend:
     """Manages Android UI automation via uiautomator2.
 
@@ -476,8 +480,11 @@ class U2Backend:
 
     def __init__(self) -> None:
         self._devices: dict[str, object] = {}  # serial → u2.Device
-        #: Pixels per dp, by serial, for the accessibility check (#812).
-        self._px_per_dp: dict[str, float] = {}
+        #: (pixels per dp, when read), by serial, for the accessibility check (#812).
+        self._px_per_dp: dict[str, tuple[float, float]] = {}
+        #: Advanced by every forget_density: a read that began before one is
+        #: not stored after it (CodeRabbit on #825).
+        self._density_generation: dict[str, int] = {}
         from server.device.android.ime import ImeKeeper
 
         #: The keyboard each device had before typing replaced it (#513).
@@ -526,6 +533,7 @@ class U2Backend:
     def _disconnect(self, serial: str) -> None:
         """Remove a cached connection."""
         self._devices.pop(serial, None)
+        self.forget_density(serial)
 
     async def close(self) -> None:
         """Stop the gesture servers this backend started, and their forwards."""
@@ -642,13 +650,18 @@ class U2Backend:
     async def px_per_dp(self, udid: str) -> float | None:
         """Pixels per dp on this screen, or None when it cannot be read.
 
-        Cached per device: a screen's density changes only through
-        `set_display_density`, which clears it. A failed read is not cached.
+        Cached per device for DENSITY_TTL_S: the density can change on the
+        phone (Settings > Display size) without quern seeing it, so a reading
+        is trusted for a minute, not for good. `set_display_density` and a
+        dropped connection clear it at once. A failed read is not cached, and
+        a read overlapping a clear is not stored.
         """
-        if udid in self._px_per_dp:
-            return self._px_per_dp[udid]
+        cached = self._px_per_dp.get(udid)
+        if cached is not None and time.monotonic() - cached[1] < DENSITY_TTL_S:
+            return cached[0]
+        generation = self._density_generation.get(udid, 0)
 
-        def _read():
+        def _read() -> float:
             info = self._connect(udid).info
             return float(info["displayWidth"]) / float(info["displaySizeDpX"])
 
@@ -659,11 +672,13 @@ class U2Backend:
             return None
         if not unit or unit <= 0:
             return None
-        self._px_per_dp[udid] = unit
+        if self._density_generation.get(udid, 0) == generation:
+            self._px_per_dp[udid] = (unit, time.monotonic())
         return unit
 
     def forget_density(self, udid: str) -> None:
         self._px_per_dp.pop(udid, None)
+        self._density_generation[udid] = self._density_generation.get(udid, 0) + 1
 
     async def gesture_defaults(self, udid: str) -> dict:
         """The default finger distances for this screen, in its pixels.

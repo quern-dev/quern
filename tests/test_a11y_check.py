@@ -179,3 +179,71 @@ class TestOnTheRead:
         await ctrl._note_accessibility(
             summary, [TestAndroid.WINDOW, droid("Button", "Go", 543, 283, 627, 367, 1)], "emu")
         assert summary["accessibility"]["small_targets"][0]["width"] == 32
+
+
+class TestTheRuleIsUnrounded:
+    def test_a_target_just_under_the_minimum_is_found(self):
+        """125 px at 2.625 px/dp is 47.6 dp, which rounds to 48 (CodeRabbit on #825)."""
+        found = check([TestAndroid.WINDOW, droid("Button", "Go", 500, 300, 625, 425, 1)],
+                      "android", 2.625)
+        assert found["small_target_count"] == 1
+
+    def test_one_at_the_minimum_passes(self):
+        found = check([TestAndroid.WINDOW, droid("Button", "Go", 500, 300, 626, 426, 1)],
+                      "android", 2.625)
+        assert found is None
+
+
+class TestTheDensityCache:
+    def _backend(self, monkeypatch, units):
+        from server.device.android import u2_client
+
+        backend = u2_client.U2Backend()
+        reads = []
+
+        class Device:
+            @property
+            def info(self):
+                reads.append(1)
+                return {"displayWidth": 1080, "displaySizeDpX": 1080 / units[len(reads) - 1]}
+
+        monkeypatch.setattr(backend, "_connect", lambda udid: Device())
+        return backend, reads, u2_client
+
+    async def test_a_reading_is_kept_for_a_while_then_read_again(self, monkeypatch):
+        """The density can change on the phone without quern seeing it."""
+        backend, reads, mod = self._backend(monkeypatch, [3.0, 2.0])
+        assert await backend.px_per_dp("phone") == 3.0
+        assert await backend.px_per_dp("phone") == 3.0 and len(reads) == 1
+        now = mod.time.monotonic()
+        monkeypatch.setattr(mod.time, "monotonic", lambda: now + mod.DENSITY_TTL_S + 1)
+        assert await backend.px_per_dp("phone") == 2.0 and len(reads) == 2
+
+    async def test_a_dropped_connection_forgets_it(self, monkeypatch):
+        backend, reads, _ = self._backend(monkeypatch, [3.0, 2.0])
+        await backend.px_per_dp("phone")
+        backend._disconnect("phone")
+        assert await backend.px_per_dp("phone") == 2.0
+
+    async def test_a_read_overlapping_a_change_is_not_kept(self, monkeypatch):
+        """Sampled before set_display_density, finished after its clear."""
+        import asyncio as aio
+
+        backend, reads, mod = self._backend(monkeypatch, [3.0, 2.0])
+        started, release = aio.Event(), aio.Event()
+        real = aio.to_thread
+
+        async def slow(fn):
+            value = await real(fn)
+            started.set()
+            await release.wait()
+            return value
+
+        monkeypatch.setattr(mod.asyncio, "to_thread", slow)
+        task = aio.create_task(backend.px_per_dp("phone"))
+        await aio.wait_for(started.wait(), 5)
+        backend.forget_density("phone")
+        release.set()
+        assert await task == 3.0                     # the old value, said once
+        monkeypatch.setattr(mod.asyncio, "to_thread", real)
+        assert await backend.px_per_dp("phone") == 2.0   # but not kept
