@@ -207,7 +207,7 @@ format: "text" answers the same elements as compact text, a fraction of the JSON
           "value_equals",
           "value_contains",
         ])
-        .describe("Condition to wait for"),
+        .describe("Condition to wait for. visible: found, with a frame, and on an iOS simulator not covered or off screen -- the first few matches are hit-tested in tree order, the first a tap would reach is the one matched, and a timed-out answer's last_state carries occluded_by for a covered one (#816). A hit-test that cannot tell counts as visible. Elsewhere visible is found with a frame. Each match checked costs about a quarter-second a poll."),
       value: z
         .string()
         .optional()
