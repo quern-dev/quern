@@ -400,6 +400,16 @@ async def get_ui_elements(
             "chrome -- the anonymous containers. Their children move up a level."
         ),
     ),
+    occlusion: bool = Query(
+        default=False,
+        description=(
+            "Hit-test each interactive element's tap point and mark it "
+            "`occluded` (with `occluded_by`) when something else would take the "
+            "tap, as tap_element would refuse it. iOS simulators read through "
+            "the accessibility tree only. Measured on Settings: about 0.25 s an element, "
+            "3 s for its 13."
+        ),
+    ),
 ):
     """Get all UI accessibility elements from the current screen.
 
@@ -457,6 +467,13 @@ async def get_ui_elements(
 
             act.udid = resolved_udid
             act.detail += f", {len(elements)} elements"
+            # Before the dump, so the elements carry what it set (#816), and on
+            # copies: the read may be the cached list, and a later read served
+            # from the cache must not carry marks from this one.
+            occlusion_report = None
+            if occlusion:
+                elements = [e.model_copy() for e in elements]
+                occlusion_report = await controller.mark_occlusion(resolved_udid, elements)
             dump_kwargs = {} if include_raw else {"exclude": {"extra_attrs"}}
             body = {
                 "elements": [e.model_dump(**dump_kwargs) for e in elements],
@@ -464,6 +481,8 @@ async def get_ui_elements(
                 "udid": resolved_udid,
                 "backend": controller.backend_that_served(resolved_udid),
             }
+            if occlusion_report is not None:
+                body["occlusion"] = occlusion_report
             # `element_count` here has the same problem it has on the summary:
             # a tree read that timed out falls back to a container skeleton,
             # and a small count is indistinguishable from a simple screen.
@@ -509,6 +528,10 @@ async def _ui_text_response(
     udid = body["udid"]
     orientation, why = await controller.interface_orientation(udid)
     notes = [(key, body[key]) for key in ("degraded", "warning") if body.get(key)]
+    if (occ := body.get("occlusion")) is not None:
+        notes.append(("occlusion", occ.get("note") or (
+            f"{occ['checked']} checked, {occ['occluded']} occluded, "
+            f"{occ['could_not_check']} could not be checked")))
     text = render_ui_text(
         elements, udid=udid, backend=body.get("backend"),
         orientation=orientation, orientation_note=why,

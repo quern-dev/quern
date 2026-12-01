@@ -27,6 +27,7 @@ from server.device.ios.hinge import DEFAULT_SWEEP_MS, POSES
 from server.device.media.screenshots import annotate_screenshot
 from server.device.probing import SKIPPED_CONTAINERS, frame_key
 from server.device.ui_elements import (
+    _INTERACTIVE_TYPES,
     find_children_of,
     find_element,
     generate_screen_summary,
@@ -907,6 +908,51 @@ def _hit_at(hit: dict | None, x: float, y: float) -> dict | None:
     from server.device.web.web_probing import hit_contains
 
     return hit if hit and hit_contains(hit.get("frame"), x, y) else None
+
+
+def _occlusion_of(target: UIElement, hit: dict,
+                  tree: list[UIElement] | None) -> tuple[bool | None, dict | None]:
+    """Whether a tap at `target`'s point reaches it, as `get_ui_tree
+    occlusion=true` reports it (#816): (True, what covers it), (False, None)
+    when the hit is shown to be the target's, or (None, None) when nothing
+    says either way.
+
+    `_covering_element` answers None both for a hit that is the target and
+    for one it cannot judge, which is right for a tap -- a check that could
+    not run must not refuse one -- and wrong for a report, where None would
+    read as clear (CodeRabbit on #834). So clear is only what is established:
+    the hit is the target's own frame, or the target read a moment apart, or
+    sits inside it and is in `tree`, in the target's own subtree. A hit
+    that encloses the target is a container and proves nothing, and one
+    inside it with no tree to place it, or a tree that cannot, is unknown.
+    """
+    covering = _covering_element(target, hit, tree=tree)
+    if covering is not None:
+        return True, {k: covering.get(k) for k in ("type", "label", "identifier")}
+    try:
+        frame = {k: float(hit["frame"][k]) for k in ("x", "y", "width", "height")}
+        tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
+    except (KeyError, TypeError, ValueError):
+        return None, None
+    inside, around = _contains(tframe, frame), _contains(frame, tframe)
+    if inside and around:
+        return False, None
+    if inside:
+        # Clear only with the hit itself in the read: where it is not, the
+        # tree places it by the smallest element holding it, which may be a
+        # part of the target while the hit is something the read never saw.
+        # True there lets a tap through, as it should; it does not show the
+        # tap reaches the target (CodeRabbit on #834).
+        seen = bool(tree) and any(
+            e.type != "Application" and e.frame and _is_the_hit(e, frame, hit)
+            for e in tree)
+        placed = _hit_is_the_targets(target, frame, tree, hit) if seen else None
+        return (False, None) if placed is True else (None, None)
+    if around:
+        return None, None
+    if _same_place(str(hit.get("AXLabel") or ""), frame, target.label, tframe):
+        return False, None
+    return None, None
 
 
 def _covering_element(target: UIElement, hit: dict | None, *,
@@ -2167,6 +2213,71 @@ class DeviceControllerUI:
         if self._ui_cache_backend.get(udid) == self.coredevice_ax.TOOL_NAME:
             return None
         return elements or None
+
+    async def mark_occlusion(self, udid: str, elements: list[UIElement]) -> dict:
+        """Set `occluded` / `occluded_by` on the interactive elements of a read
+        just made, and say what was checked (#816).
+
+        Each element's tap point is hit-tested and the answer placed in the
+        read, by the rule `tap_element` refuses by, judged against one read of
+        the whole screen taken after every hit-test (`_occlusion_of`). An
+        element the check cannot tell about is left unset and counted, never
+        called clear: clear is only a hit shown to be the element's.
+
+        Only on an iOS simulator read through the accessibility tree, where
+        `tap_element` checks its landings too; elsewhere nothing is set and the
+        answer says why. It marks the elements it is given, so a caller holding
+        the cached read passes copies.
+        """
+        if not self._checks_landing(udid):
+            return {"checked": 0, "occluded": 0, "could_not_check": 0,
+                    "note": ("occlusion is checked on an iOS simulator read through "
+                             "the accessibility tree only; nothing was checked here")}
+        targets = [e for e in elements
+                   if e.frame and e.type.lower() in _INTERACTIVE_TYPES]
+        bounds = self._screen_bounds.get(udid)
+        reader = self._ui_backend(udid)
+        hits: list[tuple[UIElement, dict]] = []
+        unknown = 0
+        for el in targets:
+            el.occluded = el.occluded_by = None
+            try:
+                x, y = get_tap_point(el)
+                if bounds:
+                    ox, oy, w, h = bounds
+                    if not (ox <= x <= ox + w and oy <= y <= oy + h):
+                        el.occluded, el.occluded_by = True, "off_screen"
+                        continue
+                hit = _hit_at(await reader.describe_point(udid, x, y), x, y)
+            except Exception:
+                logger.debug("occlusion hit-test failed", exc_info=True)
+                unknown += 1
+                continue
+            if hit is None:
+                unknown += 1  # no answer, or none holding the point: cannot tell
+                continue
+            hits.append((el, hit))
+        # Every hit is judged against one read of the whole screen taken
+        # after the hit-tests, never the read being marked: that read predates
+        # them, and with children_of it holds only the subtree, so an overlay
+        # outside it could not be seen and the row beneath would read clear
+        # (CodeRabbit on #834). Without that read, only what the frames alone
+        # say stands; whatever needed the tree is unknown.
+        current = await self._current_tree(udid) if hits else None
+        for el, hit in hits:
+            try:
+                state, by = _occlusion_of(el, hit, current)
+            except Exception:
+                logger.debug("could not compare an occlusion hit", exc_info=True)
+                state, by = None, None
+            if state is None:
+                unknown += 1
+                continue
+            el.occluded, el.occluded_by = state, by
+        checked = [e for e in targets if e.occluded is not None]
+        return {"checked": len(checked),
+                "occluded": sum(1 for e in checked if e.occluded),
+                "could_not_check": unknown}
 
     def _remember_screen(self, udid: str, raw) -> None:
         """Keep the screen's size from a raw tree, for reads that filter it out."""

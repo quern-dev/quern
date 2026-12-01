@@ -53,8 +53,12 @@ format: "text" answers the same elements as compact text, a fraction of the JSON
         .coerce.boolean()
         .optional()
         .describe("With format='text' only: leave out anonymous containers (no label, identifier or value, and not interactive, a text input or navigation chrome); their children move up a level. Default false."),
+      occlusion: z
+        .coerce.boolean()
+        .optional()
+        .describe("Default false. Hit-test each interactive element's tap point and mark it occluded: true with occluded_by ({type, label, identifier}, or \"off_screen\") when something else would take a tap there -- a sheet, the keyboard, a floating search field over a row -- and occluded: false when it would reach the element. An element the check could not tell about has no occluded field, and the answer's occlusion field counts checked, occluded and could_not_check: a missing occluded is not a pass. In format='text' an occluded element's line ends occluded_by=... iOS simulators read through the accessibility tree only; elsewhere nothing is checked and occlusion.note says so. Costs a hit-test an element: measured on an iOS 27.2 simulator, Settings' 13 took about 3 s, where a plain read takes 0.15 s, so ask for it when you need it, not on every read."),
     }),
-  }, async ({ udid, children_of, snapshot_depth, strategy, source_timeout, mode, include_raw, format, drop_structural }) => {
+  }, async ({ udid, children_of, snapshot_depth, strategy, source_timeout, mode, include_raw, format, drop_structural, occlusion }) => {
     try {
       const params: Record<string, string> = {};
       if (udid) params.udid = udid;
@@ -66,6 +70,7 @@ format: "text" answers the same elements as compact text, a fraction of the JSON
       if (include_raw) params.include_raw = "true";
       if (format) params.format = format;
       if (drop_structural) params.drop_structural = "true";
+      if (occlusion) params.occlusion = "true";
       if (format === "text") {
         // As it came: a JSON string of it would escape every newline and
         // quote, and give back much of what the format saves.
