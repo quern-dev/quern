@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Flight-recorder profiles on iOS: `start_profile` with `window_s`** (#616). A hang that shows up once in ten minutes couldn't be caught before: a profile ran at most 300 s, and its trace grew the whole time. With `window_s` (5 to 60), xctrace keeps only the end of the recording (`xctrace record --window`), so a profile can run up to 30 minutes and you stop it right after the problem.
+  - **What's kept:** the last `window_s` to twice `window_s` seconds before the stop. Measured on a 30 s simulator recording, windows of 5 and 10 s kept 9.8 and 17.2 s. The start answer's `keeps` says so, and the summary's `window` gives `kept_s`.
+  - **Times count from what was kept,** not from the start of the recording: xctrace starts the trace's clock again there. The summary's `window.note` says so, and it applies to `query_profile`'s `time_start_s` too.
+  - **Refused, and said why:** `time_limit_s` above 300 without `window_s`, and `window_s` on Android, are a 422.
 - **Simulator appearance and language for testing like a user's phone (#811).** `set_simulator_appearance` sets a booted iOS simulator's dark mode, Dynamic Type size (up to the largest accessibility size), Increase Contrast and Reduce Motion, and `set_locale` now works on simulators too. These are the setups that find layout bugs nothing else does. A test-persona project's best finding was an iPhone SE at the largest text size where an app couldn't send a message at all. Measured on iOS 18.6, 26.5 and 27.2 simulators:
   - **Live:** dark mode, text size and Increase Contrast reach an app that's already running, with no relaunch.
   - **After a relaunch:** Reduce Motion and the language reach apps launched after them, and the answer's `relaunch_needed` says so. Settings came back in German after a relaunch, with no reboot.

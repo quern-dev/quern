@@ -49,6 +49,10 @@ logger = logging.getLogger(__name__)
 
 TIME_LIMIT_DEFAULT_S = 30
 TIME_LIMIT_MAX_S = 300
+#: A windowed profile keeps only its last window_s to 2 x window_s seconds,
+#: so its trace stays small and it may record far longer (#616).
+WINDOWED_TIME_LIMIT_MAX_S = 1800
+WINDOW_MIN_S, WINDOW_MAX_S = 5, 60
 #: Until xctrace says it is recording. Launching on a device measured about
 #: 4 s, and a device xctrace thinks is offline takes 30 s to say so.
 START_TIMEOUT_S = 90.0
@@ -115,6 +119,18 @@ def _recorded_s(profile: Profile, recording_at: str | None = None) -> float | No
         return None
     return min(span, profile.time_limit_s) if span > 0 else None
 
+def window_summary(window_s: int, kept_s: float | None) -> dict:
+    """What a flight-recorder profile kept, said where its times are read.
+    Measured (Xcode 27.2, simulator, 30 s recordings): windows of 5 and 10 s
+    kept 9.8 and 17.2 s, ending at the stop, and the trace's times start
+    again from zero at the oldest part kept."""
+    return {"window_s": window_s, "kept_s": kept_s,
+            "note": (f"Only the end of the recording was kept: xctrace keeps the last "
+                     f"{window_s} to {2 * window_s} s before the stop. Every start_s here, "
+                     "and query_profile's time_start_s, counts from the start of what was "
+                     "kept, not from the start of the recording.")}
+
+
 def _root() -> Path:
     # Read at call time, so QUERN_STATE_DIR set by a test applies.
     return config_mod.CONFIG_DIR / "profiles"
@@ -140,6 +156,9 @@ class Profile:
     #: "server_restart" (finished while no server watched), or "killed".
     stop_reason: str | None = None
     error: str | None = None
+    #: Set for a flight-recorder profile (`xctrace record --window`): only the
+    #: end of the recording is kept. None in records written before #616.
+    window_s: int | None = None
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     done: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     task: asyncio.Task | None = field(default=None, repr=False)
@@ -176,7 +195,8 @@ class Profile:
     def record(self) -> dict:
         return {k: getattr(self, k) for k in (
             "id", "udid", "device", "platform", "bundle_id", "preset", "time_limit_s",
-            "started_at", "principal", "state", "pid", "ended_at", "stop_reason", "error")}
+            "started_at", "principal", "state", "pid", "ended_at", "stop_reason", "error",
+            "window_s")}
 
     def log_text(self) -> str:
         try:
@@ -315,6 +335,7 @@ class ProfileManager:
 
     async def start(self, *, udid: str, platform: str, device: str, bundle_id: str,
                     preset: str, time_limit_s: int, principal: str = "owner",
+                    window_s: int | None = None,
                     warm_up: Callable[[str], Awaitable[None]] | None = None,
                     ) -> tuple[Profile, dict]:
         """Start recording; returns the profile and what was done to make room."""
@@ -336,14 +357,27 @@ class ProfileManager:
             raise ProfileError(
                 f"the {preset} preset ({chosen.template}) does not run on simulators: "
                 "xctrace refuses it there. Use a physical device, or hangs or cpu.")
-        if not 1 <= time_limit_s <= TIME_LIMIT_MAX_S:
-            raise ProfileError(f"time_limit_s must be 1 to {TIME_LIMIT_MAX_S}")
+        if window_s is not None:
+            if platform == "android":
+                raise ProfileError(
+                    "window_s is iOS only: perfetto's ring buffer is not offered here. "
+                    "Leave window_s out, or profile an iOS app.", 422)
+            if not WINDOW_MIN_S <= window_s <= WINDOW_MAX_S:
+                raise ProfileError(f"window_s must be {WINDOW_MIN_S} to {WINDOW_MAX_S}")
+        limit = TIME_LIMIT_MAX_S if window_s is None else WINDOWED_TIME_LIMIT_MAX_S
+        if not 1 <= time_limit_s <= limit:
+            raise ProfileError(
+                f"time_limit_s must be 1 to {limit}"
+                + (f"; up to {WINDOWED_TIME_LIMIT_MAX_S} with window_s, which keeps only "
+                   "the end of the recording" if window_s is None
+                   and time_limit_s <= WINDOWED_TIME_LIMIT_MAX_S else ""))
         if udid in self._active:
             raise ProfileError(
                 f"{udid} is already being profiled ({self._active[udid]}); stop that first", 409)
         profile = Profile(id=f"prof_{uuid.uuid4().hex[:12]}", udid=udid, device=device,
                           platform=platform, bundle_id=bundle_id, preset=preset,
-                          time_limit_s=time_limit_s, started_at=_now(), principal=principal)
+                          time_limit_s=time_limit_s, started_at=_now(), principal=principal,
+                          window_s=window_s)
         self._active[udid] = profile.id
         try:
             room = await self._make_room()
@@ -437,7 +471,7 @@ class ProfileManager:
 
     async def _spawn(self, profile: Profile, preset: xt.Preset) -> None:
         cmd = xt.record_command(self.xctrace, profile.device, preset, profile.time_limit_s,
-                                profile.trace, profile.bundle_id)
+                                profile.trace, profile.bundle_id, profile.window_s)
         # Output to a file, never a pipe: a pipe would tie xctrace's life to
         # this process's, and it must outlive a server restart.
         try:
@@ -732,6 +766,8 @@ class ProfileManager:
             return summary
         summary.update({k: toc[k] for k in ("template", "end_reason", "duration_s",
                                              "device", "process")})
+        if profile.window_s is not None:
+            summary["window"] = window_summary(profile.window_s, toc.get("duration_s"))
         process = (toc.get("process") or {}).get("name")
         readers = {
             "potential-hangs": ("hangs", xt.parse_hangs),
