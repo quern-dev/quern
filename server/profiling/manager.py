@@ -74,6 +74,15 @@ EXPORTS_MAX = 5
 STOP_WAIT_S = 240.0
 #: Hangs and hitches listed in a summary; the count says how many there were.
 LIST_LIMIT = 50
+#: Leaked types, and categories of memory kept and churned, in a memory
+#: profile's summary (#616); the counts say how many there were.
+MEMORY_LIST_LIMIT = 20
+#: What a memory profile reads, beyond the tables: (track, detail, parser).
+MEMORY_DETAILS = {
+    "allocations": ("Allocations", "Statistics", xt.parse_allocation_stats),
+    "leaks": ("Leaks", "Leaks", xt.parse_leaks),
+}
+OPTIONS_FILE = "recording-options.json"
 #: Hangs triage reads in detail (longest first), and how many of those get
 #: their main thread's stack -- each a further `xctrace show`, ~1 s.
 TRIAGE_LIMIT = 10
@@ -377,6 +386,11 @@ class ProfileManager:
                     "Leave window_s out, or profile an iOS app.", 422)
             if not WINDOW_MIN_S <= window_s <= WINDOW_MAX_S:
                 raise ProfileError(f"window_s must be {WINDOW_MIN_S} to {WINDOW_MAX_S}")
+            if not getattr(chosen, "windowable", True):
+                raise ProfileError(
+                    f"window_s does not go with the {preset} preset: --window does not shorten "
+                    f"a {chosen.template} recording (measured: 1.3 GB kept of 60 s windowed, "
+                    "1.2 GB without). Leave window_s out, and keep time_limit_s short.")
             if preset == "launch":
                 # The launch happens at the start of the recording, and a
                 # window keeps only its end: the summary would say the app
@@ -388,6 +402,11 @@ class ProfileManager:
                 raise ProfileError(
                     f"window_s ({window_s}) must be shorter than time_limit_s ({time_limit_s}): "
                     "a window that long keeps the whole recording. Leave window_s out.")
+        preset_limit = getattr(chosen, "max_time_limit_s", None)
+        if preset_limit is not None and not 1 <= time_limit_s <= preset_limit:
+            raise ProfileError(
+                f"time_limit_s must be 1 to {preset_limit} for the {preset} preset: its trace "
+                "grows fast (a memory profile measured ~150 MB in 40 s on a simulator)")
         limit = TIME_LIMIT_MAX_S if window_s is None else WINDOWED_TIME_LIMIT_MAX_S
         if not 1 <= time_limit_s <= limit:
             raise ProfileError(
@@ -493,9 +512,35 @@ class ProfileManager:
         with contextlib.suppress(OSError):
             await asyncio.to_thread(_write_json_atomic, profile.start_file, first)
 
+    async def _recording_options(self, profile: Profile, preset: xt.Preset) -> Path | None:
+        """The template's own options with the preset's changes, written for
+        `--recording-options`. Read from this Xcode each time rather than kept:
+        xctrace takes only whole sections, and a section's keys are Xcode's."""
+        if preset.options is None:
+            return None
+        try:
+            shown = await self._run_xctrace(xt.options_command(self.xctrace, preset))
+            text = xt.patch_options(shown, preset.options)
+        except asyncio.CancelledError:
+            raise
+        except (ProfileError, ValueError, TimeoutError) as e:
+            # TimeoutError: _run_xctrace's wait gave up. Recording without
+            # them is not offered instead: the template as
+            # shipped wrote 1.2 GB a minute (measured).
+            raise ProfileError(f"the {profile.preset} preset's recording options could not be "
+                               f"set: {_why(e)}", 502) from e
+        path = profile.dir / OPTIONS_FILE
+        try:
+            path.write_text(text)
+        except OSError as e:
+            raise ProfileError(f"could not write {profile.id}'s recording options: {e}",
+                               500) from e
+        return path
+
     async def _spawn(self, profile: Profile, preset: xt.Preset) -> None:
+        options = await self._recording_options(profile, preset)
         cmd = xt.record_command(self.xctrace, profile.device, preset, profile.time_limit_s,
-                                profile.trace, profile.bundle_id, profile.window_s)
+                                profile.trace, profile.bundle_id, profile.window_s, options)
         # Output to a file, never a pipe: a pipe would tie xctrace's life to
         # this process's, and it must outlive a server restart.
         try:
@@ -643,8 +688,16 @@ class ProfileManager:
         profile.state = "finalizing"
         # Over at the first answer after a restart: it ended while no server
         # watched -- a device that could not be asked at resume, or a dead pid.
-        profile.stop_reason = profile.stop_reason or ("server_restart" if resumed
-                                                      else "time_limit")
+        # Otherwise it ended by itself: at its time limit, or because the app
+        # exited, which xctrace says -- an app that quit or crashed mid-profile
+        # read as time_limit before (measured on an iPhone 11).
+        if profile.stop_reason is None:
+            if resumed:
+                profile.stop_reason = "server_restart"
+            elif not profile.android and xt.APP_EXITED_MARKER in profile.log_text():
+                profile.stop_reason = "app_exited"
+            else:
+                profile.stop_reason = "time_limit"
 
     async def _alive_state(self, profile: Profile) -> bool | None:
         """True running, False over, None could not ask (Android only)."""
@@ -783,6 +836,13 @@ class ProfileManager:
                          "time_profile": None, "unavailable": {}}
         if profile.preset == "launch":
             summary["launch"] = None
+        memory = profile.preset == "memory"
+        if memory:
+            # A Leaks template records no CPU, hangs or hitches, so its
+            # summary has its own sections rather than three nulls.
+            for key in ("hangs", "hitches", "time_profile"):
+                del summary[key]
+            summary.update(allocations=None, leaks=None)
         try:
             toc = xt.parse_toc(await self._export(profile.trace, None))
         except asyncio.CancelledError:
@@ -804,6 +864,9 @@ class ProfileManager:
             # Every Time Profiler trace carries this table, empty: only a
             # launch profile is about it.
             readers["life-cycle-period"] = ("launch", xt.parse_launch_phases)
+        if memory:
+            await self._memory(profile, toc, summary)
+            readers = {}
         for schema, (section, parse) in readers.items():
             if schema not in toc["tables"]:
                 summary["unavailable"][section] = (
@@ -844,6 +907,37 @@ class ProfileManager:
                 kept.add(i)
             summary["hangs"] = [h for i, h in enumerate(hangs) if i in kept]
         return summary
+
+    async def _memory(self, profile: Profile, toc: dict, summary: dict) -> None:
+        """Allocations' Statistics and the Leaks list, each read on its own:
+        one that cannot be read is null with its reason, never empty."""
+        for section, (track, detail, parse) in MEMORY_DETAILS.items():
+            if detail not in toc.get("details", {}).get(track, ()):
+                summary["unavailable"][section] = (
+                    f"not recorded: the trace has no {track} {detail}")
+                continue
+            try:
+                value = parse(await self._run_xctrace(xt.detail_export_command(
+                    self.xctrace, profile.trace, track, detail)), MEMORY_LIST_LIMIT)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 -- one detail never sinks the other
+                summary["unavailable"][section] = (
+                    f"the {track} {detail} could not be read: {_why(e)}")
+                continue
+            summary[section] = value
+        if summary["leaks"] is not None:
+            summary["leaks"]["note"] = (
+                "Leaks checks the heap every 10 s, and not when the recording stops: a leak "
+                "made in the last 10 s is missed (measured), so stop 10 s or more after it. "
+                "A leak is memory nothing refers to any more, and the count can be below "
+                "what leaked (measured: 160 of 200). Its type names the app's code: a Swift "
+                "object's responsible frame is the allocator (swift_slowAlloc).")
+        if summary["allocations"] is not None:
+            summary["allocations"]["note"] = (
+                "persistent is what was still allocated when the recording stopped, which is "
+                "what keeps growing but is not leaked; churn is what was allocated and freed. "
+                "Bytes are the app's heap and anonymous VM.")
 
     async def _triage(self, profile: Profile, summary: dict, process: str | None) -> None:
         """Apple's reading of each hang, onto the hangs already listed:

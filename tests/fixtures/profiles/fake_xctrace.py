@@ -12,11 +12,20 @@ record runs for --time-limit seconds scaled by FAKE_XCTRACE_SCALE, and saves
 for FAKE_XCTRACE_SAVE_S. FAKE_XCTRACE_MODE picks the behaviour: ok, offline,
 exit-early, error-stays (reports a failure and keeps running), stubborn
 (ignores SIGINT and never saves), crash (dies mid-recording, never saving),
+app-exits (the app exits mid-recording, and xctrace says so and, after
+FAKE_XCTRACE_EXIT_GAP_S, saves),
 toc=<name> (which TOC fixture), fail=<schema>, empty=<schema> (the export
 prints no table), sim-launch (the simulator's empty launch table),
 hangs=<name> (which potential-hangs fixture). Its arguments go to
-<bundle's parent>/record-argv, one per line. With --window, a recording the
-time limit ends exits 54 after saving, as real xctrace does (measured).
+<bundle's parent>/record-argv, one per line, and a --recording-options file
+to <bundle's parent>/record-options. record --show-recording-options prints
+leaks-recording-options.json (real, for the Leaks template), or fails with
+options-fail. A track detail export (#616) prints sim-memory-leaks.xml or
+sim-memory-statistics.xml, real exports of a memory profile of the probe app
+(the statistics cut to the 54 rows that lead by persistent or transient bytes);
+detail-fail=<detail> fails one, detail-empty=<detail> matches nothing. With
+--window, a recording the time limit ends exits 54 after saving, as real
+xctrace does (measured).
 
 triage prints triage=<name>'s .out (real `triage --style hangs` output, but
 sim-busy- and sim-mixed-triage, which are sim-nosyscall- and sim-syscall-triage
@@ -46,8 +55,16 @@ def arg(name):
 
 
 def record():
+    if "--show-recording-options" in sys.argv:
+        if "options-fail" in MODE:
+            print("Error: no such template", file=sys.stderr)
+            return 9
+        sys.stdout.write((HERE / "leaks-recording-options.json").read_text())
+        return 0
     out = Path(arg("--output"))
     (out.parent / "record-argv").write_text("\n".join(sys.argv[1:]) + "\n")
+    if arg("--recording-options"):
+        (out.parent / "record-options").write_text(Path(arg("--recording-options")).read_text())
     limit = float(arg("--time-limit").rstrip("s")) * SCALE
     print(f"Starting recording with the {arg('--template')} template.", flush=True)
     if "offline" in MODE:
@@ -71,11 +88,19 @@ def record():
             time.sleep(0.05)
     signal.signal(signal.SIGINT, lambda *_: stopped.append(1))
     started = time.monotonic()
+    exited = False
     while not stopped and time.monotonic() - started < limit:
         time.sleep(0.01)
         if "crash" in MODE and time.monotonic() - started > min(limit / 2, 0.1):
             os._exit(1)
-    if stopped:
+        if "app-exits" in MODE and time.monotonic() - started > min(limit / 2, 0.1):
+            exited = True
+            break
+    if exited:
+        print("Target app exited, ending recording...", flush=True)
+        # Seconds on an iPhone before xctrace says it is saving.
+        time.sleep(float(os.environ.get("FAKE_XCTRACE_EXIT_GAP_S", "0")))
+    elif stopped:
         print("Stopping recording...", flush=True)
     else:
         print("Reached specified time limit, ending recording...", flush=True)
@@ -96,6 +121,8 @@ def export():
         name = toc
     else:
         xpath = arg("--xpath")
+        if "/tracks/track" in xpath:
+            return _detail(xpath)
         schema = xpath.split('@schema="')[1].split('"')[0]
         if schema in failing:
             print(f"Error: table {schema} is damaged", file=sys.stderr)
@@ -108,6 +135,19 @@ def export():
                 "hitches": "device-hitches",
                 "time-profile": "device-time-profile",
                 "life-cycle-period": f"{launch}-life-cycle-period"}[schema]
+    sys.stdout.write((HERE / f"{name}.xml").read_text())
+    return 0
+
+
+def _detail(xpath):
+    detail = xpath.split('detail[@name="')[1].split('"')[0]
+    if detail in [m.split("=", 1)[1] for m in MODE.split(",") if m.startswith("detail-fail=")]:
+        print(f"Error: detail {detail} is damaged", file=sys.stderr)
+        return 4
+    if detail in [m.split("=", 1)[1] for m in MODE.split(",") if m.startswith("detail-empty=")]:
+        print('<?xml version="1.0"?>\n<trace-query-result>\n</trace-query-result>')
+        return 0
+    name = {"Leaks": "sim-memory-leaks", "Statistics": "sim-memory-statistics"}[detail]
     sys.stdout.write((HERE / f"{name}.xml").read_text())
     return 0
 

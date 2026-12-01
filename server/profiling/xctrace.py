@@ -14,6 +14,7 @@ refs before looking at a field, or it reads empty values out of a full table.
 
 from __future__ import annotations
 
+import json
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -38,7 +39,13 @@ FAILURE_MARKERS = (
 #: a trace is whole. Measured on Xcode 27.2: a time limit prints "Reached
 #: specified time limit", a ^C "Stopping recording..." -- seconds before
 #: "Saving output file" on an iPhone.
-SAVING_MARKERS = ("Reached specified time limit", "Stopping recording", "Saving output file")
+#: The app ended the recording by exiting, crashed or not: "Target app
+#: exited, ending recording..." (measured, Xcode 27.2, an iPhone 11). It
+#: is a saving marker too: from it on, a stop must signal nothing, or its
+#: SIGINT lands in the save and its "stopped" hides why it ended (review).
+APP_EXITED_MARKER = "Target app exited"
+SAVING_MARKERS = ("Reached specified time limit", "Stopping recording", APP_EXITED_MARKER,
+                  "Saving output file")
 SAVED_MARKER = "Output file saved as"
 
 #: How a launch path tells an app's own code from the system's: an app's
@@ -57,6 +64,14 @@ class Preset:
     on_simulator: bool
     #: What it is for, in the words an agent picks a preset by.
     purpose: str
+    #: Recording options to change from the template's own, by instrument
+    #: (`--recording-options`); None records the template as it is.
+    options: dict[str, dict] | None = None
+    #: A shorter limit than every preset's, for a template whose trace grows
+    #: fast; None is the usual one.
+    max_time_limit_s: int | None = None
+    #: Whether `--window` shortens what it keeps: measured not to for Leaks.
+    windowable: bool = True
 
 
 PRESETS: dict[str, Preset] = {
@@ -73,6 +88,16 @@ PRESETS: dict[str, Preset] = {
     "hitches": Preset("Animation Hitches", (), False,
                       "dropped or late frames, with Instruments' explanation of each"),
     "launch": Preset("App Launch", (), True, "what the app does while it launches"),
+    # The Leaks template records Allocations as well (#616). As shipped it
+    # also records every retain and release: measured on a simulator, 1.2 GB
+    # for 60 s, against 144 MB without them, with the same leaks found and the
+    # same bytes persisting. `--window` kept 1.3 GB of the same 60 s, so it is
+    # refused rather than offered.
+    "memory": Preset("Leaks", (), True,
+                     "leaks, and what memory the app keeps or allocates and frees: Allocations "
+                     "and Leaks",
+                     options={"Allocations": {"recordReferenceCounts": False}},
+                     max_time_limit_s=120, windowable=False),
 }
 
 #: The tables a summary reads, when the template recorded them.
@@ -80,16 +105,47 @@ TABLES = ("potential-hangs", "hitches", "time-profile", "life-cycle-period")
 
 
 def record_command(xctrace: tuple[str, ...], device: str, preset: Preset, time_limit_s: int,
-                   output: Path, bundle_id: str, window_s: int | None = None) -> list[str]:
+                   output: Path, bundle_id: str, window_s: int | None = None,
+                   options: Path | None = None) -> list[str]:
     cmd = [*xctrace, "record", "--device", device, "--template", preset.template]
     for instrument in preset.instruments:
         cmd += ["--instrument", instrument]
+    if options is not None:
+        cmd += ["--recording-options", str(options)]
     if window_s is not None:
         # A flight recorder (#616): xctrace keeps only the end of the
         # recording, and the trace stays small however long it runs.
         cmd += ["--window", f"{window_s}s"]
     return cmd + ["--time-limit", f"{time_limit_s}s", "--no-prompt", "--output", str(output),
                   "--launch", "--", bundle_id]
+
+
+def options_command(xctrace: tuple[str, ...], preset: Preset) -> list[str]:
+    """The template's recording options as JSON, without recording: no
+    device needed, under a second (measured, Xcode 27.2)."""
+    cmd = [*xctrace, "record", "--template", preset.template]
+    for instrument in preset.instruments:
+        cmd += ["--instrument", instrument]
+    return cmd + ["--show-recording-options"]
+
+
+def patch_options(text: str, changes: dict[str, dict]) -> str:
+    """The template's options with `changes` made. xctrace takes only whole
+    sections: one with a key left out is refused ("The data couldn't be read
+    because it is missing", measured), while a section left out keeps the
+    template's. So each changed section is written whole, and one this Xcode
+    does not have is an error, not an option quietly dropped."""
+    shown = json.loads(text)
+    patched = {}
+    for instrument, keys in changes.items():
+        section = shown.get(instrument)
+        if not isinstance(section, dict):
+            raise ValueError(f"this Xcode's {instrument} has no recording options")
+        missing = [k for k in keys if k not in section]
+        if missing:
+            raise ValueError(f"this Xcode's {instrument} has no {', '.join(missing)} option")
+        patched[instrument] = {**section, **keys}
+    return json.dumps(patched, indent=2)
 
 
 def triage_command(xctrace: tuple[str, ...], trace: Path, limit: int) -> list[str]:
@@ -114,6 +170,18 @@ def export_command(xctrace: tuple[str, ...], trace: Path, schema: str | None) ->
         return [*xctrace, "export", "--input", str(trace), "--toc"]
     return [*xctrace, "export", "--input", str(trace), "--xpath",
             f'/trace-toc/run[@number="1"]/data/table[@schema="{schema}"]']
+
+
+def detail_export_command(xctrace: tuple[str, ...], trace: Path, track: str,
+                          detail: str) -> list[str]:
+    """One track's table detail. `xctrace show` cannot read the Allocations
+    and Leaks details ("Detail does not reference a valid UI plan",
+    measured), and they are not schema tables, but export reads them by
+    their place in the table of contents: one `<row>` per line, attributes
+    for cells. ~7-10 s each on a 144 MB trace."""
+    return [*xctrace, "export", "--input", str(trace), "--xpath",
+            f'/trace-toc/run[@number="1"]/tracks/track[@name="{track}"]'
+            f'/details/detail[@name="{detail}"]']
 
 
 # -- querying a saved trace (#616) -------------------------------------------
@@ -315,6 +383,10 @@ def parse_toc(text: str) -> dict:
             "pid": int(process.attrib["pid"]) if process.attrib.get("pid", "").isdigit() else None,
             "exit": process.attrib.get("termination-reason")},
         "tables": sorted({t.attrib["schema"] for t in run.iter("table") if "schema" in t.attrib}),
+        # Details by track, for the tracks that are not schema tables (#616).
+        "details": {t.attrib["name"]: sorted(d.attrib["name"] for d in t.iter("detail")
+                                             if "name" in d.attrib)
+                    for t in run.iter("track") if "name" in t.attrib},
     }
 
 
@@ -604,3 +676,79 @@ def _frame(sym: str, lib: str) -> str:
         if "(" in sym:
             return sym
     return f"{sym} ({lib})" if lib else sym
+
+
+# -- a memory profile (#616) ---------------------------------------------------
+#
+# Measured on a simulator (Xcode 27.2) with the probe app's Diag tab: two taps
+# of "Leak memory" (100 retain cycles of ProbeLeakNode each) found 398
+# ProbeLeakNode, with their payloads; the 10 MB "Grow memory" keeps showed as
+# persistent _ContiguousArrayStorage<UInt8>, not as a leak. Leaks checks every
+# 10 s and not at the stop: a leak made just before stopping was not found,
+# one made 12 s before was (160 of 200).
+
+#: Statistics rows that total others, not a category of their own.
+_TOTAL_ROWS = ("All Heap & Anonymous VM", "All Heap Allocations", "All Anonymous VM")
+
+
+def _detail_rows(text: str) -> list[dict[str, str]]:
+    root = ET.fromstring(text)
+    node = root.find("node")
+    if node is None:
+        # A path that matched nothing prints an empty result: that is "not
+        # read", not "none".
+        raise ValueError("the export returned no detail")
+    return [dict(row.attrib) for row in node.iter("row")]
+
+
+def _int(row: dict[str, str], key: str) -> int:
+    try:
+        return int(row[key])
+    except (KeyError, ValueError) as e:
+        raise ValueError(f"a row has no {key}: {row}") from e
+
+
+def parse_leaks(text: str, limit: int) -> dict:
+    """The Leaks detail, by what leaked. A leak's type is what names the
+    app's code: its responsible frame is the allocator for a Swift object
+    (`swift_slowAlloc`, measured), so that is given only beside it."""
+    by_type: dict[str, dict] = {}
+    frames: dict[str, Counter] = {}
+    for row in _detail_rows(text):
+        name = row.get("leaked-object") or "?"
+        entry = by_type.setdefault(name, {"type": name, "count": 0, "bytes": 0})
+        entry["count"] += _int(row, "count")
+        entry["bytes"] += _int(row, "size")
+        frames.setdefault(name, Counter())[
+            (row.get("responsible-frame") or None, row.get("responsible-library") or None)] += 1
+    for name, entry in by_type.items():
+        frame, library = frames[name].most_common(1)[0][0]
+        entry["responsible_frame"], entry["responsible_library"] = frame, library
+    types = sorted(by_type.values(), key=lambda e: (-e["bytes"], e["type"]))
+    return {"count": sum(e["count"] for e in types), "bytes": sum(e["bytes"] for e in types),
+            "types_count": len(types), "types": types[:limit]}
+
+
+def parse_allocation_stats(text: str, limit: int) -> dict:
+    """Allocations' Statistics: the totals, what persists (still allocated
+    when the recording stopped), and what churns (allocated and freed)."""
+    rows = _detail_rows(text)
+    total = next((r for r in rows if r.get("category") == _TOTAL_ROWS[0]), None)
+    if total is None:
+        raise ValueError(f"the statistics have no {_TOTAL_ROWS[0]!r} row")
+    categories = [r for r in rows if r.get("category") not in _TOTAL_ROWS]
+    persistent = sorted(categories, key=lambda r: -_int(r, "persistent-bytes"))
+    churn = sorted(categories, key=lambda r: -_int(r, "transient-bytes"))
+    return {
+        "persistent_bytes": _int(total, "persistent-bytes"),
+        "persistent_count": _int(total, "count-persistent"),
+        "transient_bytes": _int(total, "transient-bytes"),
+        "total_bytes": _int(total, "total-bytes"),
+        "allocations": _int(total, "count-total"),
+        "persistent": [{"category": r["category"], "bytes": _int(r, "persistent-bytes"),
+                        "count": _int(r, "count-persistent")}
+                       for r in persistent[:limit] if _int(r, "persistent-bytes")],
+        "churn": [{"category": r["category"], "bytes": _int(r, "transient-bytes"),
+                   "count": _int(r, "count-transient")}
+                  for r in churn[:limit] if _int(r, "transient-bytes")],
+    }

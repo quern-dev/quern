@@ -2197,8 +2197,9 @@ class StartProfileRequest(BaseModel):
 
     bundle_id: str = Field(min_length=1, pattern=r"^[A-Za-z0-9_.-]+$")
     udid: str | None = None
-    #: hitches and launch are iOS's (Instruments templates), frames Android's.
-    preset: Literal["hangs", "cpu", "hitches", "launch", "frames"] = "hangs"
+    #: hitches, launch and memory are iOS's (Instruments templates), frames
+    #: Android's.
+    preset: Literal["hangs", "cpu", "hitches", "launch", "memory", "frames"] = "hangs"
     #: Up to 300 s, or 1800 with window_s: a windowed trace stays small.
     time_limit_s: int = Field(default=30, ge=1, le=1800)
     #: iOS only (#616): keep just the last window_s to 2 x window_s seconds
