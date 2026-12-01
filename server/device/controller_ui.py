@@ -4658,7 +4658,13 @@ class DeviceControllerUI:
                 source_timeout=source_timeout,
                 mode=mode, whole_screen=whole_screen,
             )
-        summary = generate_screen_summary(elements, max_elements=max_elements)
+        platform = "android" if self._is_android(resolved) else "ios"
+        unit, keyboard = (await self.u2.screen_facts(resolved)
+                          if platform == "android" else (None, None))
+        origins = self._system_origins(elements, platform, keyboard)
+        summary = generate_screen_summary(elements, max_elements=max_elements,
+                                          origins=origins)
+        self._note_system_ui(summary, elements, platform, origins, keyboard)
         # Which backend produced this. Cheap, and the first thing anyone
         # investigating unexpected UI behaviour wants to know -- see
         # `backend_that_served`.
@@ -4696,22 +4702,55 @@ class DeviceControllerUI:
                 "source_timeout."
             )
         elif not asked_for_skeleton:
-            await self._note_accessibility(summary, elements, resolved)
+            self._note_accessibility(summary, elements, platform, unit, keyboard, origins)
 
         return summary, elements, resolved
 
-    async def _note_accessibility(self, summary: dict, elements: list, udid: str) -> None:
+    @staticmethod
+    def _system_origins(elements: list, platform: str,
+                        keyboard: str | None) -> dict[int, str]:
+        """Which elements are the system's, not the app's (#815). Advice,
+        never the reason a read fails: a detector that raises marks nothing."""
+        from server.device import system_ui
+
+        try:
+            return system_ui.origins(elements, platform, keyboard)
+        except Exception:  # noqa: BLE001 -- advice, never the reason a read fails
+            logger.debug("telling the system's elements apart failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _note_system_ui(summary: dict, elements: list, platform: str,
+                        origins: dict[int, str], keyboard: str | None) -> None:
+        """Say on the summary what of the system's is on the screen: the
+        keyboard, a system alert, SpringBoard in front (#815)."""
+        from server.device import system_ui
+
+        try:
+            found = system_ui.describe(elements, platform, origins, keyboard)
+        except Exception:  # noqa: BLE001 -- advice, never the reason a read fails
+            logger.debug("describing the system's elements failed", exc_info=True)
+            return
+        if found:
+            summary["system_ui"] = found
+            summary["summary"] = f"{summary['summary']} {found['note']}"
+
+    @staticmethod
+    def _note_accessibility(summary: dict, elements: list, platform: str,
+                            unit: float | None, keyboard: str | None,
+                            origins: dict[int, str]) -> None:
         """Unnamed controls and small touch targets on the screen read (#812).
         Not on a partial read: a skeleton or a timed-out fallback is not the
-        screen. A check that fails is left out, never a failed read."""
+        screen. A check that fails is left out, never a failed read. The
+        system's elements are left out, as the summary marks them."""
         from server.device.a11y_check import check
 
         try:
-            if self._is_android(udid):
-                unit, keyboard = await self.u2.screen_facts(udid)
-                found = check(elements, "android", unit, keyboard_package=keyboard)
+            if platform == "android":
+                found = check(elements, "android", unit, keyboard_package=keyboard,
+                              origins=origins)
             else:
-                found = check(elements, "ios")
+                found = check(elements, "ios", origins=origins)
         except Exception:  # noqa: BLE001 -- advice, never the reason a read fails
             logger.debug("accessibility check failed", exc_info=True)
             return

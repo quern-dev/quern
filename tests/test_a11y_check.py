@@ -151,36 +151,41 @@ class TestAndroid:
         assert "density could not be read" in found["note"]
 
 
+async def summarize(elements, android=False, facts=(None, None), ctrl=None):
+    """A screen summary of these elements, through get_screen_summary itself,
+    with the read and the device mocked."""
+    from server.device.controller import DeviceController
+
+    ctrl = ctrl or DeviceController()
+    ctrl.resolve_udid = AsyncMock(return_value="DEV")
+    ctrl.get_ui_elements = AsyncMock(return_value=(elements, "DEV"))
+    ctrl._is_android = lambda u: android
+    ctrl.backend_that_served = lambda u: "u2" if android else "sim-bridge"
+    ctrl._ui_backend = lambda u: None
+    if not isinstance(ctrl.u2.screen_facts, AsyncMock) and facts is not None:
+        ctrl.u2.screen_facts = AsyncMock(return_value=facts)
+    summary, _, _ = await ctrl.get_screen_summary(udid="DEV")
+    return summary
+
+
 class TestOnTheRead:
     async def test_the_summary_carries_it_and_a_failure_leaves_it_out(self, monkeypatch):
         from server.device import a11y_check
-        from server.device.controller import DeviceController
 
-        ctrl = DeviceController()
-        ctrl._is_android = lambda u: False
-        summary: dict = {}
-        await ctrl._note_accessibility(summary, screen_ios(ios("Button", "Go", 70, 276, 30, 30)),
-                                       "SIM")
+        summary = await summarize(screen_ios(ios("Button", "Go", 70, 276, 30, 30)))
         assert summary["accessibility"]["small_target_count"] == 1
 
         def boom(*a, **k):
             raise RuntimeError("bug")
         monkeypatch.setattr(a11y_check, "check", boom)
-        quiet: dict = {}
-        await ctrl._note_accessibility(quiet, [], "SIM")
-        assert quiet == {}
+        quiet = await summarize(screen_ios(ios("Button", "Go", 70, 276, 30, 30)))
+        assert "accessibility" not in quiet and quiet["element_count"] == 2
 
     async def test_android_reads_its_density(self):
-        from server.device.controller import DeviceController
-
-        ctrl = DeviceController()
-        ctrl._is_android = lambda u: True
-        ctrl.u2.screen_facts = AsyncMock(return_value=(2.625, "com.lge.ime"))
         key = droid("Button", "q", 0, 2000, 100, 2100, 1, package="com.lge.ime")
-        summary: dict = {}
-        await ctrl._note_accessibility(
-            summary, [TestAndroid.WINDOW, droid("Button", "Go", 543, 283, 627, 367, 1), key],
-            "emu")
+        summary = await summarize(
+            [TestAndroid.WINDOW, droid("Button", "Go", 543, 283, 627, 367, 1), key],
+            android=True, facts=(2.625, "com.lge.ime"))
         assert summary["accessibility"]["small_targets"][0]["width"] == 32
         assert summary["accessibility"]["small_target_count"] == 1     # not the key
 
@@ -301,7 +306,6 @@ class TestTheDensityCache:
         from server.device.controller import DeviceController
 
         ctrl = DeviceController()
-        ctrl._is_android = lambda u: True
         connects = []
 
         def fail(udid):
@@ -309,8 +313,8 @@ class TestTheDensityCache:
             raise RuntimeError("no device")
 
         monkeypatch.setattr(ctrl.u2, "_connect", fail)
-        summary: dict = {}
-        await ctrl._note_accessibility(
-            summary, [TestAndroid.WINDOW, droid("Button", "Go", 543, 283, 627, 367, 1)], "emu")
-        assert connects == ["emu"]
+        summary = await summarize(
+            [TestAndroid.WINDOW, droid("Button", "Go", 543, 283, 627, 367, 1)],
+            android=True, facts=None, ctrl=ctrl)
+        assert connects == ["DEV"]
         assert summary["accessibility"]["sizes_checked"] is False
