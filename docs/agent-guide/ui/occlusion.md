@@ -8,7 +8,9 @@ An element can be in the tree and still not be tappable. A sheet, the keyboard, 
 
 - `occluded: true` with `occluded_by` -- `{type, label, identifier}` of what would take the tap, or `"off_screen"` when the tap point is outside the app.
 - `occluded: false` -- a tap there reaches the element.
-- **No `occluded` field** -- the check could not tell: the hit-test failed or answered nothing at that point. That is not a pass.
+- **No `occluded` field** -- the check could not tell: the hit-test failed or answered nothing at that point, a container around the element answered (which proves nothing either way), or the screen changed so the element was gone by the time it was judged. That is not a pass.
+
+`occluded: false` is set only where the hit is shown to be the element's: the element itself, or one of its own parts. Each hit is judged against one read of the whole screen taken after the hit-tests, so with `children_of` an overlay outside the subtree still counts.
 
 The answer's `occlusion` field counts `checked`, `occluded` and `could_not_check`. In `format: "text"` the header carries the same counts, and an occluded element's line ends `occluded_by=...`.
 
