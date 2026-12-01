@@ -687,8 +687,16 @@ class ProfileManager:
         profile.state = "finalizing"
         # Over at the first answer after a restart: it ended while no server
         # watched -- a device that could not be asked at resume, or a dead pid.
-        profile.stop_reason = profile.stop_reason or ("server_restart" if resumed
-                                                      else "time_limit")
+        # Otherwise it ended by itself: at its time limit, or because the app
+        # exited, which xctrace says -- an app that quit or crashed mid-profile
+        # read as time_limit before (measured on an iPhone 11).
+        if profile.stop_reason is None:
+            if resumed:
+                profile.stop_reason = "server_restart"
+            elif not profile.android and xt.APP_EXITED_MARKER in profile.log_text():
+                profile.stop_reason = "app_exited"
+            else:
+                profile.stop_reason = "time_limit"
 
     async def _alive_state(self, profile: Profile) -> bool | None:
         """True running, False over, None could not ask (Android only)."""

@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Clean screens:** Apple's Settings and Google's Clock come back clean, apart from Settings' 17×22 pt Dictate button.
   - **Known limit:** Android reports clipped bounds, so a control flush with a scrolling area's edge isn't size-checked.
 
+### Fixed
+- **An iOS profile the app ended by exiting says so: `stop_reason: "app_exited"`.** A profile that ended on its own read `time_limit`, whatever ended it. So an app that quit or crashed mid-profile looked like one that ran its full time, while the summary's own `end_reason` said "Target app exited". Found on an iPhone 11, where the probe app quit at 16 s of a 120 s profile. The summary's `process.exit` says whether it crashed.
+
 ## [0.27.0] - 2026-11-29
 
 Its headline is a Mac's own say over what quern sends home: update checks can skip quern.dev, so the Mac isn't counted. Alongside that come a compact text form of `get_ui_tree` for agents, and setup fixes from an Intel MacBook: sim-bridge on Intel, no idb where nothing uses it, slow Homebrew builds waited out, and the pymobiledevice3 your shell uses.

@@ -41,6 +41,9 @@ FAILURE_MARKERS = (
 #: "Saving output file" on an iPhone.
 SAVING_MARKERS = ("Reached specified time limit", "Stopping recording", "Saving output file")
 SAVED_MARKER = "Output file saved as"
+#: The app ended the recording by exiting, crashed or not: "Target app
+#: exited, ending recording..." (measured, Xcode 27.2, an iPhone 11).
+APP_EXITED_MARKER = "Target app exited"
 
 #: How a launch path tells an app's own code from the system's: an app's
 #: binary sits in its container on both platforms -- `.../data/Containers/...`

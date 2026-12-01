@@ -255,6 +255,15 @@ class TestLifeCycle:
         await _finished(profile)
         assert (profile.state, profile.stop_reason) == ("finished", "time_limit")
 
+    async def test_an_app_that_exits_ends_it_and_says_so(self, state, monkeypatch):
+        # Measured on an iPhone 11: the app quit at 16 s of a 120 s profile,
+        # and the profile said time_limit.
+        monkeypatch.setenv("FAKE_XCTRACE_MODE", "app-exits")
+        m = _manager()
+        profile, _ = await _start(m, limit=300)             # 6 s, but it exits at 0.1
+        await _finished(profile)
+        assert (profile.state, profile.stop_reason) == ("finished", "app_exited")
+
     async def test_one_profile_per_device(self, state):
         m = _manager()
         first, _ = await _start(m, limit=300)
