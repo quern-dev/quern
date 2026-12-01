@@ -50,6 +50,7 @@ From there, use the right tool for your task. If any tool fails with a connectio
 | Read a web view | `get_web_content` (iOS simulators, and iPhones read without WDA; elsewhere the UI tree covers it) | `quern://guide/ui/debugging` |
 | Run JavaScript in a web page | `evaluate_web_js` | `quern://guide/ui/web-scripts` |
 | Tap, type, swipe | `tap_element`, `type_text` (after `clear_text`), `swipe`, `gesture` | `quern://guide/ui/tapping` |
+| Find what an overlay covers | `get_ui_tree` with `occlusion: true` | `quern://guide/ui/occlusion` |
 | Reach an element off screen | `tap_element` (sweeps when the screen scrolls), `scroll_to_element` | `quern://guide/ui/off-screen` |
 | Know which screen you're on | `identify_screen`, or `get_screen_summary(identify=true)` | `quern://guide/ui/landmarks` |
 | Take a screenshot after every action | `start_screenshot_timeline` / `stop_screenshot_timeline` | `quern://guide/logs/screenshot-timelines` |

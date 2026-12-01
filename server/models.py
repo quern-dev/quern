@@ -2592,12 +2592,23 @@ class UIElement(BaseModel):
     #: element found by probing a container or read from web content is not
     #: placed in the tree. Never serialised, so every JSON answer is unchanged.
     depth: int | None = Field(default=None, exclude=True)
+    #: Whether something else would take a tap at the element's tap point
+    #: (#816): True or False where it was checked, by hit-testing that point
+    #: and placing the answer in the tree, and absent where it was not --
+    #: never checked, or the check could not tell, so an absence is no pass.
+    #: Set only when asked for (`get_ui_tree occlusion=true`).
+    occluded: bool | None = None
+    #: What covers it, when `occluded`: {"type", "label", "identifier"}, or
+    #: "off_screen" when its tap point is outside the app's frame.
+    occluded_by: dict[str, str | None] | str | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_on_screen(self, handler):
         data = handler(self)
-        if isinstance(data, dict) and data.get("on_screen", True) is None:
-            data.pop("on_screen")
+        if isinstance(data, dict):
+            for key in ("on_screen", "occluded", "occluded_by"):
+                if key in data and data[key] is None:
+                    data.pop(key)
         return data
     """Raw source attributes from the underlying accessibility provider, kept
     verbatim before the per-platform normalizer collapses them. Useful for

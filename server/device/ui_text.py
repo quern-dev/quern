@@ -96,6 +96,14 @@ def element_line(el: UIElement) -> str:
         parts.append("disabled")
     if el.on_screen is False:
         parts.append("offscreen")
+    if el.occluded:
+        by = el.occluded_by
+        if isinstance(by, dict):
+            what = " ".join(p for p in (by.get("type"), json.dumps(by["label"], ensure_ascii=False)
+                                        if by.get("label") else None) if p)
+            parts.append(f"occluded_by={what or 'element'}")
+        else:
+            parts.append(f"occluded_by={by}")
     return " ".join(parts)
 
 
