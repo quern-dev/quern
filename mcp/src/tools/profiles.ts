@@ -97,10 +97,12 @@ summary.hangs lists main-thread hangs: start_s (seconds into the recording), dur
 
 A whole call tree is large: one 5 s simulator recording's was 1.8 MB, 17,000 rows, of which 84 carried 5% of the weight or more. Narrow it before reading: min_weight_percent (5 keeps the heavy rows), max_depth, a time window (time_start_s, duration_s; for a hang in get_profile's summary, time_start_s is its start_s and duration_s is its duration_ms / 1000), or functions such as hide-system-libraries or invert-calltree. Rows are marked with the heaviest stack and carry node ids that focus and xctrace's functions take. The answer is cut at max_chars (default 20,000) and says so in truncated and note. A summary prints as text, a call tree or list as markdown.
 
+**Where did each leak come from?** For a memory profile, what="leak_stacks" gives each type that leaked with the stacks it was allocated from, starting at the first frame in the app's own binary (the summary's responsible_frame is the allocator for a Swift object). It reads every live allocation once, which is slow -- about a minute per 40 s recorded on a simulator -- and keeps the answer, so asking again is instant. It takes only max_chars.
+
 When xctrace refuses (a track or detail that is not there), the error is xctrace's own words, which name what is there. iOS only: an Android profile is a perfetto trace, for download_profile and ui.perfetto.dev. A client key queries only its own profiles.`,
     inputSchema: strictParams({
       profile_id: z.string().describe("The profile's id, from start_profile or get_profile"),
-      what: z.enum(["toc", "tracks", "show"]).optional().describe("toc (default): tracks and their details. tracks: the tracks of one dynamic type. show: one detail"),
+      what: z.enum(["toc", "tracks", "show", "leak_stacks"]).optional().describe("toc (default): tracks and their details. tracks: the tracks of one dynamic type. show: one detail. leak_stacks: a memory profile's leaks, each with where it was allocated"),
       type: z.string().optional().describe('For what="tracks": a dynamic track shape from toc, e.g. "Process/Thread"'),
       track: z.string().optional().describe('For what="show": a track path from toc or tracks, e.g. "Time Profiler" or "Hangs"'),
       calltree: z.string().optional().describe('For what="show": a [calltree] detail name, e.g. "Profile"'),
@@ -122,8 +124,11 @@ When xctrace refuses (a track or detail that is not there), the error is xctrace
   }, async ({ profile_id, ...question }) => {
     try {
       const id = checkId(profile_id);
+      // leak_stacks may read the toc and Leaks (120 s each at most) and then a
+      // whole Allocations List (600 s): the wait here is longer than all three.
+      const timeout = question.what === "leak_stacks" ? 900_000 : 150_000;
       const result = await apiRequest("GET", `/api/v1/profiles/${id}/query`, question, undefined,
-        150_000) as { output: string } & Record<string, unknown>;
+        timeout) as { output: string } & Record<string, unknown>;
       const { output, ...meta } = result;
       return { content: [
         { type: "text" as const, text: JSON.stringify(meta, null, 2) },

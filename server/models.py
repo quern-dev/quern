@@ -2264,7 +2264,8 @@ class QueryProfileRequest(BaseModel):
 
     #: toc: the trace's tracks and the details each offers. tracks: the tracks
     #: of one dynamic type (`type`, e.g. "Process/Thread"). show: one detail.
-    what: Literal["toc", "tracks", "show"] = "toc"
+    #: leak_stacks: a memory profile's leaks, each with where it was allocated.
+    what: Literal["toc", "tracks", "show", "leak_stacks"] = "toc"
     type: str | None = Field(default=None, min_length=1)
     #: For show: a track path from toc or tracks, and exactly one detail name.
     track: str | None = Field(default=None, min_length=1)
@@ -2304,6 +2305,16 @@ class QueryProfileRequest(BaseModel):
                 raise ValueError('what="show" needs exactly one of calltree, summary or list')
         elif details or self.track:
             raise ValueError(f'track and a detail name go with what="show", not "{self.what}"')
+        if self.what == "leak_stacks":
+            # quern reads these itself, from two whole details: xctrace is
+            # asked nothing a show's options would narrow.
+            given = [n.rstrip("_") for n in ("type", "time_start_s", "duration_s", "sort",
+                                             "focus", "title")
+                     if getattr(self, n) is not None]
+            given += [n for n in ("functions", "filters", "minimum_values") if getattr(self, n)]
+            if given:
+                raise ValueError(f'what="leak_stacks" takes only max_chars, not '
+                                 f'{", ".join(given)}')
         calltree_only = [n for n in ("max_depth", "min_weight_percent") if getattr(self, n)]
         if calltree_only and not self.calltree:
             raise ValueError(f"{' and '.join(calltree_only)} cut a call tree: give calltree")
