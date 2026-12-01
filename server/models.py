@@ -2216,6 +2216,9 @@ class StartProfileRequest(BaseModel):
     #: iOS only (#616): keep just the last window_s to 2 x window_s seconds
     #: before the stop, as a flight recorder (`xctrace record --window`).
     window_s: int | None = Field(default=None, ge=5, le=60)
+    #: iOS simulators only (#616): record the app as it is running, without
+    #: relaunching it (`xctrace record --attach`), and leave it running.
+    attach: bool = False
 
     @model_validator(mode="after")
     def _long_needs_window(self) -> StartProfileRequest:

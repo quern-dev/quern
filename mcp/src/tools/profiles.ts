@@ -34,7 +34,7 @@ export function registerProfileTools(server: McpServer): void {
   server.registerTool("start_profile", {
     description: `Record an app to find hangs, slow frames and where CPU time goes: an iOS app with Instruments (xctrace) on a simulator or a physical device, or an Android app with perfetto on an emulator or phone.
 
-**On iOS this relaunches the app.** xctrace launches it for the profile and terminates it when the profile stops, so whatever was on screen is lost; relaunch it afterwards. It launches slowly under Instruments: wait for its first screen (wait_for_element) before driving it (tap_element, swipe, ...), then call stop_profile, or let time_limit_s end it.
+**On iOS this relaunches the app** (on a simulator, attach: true records it as it is instead). xctrace launches it for the profile and terminates it when the profile stops, so whatever was on screen is lost; relaunch it afterwards. It launches slowly under Instruments: wait for its first screen (wait_for_element) before driving it (tap_element, swipe, ...), then call stop_profile, or let time_limit_s end it.
 
 preset: hangs (default; main-thread hangs, each with what the thread was doing: its CPU samples if busy, the system call it waited in if blocked), cpu (where CPU time goes), hitches (dropped or late frames, with Instruments' explanation of each; physical devices only, xctrace refuses it on simulators), launch (the App Launch template), memory (Allocations and Leaks: what leaked, what memory the app keeps, and what it allocates and frees; up to 120 s, since its trace grows fast (~150 MB in 40 s on a simulator), and not with window_s). Leaks checks the heap every 10 s and not at the stop, so wait 10 s or more after doing what leaks before calling stop_profile.
 
@@ -51,6 +51,7 @@ One profile per device at a time; the device must be reserved by this session wh
       preset: z.enum(["hangs", "cpu", "hitches", "launch", "memory", "swiftui", "concurrency", "signposts", "files", "coredata", "power", "frames"]).optional().describe("What to record (default hangs). frames is Android only; the rest but hangs and cpu are iOS only, and hitches, swiftui and power physical devices only"),
       time_limit_s: z.number().int().min(1).max(1800).optional().describe("Stop by itself after this many seconds (default 30; up to 300, or 1800 with window_s; up to 120 with the memory preset, 60 with swiftui)"),
       window_s: z.number().int().min(5).max(60).optional().describe("iOS only. A flight recorder: keep only the last window_s to 2 x window_s seconds before the stop, so the profile can run up to 30 minutes waiting for a rare hang, and stop_profile right after it. Times in the summary then count from the start of what was kept. Must be shorter than time_limit_s; not with the launch preset, whose launch falls before what is kept, nor memory or swiftui, which it does not shorten"),
+      attach: z.boolean().optional().describe("iOS simulators only. Record the app as it is running, without relaunching it, and leave it running at the stop (xctrace --attach). It must be running already (launch_app). Not on a physical iPhone, where xctrace cannot find a running app's process (measured), and not with the launch preset"),
     }),
   }, async (args) => {
     try {

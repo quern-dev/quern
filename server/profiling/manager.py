@@ -166,6 +166,9 @@ class Profile:
     #: "server_restart" (finished while no server watched), or "killed".
     stop_reason: str | None = None
     error: str | None = None
+    #: The pid xctrace attached to, for a profile of an app already running
+    #: (`--attach`, simulators only); None when xctrace launched it.
+    attached_pid: int | None = None
     #: Set for a flight-recorder profile (`xctrace record --window`): only the
     #: end of the recording is kept. None in records written before #616.
     window_s: int | None = None
@@ -206,7 +209,7 @@ class Profile:
         return {k: getattr(self, k) for k in (
             "id", "udid", "device", "platform", "bundle_id", "preset", "time_limit_s",
             "started_at", "principal", "state", "pid", "ended_at", "stop_reason", "error",
-            "window_s")}
+            "window_s", "attached_pid")}
 
     def log_text(self) -> str:
         try:
@@ -359,6 +362,8 @@ class ProfileManager:
                     preset: str, time_limit_s: int, principal: str = "owner",
                     window_s: int | None = None,
                     warm_up: Callable[[str], Awaitable[None]] | None = None,
+                    attach: bool = False,
+                    find_pid: Callable[[str, str], Awaitable[int | None]] | None = None,
                     ) -> tuple[Profile, dict]:
         """Start recording; returns the profile and what was done to make room."""
         presets = ad.PRESETS if platform == "android" else xt.PRESETS
@@ -379,6 +384,20 @@ class ProfileManager:
             raise ProfileError(
                 f"the {preset} preset ({chosen.template}) does not run on simulators: "
                 "xctrace refuses it there. Use a physical device, or hangs or cpu.")
+        if attach:
+            if platform == "android":
+                raise ProfileError(
+                    "attach is for iOS simulators: an Android profile never relaunches the app, "
+                    "so leave attach out.", 422)
+            if platform == "device":
+                raise ProfileError(
+                    "attach works on iOS simulators only: on an iPhone xctrace answers \"Cannot "
+                    "find process\" for a running app, by pid and by name alike (measured on "
+                    "iOS 27.2). Leave attach out, and xctrace launches the app.", 422)
+            if preset == "launch":
+                raise ProfileError(
+                    "attach does not go with the launch preset: an app already running has "
+                    "launched. Leave attach out to record its launch.")
         if window_s is not None:
             if platform == "android":
                 raise ProfileError(
@@ -417,10 +436,24 @@ class ProfileManager:
         if udid in self._active:
             raise ProfileError(
                 f"{udid} is already being profiled ({self._active[udid]}); stop that first", 409)
+        attached_pid = None
+        if attach:
+            if find_pid is None:
+                raise ProfileError("attach is not available on this server", 503)
+            try:
+                attached_pid = await find_pid(udid, bundle_id)
+            except Exception as e:  # noqa: BLE001 -- said, not a 500
+                raise ProfileError(f"could not tell whether {bundle_id} is running on "
+                                   f"{udid}: {_why(e)}", 502) from e
+            if attached_pid is None:
+                raise ProfileError(
+                    f"{bundle_id} is not running on {udid}, so there is nothing to attach to. "
+                    "Launch it first (launch_app), or leave attach out and xctrace launches it.",
+                    409)
         profile = Profile(id=f"prof_{uuid.uuid4().hex[:12]}", udid=udid, device=device,
                           platform=platform, bundle_id=bundle_id, preset=preset,
                           time_limit_s=time_limit_s, started_at=_now(), principal=principal,
-                          window_s=window_s)
+                          window_s=window_s, attached_pid=attached_pid)
         self._active[udid] = profile.id
         try:
             room = await self._make_room()
@@ -540,7 +573,8 @@ class ProfileManager:
     async def _spawn(self, profile: Profile, preset: xt.Preset) -> None:
         options = await self._recording_options(profile, preset)
         cmd = xt.record_command(self.xctrace, profile.device, preset, profile.time_limit_s,
-                                profile.trace, profile.bundle_id, profile.window_s, options)
+                                profile.trace, profile.bundle_id, profile.window_s, options,
+                                attach_pid=profile.attached_pid)
         # Output to a file, never a pipe: a pipe would tie xctrace's life to
         # this process's, and it must outlive a server restart.
         try:

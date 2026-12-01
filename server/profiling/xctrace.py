@@ -195,7 +195,7 @@ TABLES = ("potential-hangs", "hitches", "time-profile", "life-cycle-period")
 
 def record_command(xctrace: tuple[str, ...], device: str, preset: Preset, time_limit_s: int,
                    output: Path, bundle_id: str, window_s: int | None = None,
-                   options: Path | None = None) -> list[str]:
+                   options: Path | None = None, attach_pid: int | None = None) -> list[str]:
     cmd = [*xctrace, "record", "--device", device, "--template", preset.template]
     for instrument in preset.instruments:
         cmd += ["--instrument", instrument]
@@ -205,8 +205,13 @@ def record_command(xctrace: tuple[str, ...], device: str, preset: Preset, time_l
         # A flight recorder (#616): xctrace keeps only the end of the
         # recording, and the trace stays small however long it runs.
         cmd += ["--window", f"{window_s}s"]
-    return cmd + ["--time-limit", f"{time_limit_s}s", "--no-prompt", "--output", str(output),
-                  "--launch", "--", bundle_id]
+    cmd += ["--time-limit", f"{time_limit_s}s", "--no-prompt", "--output", str(output)]
+    if attach_pid is not None:
+        # The app as it is, not relaunched, and left running at the stop
+        # (measured on a simulator; on an iPhone xctrace answers "Cannot find
+        # process" for a running app's pid and its name alike).
+        return cmd + ["--attach", str(attach_pid)]
+    return cmd + ["--launch", "--", bundle_id]
 
 
 def options_command(xctrace: tuple[str, ...], preset: Preset) -> list[str]:
