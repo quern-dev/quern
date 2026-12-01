@@ -4551,8 +4551,10 @@ class DeviceControllerUI:
             # the answer says how many there were, as get_element_state's
             # does -- a wait matched on a copy behind an overlay read as the
             # one in front (#816). Counted in the read that was judged: on a
-            # simulator that read skips probing tab bars and toolbars when it
-            # matched, so an item only probing finds is not counted. Probing
+            # simulator usually one that skips probing tab bars and toolbars,
+            # so an item only probing finds is not counted -- unless the
+            # re-read above probed (a miss, a held web overlay, an equivalent
+            # type), in which case the probed read is judged and counts it. Probing
             # to count would cost ~3 s a wait against ~0.13 s (#196); the
             # docs say what the count covers instead (CodeRabbit on #833).
             last_count = len(matches)

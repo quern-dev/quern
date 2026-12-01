@@ -9,6 +9,7 @@ several, as `get_element_state`'s answer does.
 
 from __future__ import annotations
 
+import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -76,4 +77,15 @@ async def test_a_wait_that_had_to_probe_counts_the_probed_read():
     it counts everything it holds."""
     sim = _Sim(static=[], probed=[_row("General", 800, "tab-a"), _row("General", 850, "tab-b")])
     result = await _wait(_controller(sim), label="General")
+    assert result["matched"] is True and result["match_count"] == 2
+
+
+async def test_with_a_web_overlay_held_the_probed_read_is_judged_and_counted():
+    """A held web overlay sends a static match to the probed read, as the
+    docs say, and that read's count includes what only probing finds."""
+    sim = _Sim(static=TWO[:1], probed=[_row("General", 800, "general-tab")])
+    ctrl = _controller(sim)
+    ctrl._web_overlay[SIM] = ([], time.time())  # held, with nothing in it to merge
+    result = await _wait(ctrl, label="General")
+    assert sim.calls[:2] == [False, True]
     assert result["matched"] is True and result["match_count"] == 2
