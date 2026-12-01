@@ -58,3 +58,22 @@ async def test_an_absence_carries_no_count():
     result = await _wait(_controller(_Sim(static=[], probed=[])), label="General",
                          condition=WaitCondition.NOT_EXISTS)
     assert result["matched"] is True and "match_count" not in result
+
+
+async def test_the_count_is_of_the_read_that_matched():
+    """A match in the static tree is judged without probing (#196), and the
+    count is of that read: a tab only probing finds is not counted. Probing
+    to count would add ~3 s to every wait, so the docs say this instead
+    (CodeRabbit on #833). Pinned so a change to it is a decision."""
+    sim = _Sim(static=TWO[:1], probed=[_row("General", 800, "general-tab")])
+    result = await _wait(_controller(sim), label="General")
+    assert result["matched"] is True and "match_count" not in result
+    assert sim.calls == [False], "a static match is answered without probing"
+
+
+async def test_a_wait_that_had_to_probe_counts_the_probed_read():
+    """When the static read missed, the probed read is the one judged, and
+    it counts everything it holds."""
+    sim = _Sim(static=[], probed=[_row("General", 800, "tab-a"), _row("General", 850, "tab-b")])
+    result = await _wait(_controller(sim), label="General")
+    assert result["matched"] is True and result["match_count"] == 2
