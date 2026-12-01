@@ -12,13 +12,15 @@ A path is the steps a recording saw, in a form that can be run again without an 
 - **`type_text`** keeps `text: "TEXT_1"`, its length and the field. The text itself goes to the recording's `params.json`, never into the path.
 - **`open_url`** keeps the URL. When a #742 redaction rule hides part of it, the path gets `url_shown` (redacted) and `url: "URL_1"` instead.
 - **`launch_app`** keeps the bundle id, plus the names of any `env` variables. The environment is kept like typed text, as `ENV_1`.
-- **`clear_text`, `press_button`, `scroll_to_element` and `terminate_app`** keep what they were given.
+- **`clear_text`, `press_button` and `scroll_to_element`** keep what they were given. **`terminate_app`** keeps the bundle id and `was_running`. It's kept even when the app wasn't running, because a replay may find it running.
 
-**The values stay on the server.** `params.json` sits beside the recording, readable only by its owner. `download_recording` doesn't copy it, and the path names values without giving them. So the path is the part you can share or commit, and the values aren't.
+**The values stay on the server.** `params.json` sits beside the recording, readable only by its owner. `download_recording` doesn't copy it, and the path names those values without giving them. **The rest of the path is kept as given.** That includes the selectors you passed (a `value` too), the `label` and `identifier` of each matched element, and URLs with no secret in their query. So read a path before you share or commit it. An element's label can hold an account name or other personal text.
 
 **A path says what it's missing.** If a path silently skipped an action, a replay would fail at some later step that has nothing to do with the missing one. So instead:
-- **`gaps`** lists actions that changed the device and have no step yet, such as `gesture`, `set_location` and `grant_permission`. It also lists stretches the recording says it doesn't cover: dropped actions, or a pause across a quern restart.
+- **`gaps`** lists actions that changed the device and have no step yet, such as `gesture`, `set_location` and `grant_permission`, and device actions that were cancelled part-way. It also lists stretches the recording says it doesn't cover: dropped actions, or a pause across a quern restart.
 - **`missing_values`** lists steps whose value isn't in `params.json`.
 - **`complete`** is true only when there are no gaps and no missing values, and the recording stopped cleanly. `incomplete_because` says why it isn't. A recording still running is never complete.
 
-**Steps are left out when the action did nothing.** A tap that found nothing, was ambiguous or was obstructed, or an action that failed or was cancelled, changed nothing, so it isn't a step. A tap whose navigation check missed is kept: the tap happened. Typing quern couldn't verify (`outcome: "suspect"`) is kept with that outcome.
+**Steps are in the order the actions began**, not the order they finished.
+
+**Steps are left out when the action didn't do what was asked.** A tap that found nothing, was ambiguous or was obstructed changed nothing, so it isn't a step. An action that failed isn't a step either, but it may still have taken effect: a write that timed out may have run on the device. So read the screen after a failure, as you would without a recording. A cancelled action is listed in `gaps`, since it may be half-done. A tap whose navigation check missed is kept: the tap happened. Typing quern couldn't verify (`outcome: "suspect"`) is kept with that outcome.
