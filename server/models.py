@@ -2206,6 +2206,15 @@ class SetDeviceConditionRequest(BaseModel):
 #: count, and values that fit an argument.
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 PROFILE_ENV_MAX = 32
+_NAME_PART = re.compile(r"[A-Za-z0-9_]*")
+
+
+def env_name_shown(name: str) -> str:
+    """A refused env name as it may be shown: up to its first character no
+    name holds. Written as one string, `TOKEN=secret` is the obvious mistake,
+    and quoting it whole would hand the value back (review on #839)."""
+    head = _NAME_PART.match(name).group()
+    return head if head == name else head + "…"
 PROFILE_ENV_VALUE_MAX = 4096
 
 
@@ -2235,8 +2244,8 @@ class StartProfileRequest(BaseModel):
     def _env_names(cls, env: dict[str, str] | None) -> dict[str, str] | None:
         for name, value in (env or {}).items():
             if not ENV_NAME.fullmatch(name):
-                raise ValueError(f"env name {name!r} must be letters, digits and _, "
-                                 "not starting with a digit")
+                raise ValueError(f"env name {env_name_shown(name)!r} must be letters, digits "
+                                 "and _, not starting with a digit, with its value apart")
             if "\0" in value or len(value) > PROFILE_ENV_VALUE_MAX:
                 raise ValueError(f"env {name}'s value must be at most "
                                  f"{PROFILE_ENV_VALUE_MAX} characters, with no NUL")
@@ -2566,7 +2575,8 @@ class LaunchAppRequest(BaseModel):
         for name, value in (env or {}).items():
             if not name or "=" in name or "\0" in name or "\0" in value:
                 raise ValueError(
-                    f"invalid environment variable {name!r}: names must be non-empty "
+                    f"invalid environment variable {env_name_shown(name)!r}: names must be "
+                    "non-empty "
                     "and contain no '=' or NUL, and values no NUL")
         return env
     include_screen_context: bool = False
