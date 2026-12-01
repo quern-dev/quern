@@ -145,6 +145,7 @@ def action(
     duration_ms: int,
     detail: str = "",
     started_monotonic: float | None = None,
+    step: dict | None = None,
 ) -> None:
     """One entry per completed action -- the spine of the combined trace.
 
@@ -187,8 +188,16 @@ def action(
             # each handler would be the kind of per-call-site duty that gets
             # forgotten on one of them.
             f"{_PREFIX}session": current_session(),
+            # What the action did, to run again (#813); None for the rest.
+            f"{_PREFIX}step": step,
         },
     )
+
+
+def step_of(record: logging.LogRecord) -> dict | None:
+    """The replay step an action record carries, or None (#813)."""
+    step = getattr(record, f"{_PREFIX}step", None)
+    return step if isinstance(step, dict) else None
 
 
 def action_of(record: logging.LogRecord) -> str:

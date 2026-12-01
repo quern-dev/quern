@@ -13,4 +13,5 @@ This topic is split into pages, one per subject. Read the one you need:
 - `quern://guide/logs/screenshot-timelines` -- A screenshot after every action: screenshot timelines
 - `quern://guide/logs/crashes` -- Debugging Crashes: get_latest_crash, how crashes are found, crash hooks
 - `quern://guide/logs/bug-reports` -- Reproducing Bug Reports: recording a run (start_recording), live viewers, keeping the whole run
+- `quern://guide/logs/replay-paths` -- Keeping the path that found a bug: get_recording_path, steps by element, typed text by name, gaps
 - `quern://guide/logs/trace` -- Which request did an action cause: `get_trace`, the requests and log lines one action caused, and its caveats
