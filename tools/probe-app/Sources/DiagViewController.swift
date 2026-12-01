@@ -19,7 +19,7 @@ final class DiagViewController: UIViewController {
         var y: CGFloat = 120
 
         let caption = UILabel(frame: CGRect(x: 20, y: y, width: width, height: 40))
-        caption.text = "These terminate or freeze the app on purpose."
+        caption.text = "These terminate, freeze or load the app on purpose."
         caption.numberOfLines = 2
         caption.font = .systemFont(ofSize: 14)
         caption.textColor = .secondaryLabel
@@ -32,6 +32,10 @@ final class DiagViewController: UIViewController {
             ("Hang main thread", "diag_hang", #selector(hang)),
             ("Leak memory", "diag_leak", #selector(leak)),
             ("Grow memory", "diag_grow", #selector(grow)),
+            ("Run tasks", "diag_tasks", #selector(runTasks)),
+            ("Signpost", "diag_signpost", #selector(signpost)),
+            ("Write files", "diag_files", #selector(writeFiles)),
+            ("Core Data", "diag_coredata", #selector(coreData)),
         ] {
             let button = UIButton(type: .system)
             button.frame = CGRect(x: 20, y: y, width: width, height: 40)
@@ -77,6 +81,12 @@ final class DiagViewController: UIViewController {
             ProbeGrowth.kept.append([UInt8](repeating: 1, count: 1_048_576))
         }
     }
+
+    // The profile presets' workloads (#616): ProbeWorkloads.swift.
+    @objc private func runTasks() { ProbeWorkloads.runTasks() }
+    @objc private func signpost() { ProbeWorkloads.signpost() }
+    @objc private func writeFiles() { ProbeWorkloads.writeFiles() }
+    @objc private func coreData() { ProbeWorkloads.coreData() }
 }
 
 final class ProbeLeakNode {
