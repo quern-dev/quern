@@ -800,11 +800,25 @@ def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
         if e.depth <= depth:
             break
         own.append(e)
-    owner = _hit_owner(tree, frame)
-    if owner is None:
-        return None
-    if any(owner is e for e in own):
-        return True
+    # The hit is the element in the tree that says what it says, where there
+    # is one. Smallest-holding alone breaks a tie by tree order, and a part of
+    # the target listed before an overlay of the same frame would win it, so
+    # the overlay's tap would answer ok (CodeRabbit on #824).
+    exact = [e for e in tree if e.type != "Application" and e.frame
+             and _is_the_hit(e, frame, hit)] if hit is not None else []
+    if exact:
+        mine = [any(e is o for o in own) for e in exact]
+        if all(mine):
+            return True
+        if any(mine):
+            return None  # the target's part and something else, alike: cannot say
+        owner = exact[0]
+    else:
+        owner = _hit_owner(tree, frame)
+        if owner is None:
+            return None
+        if any(owner is e for e in own):
+            return True
     tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
     if owner.depth is None or _encloses(owner, tframe):
         return None

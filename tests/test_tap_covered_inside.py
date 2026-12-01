@@ -242,3 +242,19 @@ def test_a_part_moved_to_where_the_overlay_was_does_not_refuse():
     assert _covering_element(STANDBY, unnamed, tree=TREE) is None
     # The overlay itself, still there, still covers.
     assert _hit_is_the_targets(STANDBY, FIELD_HIT["frame"], TREE, FIELD_HIT) is False
+
+
+def test_an_overlay_the_same_size_as_a_part_of_the_target_still_covers():
+    """A part of the target listed before an overlay of the same frame wins a
+    tie by size; what the hit says picks the overlay (CodeRabbit on #824)."""
+    text = STANDBY_TEXT.model_copy(update={"frame": dict(SEARCH_FIELD.frame)})
+    tree = [APP, LIST, STANDBY, text, STANDBY_ICON, NEXT_ROW, SEARCH_BAR, SEARCH_FIELD]
+    assert _hit_is_the_targets(STANDBY, FIELD_HIT["frame"], tree, FIELD_HIT) is False
+    assert _covering_element(STANDBY, FIELD_HIT, tree=tree) is not None
+    # The part itself, hit, is still the target's.
+    part = hit("StandBy", 28, 808, 346, 28, "StaticText")
+    assert _hit_is_the_targets(STANDBY, part["frame"], tree, part) is True
+    # Alike in every field, one the target's and one not: the tree cannot say.
+    twin = SEARCH_FIELD.model_copy(update={"depth": 3})
+    tree = [APP, LIST, STANDBY, twin, NEXT_ROW, SEARCH_BAR, SEARCH_FIELD]
+    assert _hit_is_the_targets(STANDBY, FIELD_HIT["frame"], tree, FIELD_HIT) is None
