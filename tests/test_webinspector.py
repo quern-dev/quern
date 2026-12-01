@@ -597,3 +597,101 @@ async def test_a_listing_is_only_the_application_s_it_names():
     inspector._service = Daemon()
     pages = await inspector.pages("PID:51915")
     assert [p["page_id"] for p in pages] == [21, 23]
+
+
+# A connection the daemon drops during the handshake (#818). The real
+# pymobiledevice3 class over a real socket, so the error is whatever the
+# installed release raises -- the one an issue report could not name.
+
+async def _daemon_that_hangs_up(*, report_first: bool):
+    """A Unix socket server that reads the identifier and closes, having
+    first sent one application list when `report_first`."""
+    import plistlib
+    import struct
+    import tempfile
+
+    path = os.path.join(tempfile.mkdtemp(dir="/tmp"), "wi.sock")
+
+    async def serve(reader, writer):
+        (size,) = struct.unpack(">L", await reader.readexactly(4))
+        await reader.readexactly(size)
+        if report_first:
+            body = plistlib.dumps({
+                "__selector": "_rpc_reportConnectedApplicationList:",
+                "__argument": {"WIRApplicationDictionaryKey": {}}}, fmt=plistlib.FMT_BINARY)
+            writer.write(struct.pack(">L", len(body)) + body)
+            await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_unix_server(serve, path=path)
+    return server, path
+
+
+@pytest.mark.parametrize("report_first", [False, True])
+async def test_a_connection_dropped_in_the_handshake_is_named_and_let_go(report_first):
+    server, path = await _daemon_that_hangs_up(report_first=report_first)
+    try:
+        inspector = webinspector.SimulatorWebInspector(socket_path=path, timeout=5)
+        with pytest.raises(webinspector.HandshakeDropped, match="during the handshake"):
+            await asyncio.wait_for(inspector.connect(), 10)
+        assert inspector._service is None and inspector._sock is None
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+def test_a_dropped_handshake_is_a_webinspector_error():
+    """What every caller already catches, closing the cached connection and
+    answering a DeviceError instead of a 500."""
+    assert issubclass(webinspector.HandshakeDropped, webinspector.WebInspectorError)
+
+
+class _Inspectors:
+    """Stands in for SimulatorWebInspector: each connect() takes the next
+    outcome, an exception to raise or None to succeed."""
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.made = 0
+
+    def __call__(self, *a, **k):
+        self.made += 1
+        outcome = self.outcomes.pop(0)
+
+        class Inspector:
+            async def connect(self_inner):
+                if outcome is not None:
+                    raise outcome
+        return Inspector()
+
+
+async def test_a_dropped_handshake_is_connected_again_once(monkeypatch):
+    from server.device.controller import DeviceController
+
+    made = _Inspectors(webinspector.HandshakeDropped("dropped"), None)
+    monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
+    ctrl = DeviceController()
+    assert await ctrl._connected_web_inspector() is ctrl._web_inspector
+    assert made.made == 2
+
+
+async def test_a_second_dropped_handshake_is_reported(monkeypatch):
+    from server.device.controller import DeviceController
+
+    made = _Inspectors(webinspector.HandshakeDropped("one"), webinspector.HandshakeDropped("two"))
+    monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
+    ctrl = DeviceController()
+    with pytest.raises(webinspector.HandshakeDropped, match="two"):
+        await ctrl._connected_web_inspector()
+    assert ctrl._web_inspector is None and made.made == 2
+
+
+async def test_other_connect_failures_are_not_retried(monkeypatch):
+    from server.device.controller import DeviceController
+
+    made = _Inspectors(webinspector.WebInspectorError("no live socket"), None)
+    monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
+    ctrl = DeviceController()
+    with pytest.raises(webinspector.WebInspectorError, match="no live socket"):
+        await ctrl._connected_web_inspector()
+    assert made.made == 1
