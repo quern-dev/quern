@@ -149,13 +149,16 @@ async def _tap(ctrl, **kwargs):
         return await ctrl.tap_element(skip_stability_check=True, **kwargs)
 
 
-def _reads(ctrl, current):
-    """The lookup reads the target; a read taken uncached is the screen now."""
+def _reads(ctrl, current, backend=None):
+    """The lookup reads the target; a read taken uncached is the screen now,
+    and records which backend served it, as a real read does."""
     async def read(udid=None, use_cache=True, **kwargs):
         if use_cache:
             return [STANDBY], SIM
         if isinstance(current, Exception):
             raise current
+        if backend is not None:
+            ctrl._ui_cache_backend[SIM] = backend
         return current, SIM
     ctrl.get_ui_elements = AsyncMock(side_effect=read)
 
@@ -201,6 +204,7 @@ async def test_a_stale_read_does_not_decide():
     """An entry outlives its screen: one older than the bound is not asked,
     and the tap goes ahead as it did before #816."""
     ctrl, backend = _controller(cache=TREE, cached_at=time.time() - 3600)
+    _reads(ctrl, TREE)  # a fresh read would confirm, so only the guard keeps it ok
     result = await _tap(ctrl, label="StandBy", element_type="Button")
 
     assert result["status"] == "ok", result
@@ -211,6 +215,9 @@ async def test_the_phones_push_is_not_read_as_a_tree():
     """A cached push is flat and has no depths to place a hit by; the
     simulator's tap path must not take it for a tree."""
     ctrl, backend = _controller(cache=TREE, backend_name="coredevice")
+    # The read taken now is the simulator's and would confirm: only the guard
+    # on the cached push keeps the tap ok.
+    _reads(ctrl, TREE, backend="sim-bridge")
     result = await _tap(ctrl, label="StandBy", element_type="Button")
 
     assert result["status"] == "ok", result
@@ -258,3 +265,14 @@ def test_an_overlay_the_same_size_as_a_part_of_the_target_still_covers():
     twin = SEARCH_FIELD.model_copy(update={"depth": 3})
     tree = [APP, LIST, STANDBY, twin, NEXT_ROW, SEARCH_BAR, SEARCH_FIELD]
     assert _hit_is_the_targets(STANDBY, FIELD_HIT["frame"], tree, FIELD_HIT) is None
+
+
+async def test_a_fresh_read_from_the_push_is_not_read_as_a_tree():
+    """The confirming read has no depths if the push served it, so it cannot
+    confirm a refusal (#816)."""
+    ctrl, backend = _controller(cache=TREE)
+    _reads(ctrl, TREE, backend="coredevice")
+    result = await _tap(ctrl, label="StandBy", element_type="Button")
+
+    assert result["status"] == "ok", result
+    backend.tap.assert_awaited_once()
