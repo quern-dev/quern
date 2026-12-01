@@ -175,8 +175,7 @@ class TestOnTheRead:
 
         ctrl = DeviceController()
         ctrl._is_android = lambda u: True
-        ctrl.u2.px_per_dp = AsyncMock(return_value=2.625)
-        ctrl.u2.keyboard_package = AsyncMock(return_value="com.lge.ime")
+        ctrl.u2.screen_facts = AsyncMock(return_value=(2.625, "com.lge.ime"))
         key = droid("Button", "q", 0, 2000, 100, 2100, 1, package="com.lge.ime")
         summary: dict = {}
         await ctrl._note_accessibility(
@@ -261,17 +260,17 @@ class TestTheDensityCache:
     async def test_a_reading_is_kept_for_a_while_then_read_again(self, monkeypatch):
         """The density can change on the phone without quern seeing it."""
         backend, reads, mod = self._backend(monkeypatch, [3.0, 2.0])
-        assert await backend.px_per_dp("phone") == 3.0
-        assert await backend.px_per_dp("phone") == 3.0 and len(reads) == 1
+        assert (await backend.screen_facts("phone"))[0] == 3.0
+        assert (await backend.screen_facts("phone"))[0] == 3.0 and len(reads) == 1
         now = mod.time.monotonic()
         monkeypatch.setattr(mod.time, "monotonic", lambda: now + mod.DENSITY_TTL_S + 1)
-        assert await backend.px_per_dp("phone") == 2.0 and len(reads) == 2
+        assert (await backend.screen_facts("phone"))[0] == 2.0 and len(reads) == 2
 
     async def test_a_dropped_connection_forgets_it(self, monkeypatch):
         backend, reads, _ = self._backend(monkeypatch, [3.0, 2.0])
-        await backend.px_per_dp("phone")
+        (await backend.screen_facts("phone"))[0]
         backend._disconnect("phone")
-        assert await backend.px_per_dp("phone") == 2.0
+        assert (await backend.screen_facts("phone"))[0] == 2.0
 
     async def test_a_read_overlapping_a_change_is_not_kept(self, monkeypatch):
         """Sampled before set_display_density, finished after its clear."""
@@ -288,10 +287,30 @@ class TestTheDensityCache:
             return value
 
         monkeypatch.setattr(mod.asyncio, "to_thread", slow)
-        task = aio.create_task(backend.px_per_dp("phone"))
+        task = aio.create_task(backend.screen_facts("phone"))
         await aio.wait_for(started.wait(), 5)
         backend.forget_density("phone")
         release.set()
-        assert await task == 3.0                     # the old value, said once
+        assert (await task)[0] == 3.0               # the old value, said once
         monkeypatch.setattr(mod.asyncio, "to_thread", real)
-        assert await backend.px_per_dp("phone") == 2.0   # but not kept
+        assert (await backend.screen_facts("phone"))[0] == 2.0   # but not kept
+
+    async def test_a_phone_that_cannot_be_read_is_asked_once_a_summary(self, monkeypatch):
+        """Asked for the density and the keyboard apart, a failing phone was
+        read twice per summary: a failed read is not cached."""
+        from server.device.controller import DeviceController
+
+        ctrl = DeviceController()
+        ctrl._is_android = lambda u: True
+        connects = []
+
+        def fail(udid):
+            connects.append(udid)
+            raise RuntimeError("no device")
+
+        monkeypatch.setattr(ctrl.u2, "_connect", fail)
+        summary: dict = {}
+        await ctrl._note_accessibility(
+            summary, [TestAndroid.WINDOW, droid("Button", "Go", 543, 283, 627, 367, 1)], "emu")
+        assert connects == ["emu"]
+        assert summary["accessibility"]["sizes_checked"] is False

@@ -38,6 +38,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Unpack
 
 from server import config as config_mod
 from server.device.ios._xcode import needs_xcode, xcode_available
@@ -49,6 +50,10 @@ logger = logging.getLogger(__name__)
 
 TIME_LIMIT_DEFAULT_S = 30
 TIME_LIMIT_MAX_S = 300
+#: A windowed profile keeps only its last window_s to 2 x window_s seconds,
+#: so its trace stays small and it may record far longer (#616).
+WINDOWED_TIME_LIMIT_MAX_S = 1800
+WINDOW_MIN_S, WINDOW_MAX_S = 5, 60
 #: Until xctrace says it is recording. Launching on a device measured about
 #: 4 s, and a device xctrace thinks is offline takes 30 s to say so.
 START_TIMEOUT_S = 90.0
@@ -115,6 +120,18 @@ def _recorded_s(profile: Profile, recording_at: str | None = None) -> float | No
         return None
     return min(span, profile.time_limit_s) if span > 0 else None
 
+def window_summary(window_s: int, kept_s: float | None) -> dict:
+    """What a flight-recorder profile kept, said where its times are read.
+    Measured (Xcode 27.2, simulator, 30 s recordings): windows of 5 and 10 s
+    kept 9.8 and 17.2 s, ending at the stop, and the trace's times start
+    again from zero at the oldest part kept."""
+    return {"window_s": window_s, "kept_s": kept_s,
+            "note": (f"Only the end of the recording was kept: xctrace keeps the last "
+                     f"{window_s} to {2 * window_s} s before the stop. Every start_s here, "
+                     "and query_profile's time_start_s, counts from the start of what was "
+                     "kept, not from the start of the recording.")}
+
+
 def _root() -> Path:
     # Read at call time, so QUERN_STATE_DIR set by a test applies.
     return config_mod.CONFIG_DIR / "profiles"
@@ -140,6 +157,9 @@ class Profile:
     #: "server_restart" (finished while no server watched), or "killed".
     stop_reason: str | None = None
     error: str | None = None
+    #: Set for a flight-recorder profile (`xctrace record --window`): only the
+    #: end of the recording is kept. None in records written before #616.
+    window_s: int | None = None
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     done: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     task: asyncio.Task | None = field(default=None, repr=False)
@@ -176,7 +196,8 @@ class Profile:
     def record(self) -> dict:
         return {k: getattr(self, k) for k in (
             "id", "udid", "device", "platform", "bundle_id", "preset", "time_limit_s",
-            "started_at", "principal", "state", "pid", "ended_at", "stop_reason", "error")}
+            "started_at", "principal", "state", "pid", "ended_at", "stop_reason", "error",
+            "window_s")}
 
     def log_text(self) -> str:
         try:
@@ -264,6 +285,18 @@ def _records_into(command: str | None, trace: Path) -> bool:
 
 
 
+#: How to ask a smaller question of a trace (#616).
+NARROW = ("Narrow it: a time window (time_start_s, duration_s), filters or minimum_values, "
+          "and for a call tree max_depth, min_weight_percent, or functions such as "
+          "hide-system-libraries.")
+# For a query xctrace was too slow over: only what xctrace itself is asked
+# changes its work. max_depth and min_weight_percent cut the answer after it
+# returns, so retrying with them would time out the same way.
+NARROW_SLOW = ("Ask xctrace for less: a time window (time_start_s, duration_s), filters or "
+               "minimum_values, or functions such as hide-system-libraries. max_depth and "
+               "min_weight_percent cut the answer afterwards, so they would not make it faster.")
+
+
 def _why(e: BaseException) -> str:
     """An exception in words; a timeout's own str() is empty."""
     if isinstance(e, TimeoutError):
@@ -315,6 +348,7 @@ class ProfileManager:
 
     async def start(self, *, udid: str, platform: str, device: str, bundle_id: str,
                     preset: str, time_limit_s: int, principal: str = "owner",
+                    window_s: int | None = None,
                     warm_up: Callable[[str], Awaitable[None]] | None = None,
                     ) -> tuple[Profile, dict]:
         """Start recording; returns the profile and what was done to make room."""
@@ -336,14 +370,38 @@ class ProfileManager:
             raise ProfileError(
                 f"the {preset} preset ({chosen.template}) does not run on simulators: "
                 "xctrace refuses it there. Use a physical device, or hangs or cpu.")
-        if not 1 <= time_limit_s <= TIME_LIMIT_MAX_S:
-            raise ProfileError(f"time_limit_s must be 1 to {TIME_LIMIT_MAX_S}")
+        if window_s is not None:
+            if platform == "android":
+                raise ProfileError(
+                    "window_s is iOS only: perfetto's ring buffer is not offered here. "
+                    "Leave window_s out, or profile an iOS app.", 422)
+            if not WINDOW_MIN_S <= window_s <= WINDOW_MAX_S:
+                raise ProfileError(f"window_s must be {WINDOW_MIN_S} to {WINDOW_MAX_S}")
+            if preset == "launch":
+                # The launch happens at the start of the recording, and a
+                # window keeps only its end: the summary would say the app
+                # recorded no launch phases when the window dropped them.
+                raise ProfileError(
+                    "window_s does not go with the launch preset: the launch is at the start "
+                    "of the recording, and a window keeps only its end. Leave window_s out.")
+            if window_s >= time_limit_s:
+                raise ProfileError(
+                    f"window_s ({window_s}) must be shorter than time_limit_s ({time_limit_s}): "
+                    "a window that long keeps the whole recording. Leave window_s out.")
+        limit = TIME_LIMIT_MAX_S if window_s is None else WINDOWED_TIME_LIMIT_MAX_S
+        if not 1 <= time_limit_s <= limit:
+            raise ProfileError(
+                f"time_limit_s must be 1 to {limit}"
+                + (f"; up to {WINDOWED_TIME_LIMIT_MAX_S} with window_s, which keeps only "
+                   "the end of the recording" if window_s is None
+                   and time_limit_s <= WINDOWED_TIME_LIMIT_MAX_S else ""))
         if udid in self._active:
             raise ProfileError(
                 f"{udid} is already being profiled ({self._active[udid]}); stop that first", 409)
         profile = Profile(id=f"prof_{uuid.uuid4().hex[:12]}", udid=udid, device=device,
                           platform=platform, bundle_id=bundle_id, preset=preset,
-                          time_limit_s=time_limit_s, started_at=_now(), principal=principal)
+                          time_limit_s=time_limit_s, started_at=_now(), principal=principal,
+                          window_s=window_s)
         self._active[udid] = profile.id
         try:
             room = await self._make_room()
@@ -437,7 +495,7 @@ class ProfileManager:
 
     async def _spawn(self, profile: Profile, preset: xt.Preset) -> None:
         cmd = xt.record_command(self.xctrace, profile.device, preset, profile.time_limit_s,
-                                profile.trace, profile.bundle_id)
+                                profile.trace, profile.bundle_id, profile.window_s)
         # Output to a file, never a pipe: a pipe would tie xctrace's life to
         # this process's, and it must outlive a server restart.
         try:
@@ -691,8 +749,10 @@ class ProfileManager:
     async def _export(self, trace: Path, schema: str | None) -> str:
         return await self._run_xctrace(xt.export_command(self.xctrace, trace, schema))
 
-    async def _run_xctrace(self, cmd: list[str]) -> str:
-        """One xctrace reading command: its output, or ProfileError with its words."""
+    async def _run_xctrace(self, cmd: list[str], refused_status: int = 500) -> str:
+        """One xctrace reading command: its output, or ProfileError with its words.
+        `refused_status` is the status when xctrace answers with an error: a
+        server fault for quern's own reads, the caller's for a query it wrote."""
         verb = f"xctrace {cmd[len(self.xctrace)]}"
         if not await asyncio.to_thread(xcode_available):
             # A profile resumed at start-up, recorded before Xcode went, is
@@ -711,7 +771,7 @@ class ProfileManager:
             raise
         if proc.returncode != 0:
             raise ProfileError(f"{verb} failed: {err.decode(errors='replace').strip()}"
-                               f" (exit {proc.returncode})", 500)
+                               f" (exit {proc.returncode})", refused_status)
         return out.decode(errors="replace")
 
     async def summarize(self, profile: Profile) -> dict:
@@ -732,6 +792,8 @@ class ProfileManager:
             return summary
         summary.update({k: toc[k] for k in ("template", "end_reason", "duration_s",
                                              "device", "process")})
+        if profile.window_s is not None:
+            summary["window"] = window_summary(profile.window_s, toc.get("duration_s"))
         process = (toc.get("process") or {}).get("name")
         readers = {
             "potential-hangs": ("hangs", xt.parse_hangs),
@@ -929,6 +991,71 @@ class ProfileManager:
         return {"evicted": evicted, "used_bytes": used, "budget_bytes": limit}
 
     # -- files -----------------------------------------------------------------
+
+    async def query(self, profile: Profile, *, what: str, max_chars: int,
+                    track_type: str | None = None, max_depth: int | None = None,
+                    min_weight_percent: float | None = None,
+                    **show: Unpack[xt.ShowArgs]) -> dict:
+        """Ask xctrace about a finished iOS profile's own trace (#616): its
+        table of contents, the tracks of one dynamic type, or one detail.
+        The answer is capped at `max_chars`, and says how much was left out."""
+        if self._profiles.get(profile.id) is not profile:
+            raise ProfileError(f"{profile.id} was removed to make room", 404)
+        if profile.android:
+            raise ProfileError(
+                f"{profile.id} is an Android profile: its perfetto trace is read with "
+                "trace_processor or ui.perfetto.dev, not xctrace. download_profile fetches it.",
+                422)
+        if profile.state != "finished":
+            raise ProfileError(
+                f"{profile.id} is {profile.state}: its trace can be queried once finished", 409)
+        if not profile.trace.is_dir() or profile.trace.is_symlink():
+            raise ProfileError(f"{profile.id} has no trace bundle to query", 404)
+        if what == "toc":
+            cmd = xt.toc_command(self.xctrace, profile.trace)
+        elif what == "tracks":
+            cmd = xt.tracks_command(self.xctrace, profile.trace, track_type or "")
+        else:
+            cmd = xt.show_command(self.xctrace, profile.trace, **show)
+        profile.readers += 1
+        try:
+            out = await self._run_xctrace(cmd, refused_status=422)
+        except TimeoutError as e:
+            # A bare TimeoutError reached the route as a 500 with no words
+            # (review). The likeliest cause is a whole call tree, and the
+            # same question asked again times out again, so say how to narrow.
+            raise ProfileError(f"{_why(e)}. {NARROW_SLOW}", 504) from e
+        finally:
+            profile.readers -= 1
+        dropped, ignored = 0, []
+        if what == "show" and show.get("detail") == "calltree":
+            # Off the event loop: a whole call tree is ~1.8 MB, 17,000 rows.
+            out, dropped, ignored = await asyncio.to_thread(
+                xt.cut_calltree, out, max_depth=max_depth,
+                min_weight_percent=min_weight_percent)
+        text, truncated = xt.cap(out, max_chars)
+        answer = {"profile_id": profile.id, "what": what, "output": text,
+                  "chars": len(text), "total_chars": len(out), "truncated": truncated}
+        notes = []
+        if dropped:
+            # Rows dropped by a cut are not a truncation: total_chars counts
+            # what was left, so say so whether or not the cap cut too.
+            answer["rows_dropped"] = dropped
+            applied = [name for name, value in (("max_depth", max_depth),
+                                                ("min_weight_percent", min_weight_percent))
+                       if value is not None and name not in ignored]
+            notes.append(f"{dropped:,} call tree rows were left out by {' and '.join(applied)}; "
+                         "total_chars counts what was left.")
+        if ignored:
+            answer["ignored"] = ignored
+            notes.append(f"{' and '.join(ignored)} could not be applied: this call tree has "
+                         "no column for it (tree level for max_depth, Weight or Duration for "
+                         "min_weight_percent).")
+        if truncated:
+            notes.append(f"Cut at {len(text):,} of {len(out):,} characters. {NARROW}")
+        if notes:
+            answer["note"] = " ".join(notes)
+        return answer
 
     async def zip_trace(self, profile: Profile) -> Path:
         """A temporary zip of the trace bundle; the caller removes it."""

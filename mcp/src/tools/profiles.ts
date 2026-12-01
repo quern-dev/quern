@@ -40,12 +40,15 @@ preset: hangs (default; main-thread hangs, each with what the thread was doing: 
 
 **Android:** perfetto records the whole device and the app is NOT relaunched -- drive it as it is. presets: hangs (default; input the app left unanswered, frames, CPU, slowest slices), frames (with why each late frame was late, Android 12+), cpu. The deep summary needs trace_processor, which quern downloads on first use (pinned, checksum-verified, ~15 MB) while the first profile records; the answer's trace_processor field and notes say whether it is installed, downloading, failed or turned off, and without it the summary is what the device reported (gfxinfo frames, InputDispatcher hangs when logcat is captured, CPU from /proc).
 
+**Waiting for something rare (iOS):** set window_s (5 to 60) and a long time_limit_s (up to 1800): only the end of the recording is kept, so stop_profile as soon as the problem shows. The summary's window says how much was kept.
+
 One profile per device at a time; the device must be reserved by this session when the server is shared. Kept profiles share a disk budget (config.json profiles.max_mb, default 2048); starting one may remove the oldest finished ones, and the answer says which.`,
     inputSchema: strictParams({
       bundle_id: z.string().min(1).describe("Bundle id (iOS) or package (Android) of the app to record. On iOS xctrace launches it; on Android it is not launched -- it must be running, or be launched during the profile, for the trace to hold its work"),
       udid: z.string().optional().describe("Target device UDID (defaults to the active device)"),
       preset: z.enum(["hangs", "cpu", "hitches", "launch", "frames"]).optional().describe("What to record (default hangs). hitches and launch are iOS only, frames Android only"),
-      time_limit_s: z.number().int().min(1).max(300).optional().describe("Stop by itself after this many seconds (default 30)"),
+      time_limit_s: z.number().int().min(1).max(1800).optional().describe("Stop by itself after this many seconds (default 30; up to 300, or 1800 with window_s)"),
+      window_s: z.number().int().min(5).max(60).optional().describe("iOS only. A flight recorder: keep only the last window_s to 2 x window_s seconds before the stop, so the profile can run up to 30 minutes waiting for a rare hang, and stop_profile right after it. Times in the summary then count from the start of what was kept. Must be shorter than time_limit_s; not with the launch preset, whose launch falls before what is kept"),
     }),
   }, async (args) => {
     try {
@@ -83,6 +86,48 @@ summary.hangs lists main-thread hangs: start_s (seconds into the recording), dur
     try {
       const path = profile_id ? `/api/v1/profiles/${checkId(profile_id)}` : "/api/v1/profiles";
       return answer(await apiRequest("GET", path));
+    } catch (e) {
+      return failure(e);
+    }
+  });
+
+  server.registerTool("query_profile", {
+    description: `Ask xctrace about a finished iOS profile's trace where it is kept, on the server, without downloading it: xctrace's own toc, list tracks and show. Start with what="toc" (the default): it lists the trace's tracks, and the details each offers as [calltree], [summary] or [list] with their names. Then what="show" with that track and exactly one detail name. A track inside a process or thread comes from what="tracks" with a dynamic type toc lists, such as "Process/Thread".
+
+A whole call tree is large: one 5 s simulator recording's was 1.8 MB, 17,000 rows, of which 84 carried 5% of the weight or more. Narrow it before reading: min_weight_percent (5 keeps the heavy rows), max_depth, a time window (time_start_s, duration_s; for a hang in get_profile's summary, time_start_s is its start_s and duration_s is its duration_ms / 1000), or functions such as hide-system-libraries or invert-calltree. Rows are marked with the heaviest stack and carry node ids that focus and xctrace's functions take. The answer is cut at max_chars (default 20,000) and says so in truncated and note. A summary prints as text, a call tree or list as markdown.
+
+When xctrace refuses (a track or detail that is not there), the error is xctrace's own words, which name what is there. iOS only: an Android profile is a perfetto trace, for download_profile and ui.perfetto.dev. A client key queries only its own profiles.`,
+    inputSchema: strictParams({
+      profile_id: z.string().describe("The profile's id, from start_profile or get_profile"),
+      what: z.enum(["toc", "tracks", "show"]).optional().describe("toc (default): tracks and their details. tracks: the tracks of one dynamic type. show: one detail"),
+      type: z.string().optional().describe('For what="tracks": a dynamic track shape from toc, e.g. "Process/Thread"'),
+      track: z.string().optional().describe('For what="show": a track path from toc or tracks, e.g. "Time Profiler" or "Hangs"'),
+      calltree: z.string().optional().describe('For what="show": a [calltree] detail name, e.g. "Profile"'),
+      summary: z.string().optional().describe('For what="show": a [summary] detail name, e.g. "Summary: Hangs"'),
+      list: z.string().optional().describe('For what="show": a [list] detail name, e.g. "Hangs"'),
+      time_start_s: z.number().min(0).optional().describe("Show only from this many seconds into the recording"),
+      duration_s: z.number().positive().optional().describe("Show only this many seconds, from time_start_s (or the start)"),
+      functions: z.array(z.string()).max(16).optional().describe("xctrace call tree functions, in order: hide-system-libraries, invert-calltree, flatten-recursion, separate-by-thread, and the rest xctrace lists"),
+      filters: z.array(z.string()).max(16).optional().describe('Keep rows whose column holds a value: "Column=value"'),
+      minimum_values: z.array(z.string()).max(16).optional().describe('Summary or list rows at least this: "Duration=100ms"'),
+      sort: z.string().optional().describe("Order rows by this column's title, largest first"),
+      ascending: z.boolean().optional().describe("With sort: smallest first"),
+      focus: z.string().optional().describe("A summary row's node id: follow its focus action to the detail behind it"),
+      title: z.string().optional().describe("With focus: which focus action, when a row has several"),
+      max_depth: z.number().int().min(1).optional().describe("A call tree: leave out rows deeper than this"),
+      min_weight_percent: z.number().positive().max(100).optional().describe("A call tree: leave out rows lighter than this percentage of the tree shown -- a thread's own tree when track is a thread (e.g. 5)"),
+      max_chars: z.number().int().min(500).max(200000).optional().describe("Cut the answer here (default 20000)"),
+    }),
+  }, async ({ profile_id, ...question }) => {
+    try {
+      const id = checkId(profile_id);
+      const result = await apiRequest("GET", `/api/v1/profiles/${id}/query`, question, undefined,
+        150_000) as { output: string } & Record<string, unknown>;
+      const { output, ...meta } = result;
+      return { content: [
+        { type: "text" as const, text: JSON.stringify(meta, null, 2) },
+        { type: "text" as const, text: output },
+      ] };
     } catch (e) {
       return failure(e);
     }
