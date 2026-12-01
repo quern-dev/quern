@@ -170,6 +170,16 @@ class TestTheManager:
         assert e.value.status == 502 and m.list() == [] and SIM not in m._active
         assert not any((state / "profiles").glob("prof_*"))
 
+    async def test_options_that_take_too_long_refuse_the_start_too(self, state, memory_mode,
+                                                                   monkeypatch):
+        # A timeout is not a ProfileError: uncaught, it was a bare 500 (review).
+        monkeypatch.setattr(manager_mod, "EXPORT_TIMEOUT_S", 0.001)
+        m = _manager()
+        with pytest.raises(ProfileError, match="did not answer within") as e:
+            await _start(m, preset="memory", limit=60)
+        assert e.value.status == 502 and m.list() == [] and SIM not in m._active
+        assert not any((state / "profiles").glob("prof_*"))
+
     async def test_one_detail_that_fails_leaves_the_other(self, state, memory_mode):
         memory_mode("detail-fail=Leaks")
         done = await _finished((await _start(_manager(), preset="memory", limit=60))[0])

@@ -523,8 +523,9 @@ class ProfileManager:
             text = xt.patch_options(shown, preset.options)
         except asyncio.CancelledError:
             raise
-        except (ProfileError, ValueError) as e:
-            # Recording without them is not offered instead: the template as
+        except (ProfileError, ValueError, TimeoutError) as e:
+            # TimeoutError: _run_xctrace's wait gave up. Recording without
+            # them is not offered instead: the template as
             # shipped wrote 1.2 GB a minute (measured).
             raise ProfileError(f"the {profile.preset} preset's recording options could not be "
                                f"set: {_why(e)}", 502) from e
