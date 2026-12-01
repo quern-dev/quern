@@ -2032,9 +2032,10 @@ class DeviceInfo(BaseModel):
     tunnel: str = ""
     #: The route quern reaches a physical iPhone by, in the order it uses
     #: them (#826): "tunneld" (quern's own, over USB), "native" (the tunnel
-    #: macOS keeps to a phone on Wi-Fi, #781), "none" (tunneld answered and
-    #: has no tunnel to it, and no native one is held: one opens on first
-    #: use), or "unknown" (tunneld could not be asked, so this says nothing).
+    #: macOS keeps to a phone on Wi-Fi, #781), "none" (no tunnel to it is
+    #: known -- tunneld answered with none, or is not running -- and no native
+    #: one is held: one opens on first use), or "unknown" (tunneld could not
+    #: be asked for another reason, so this says nothing).
     #: `via_note` says why for the last two. Empty for every other device.
     via: str = ""
     via_note: str = ""
