@@ -18,8 +18,10 @@ come from, wherever a backend can tell, and nothing where it cannot:
   activity, com.google.android.packageinstaller on Android 9 (measured on a
   moto x4) and the permission controller after it, and the framework's own
   dialogs ("isn't responding") are package `android`.
-- **Anything else** (an iPhone's tree push, WDA, idb) says nothing: unmeasured,
-  and a guess at whose an element is would be a guess at the answer.
+- **Anything else** (an iPhone's tree push, WDA, idb): only the keyboard, by
+  its keys, which carry the same identifiers there (measured on an iPhone 11's
+  tree push). Nothing else is told: unmeasured, and a guess at whose an
+  element is would be a guess at the answer.
 """
 
 from __future__ import annotations
@@ -39,6 +41,14 @@ SYSTEM = "system"
 KEY_IDENTIFIERS = frozenset({"shift", "delete", "space", "more", "emoji", "dictation"})
 #: How far above the keyboard its predictive bar reaches, in points.
 PREDICTIVE_BAR_PT = 50.0
+#: How far above the screen's bottom the keyboard's lowest keys may end, in
+#: points: measured on an iOS 27.2 simulator, its space bar ends 61 pt above
+#: it, over the home indicator. Keys ending higher are the app's: two toolbar
+#: buttons named `more` and `delete` are not a keyboard (CodeRabbit on #831).
+KEYS_REACH_PT = 100.0
+#: Where the elements an app's web page added to the read come from: they are
+#: the app's, even merged into a read SpringBoard answered (CodeRabbit on #831).
+WEB_SOURCES = frozenset({"web-inspector", "web-probe"})
 #: What the keyboard says the first time it comes up on a new simulator, in
 #: place of its keys -- in the app's own tree, with no key to find it by.
 #: Measured on an iOS 27.2 simulator over Settings' search, with a Continue
@@ -107,7 +117,8 @@ def keyboard_region(elements: list[UIElement], screen: Box) -> Box | None:
     is found by its text, and reaches from that text to the screen's bottom.
     Otherwise found by its keys:
     the smallest full-width element holding two of them that reaches the
-    screen's bottom, else the rows above the lowest key.
+    screen's bottom, else -- when the keys themselves reach near the bottom,
+    as the keyboard's do -- the rows above the lowest key.
     """
     sheet = [b for e in elements if e.label.strip() in KEYBOARD_SHEET_TEXTS
              and (b := box(e)) is not None]
@@ -131,6 +142,8 @@ def keyboard_region(elements: list[UIElement], screen: Box) -> Box | None:
         holders.append(b)
     if holders:
         top = min(holders, key=lambda b: (b[3] - b[1]))[1]
+    elif max(k[3] for k in keys) < screen[3] - KEYS_REACH_PT:
+        return None     # with no keyboard around them, keys that end high are the app's
     else:
         row = max(k[3] - k[1] for k in keys)
         top = min(k[1] for k in keys) - 3 * row
@@ -179,7 +192,9 @@ def origins(elements: list[UIElement], platform: str,
         return found
     front = front_process(elements)
     if front and front["springboard"]:
-        return {i: SYSTEM for i, el in enumerate(elements) if el.type != "Application"}
+        return {i: SYSTEM for i, el in enumerate(elements)
+                if el.type != "Application"
+                and (el.extra_attrs or {}).get("source") not in WEB_SOURCES}
     screen = screen_of(elements)
     region = keyboard_region(elements, screen) if screen else None
     if region is not None:

@@ -171,6 +171,24 @@ class TestIOSSimulator:
             "Continue"}
         assert check(els, "ios")["small_target_count"] == 1     # close, not Continue
 
+    def test_toolbar_buttons_named_like_keys_are_the_apps(self):
+        """Two 44 pt buttons at the top named `more` and `delete` (CodeRabbit
+        on #831): no keyboard ends there, so nothing is the keyboard's."""
+        els = [root(label="Notes", springboard=False, bundle="com.apple.mobilenotes"),
+               ios("Button", "More", 300, 100, 44, 44, identifier="more"),
+               ios("Button", "Delete", 350, 100, 44, 44, identifier="delete"),
+               ios("Button", "Done", 20, 400, 80, 44)]
+        assert system_ui.origins(els, "ios") == {}
+
+    def test_an_apps_web_elements_stay_the_apps_under_springboard(self):
+        """Kept from get_web_content and merged into a read SpringBoard
+        answered, once a prompt came up over the page (CodeRabbit on #831)."""
+        web = ios("Link", "Sign in", 20, 120, 100, 30,
+                  extra_attrs={"source": "web-inspector"})
+        els = location_alert() + [web]
+        found = system_ui.origins(els, "ios")
+        assert len(els) - 1 not in found and set(found) == {1, 2, 3, 4, 5}
+
     def test_an_app_alone_says_nothing(self):
         els = [root(label="Maps", springboard=False, bundle="com.apple.Maps"),
                ios("Button", "Directions", 20, 700, 120, 44)]

@@ -16,6 +16,6 @@ What each device can tell:
 
 - **iOS simulator:** the keyboard, by its keys (`shift`, `delete`, `space`...) and its first-use "Speed up your typing" sheet (English only), and SpringBoard, by the process the read came from. A permission alert is SpringBoard's: while one is up, the read holds the alert alone and nothing of the app.
 - **Android:** by each element's package. The keyboard is the phone's default input method, or any package naming `inputmethod`. The system bars are `com.android.systemui`. A permission prompt comes from the package installer or the permission controller, and the system's own dialogs ("isn't responding") from `android`.
-- **A physical iPhone, or a read through WebDriverAgent:** nothing is marked yet. A missing `from` there doesn't mean the element is the app's.
+- **A physical iPhone, or a read through WebDriverAgent:** only the keyboard can be marked, by its keys or its first-use sheet. Nothing else is, so a missing `from` there doesn't mean the element is the app's.
 
 The accessibility check (`quern://guide/ui/accessibility`) leaves out the same elements, so a system alert's buttons or the keyboard's keys aren't reported as the app's accessibility problems.
