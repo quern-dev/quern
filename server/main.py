@@ -1149,24 +1149,33 @@ def _json_safe(value):
 HIDDEN_ENV_VALUE = "[hidden]"
 
 
+def _hide_env_in(value):
+    """`value` with every environment value in it hidden, at any depth: a
+    body is an object, or a list of them, or anything a caller sent."""
+    if isinstance(value, dict):
+        return {k: (_hidden(v) if k == "env" else _hide_env_in(v)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_hide_env_in(v) for v in value]
+    return value
+
+
+def _hidden(env):
+    return dict.fromkeys(env, HIDDEN_ENV_VALUE) if isinstance(env, dict) else HIDDEN_ENV_VALUE
+
+
 def _hide_env(error: dict) -> dict:
     """One validation error, with no environment value in it: the rejected
-    `env` itself, a value under it, or `env` inside a whole body a model-level
-    check rejected (whose `input` is the body)."""
-    loc = tuple(error.get("loc") or ())
+    `env` itself, a value under it, or `env` anywhere inside a whole body a
+    check rejected (whose `input` is the body, an object or a list)."""
     if "input" not in error:
         return error
+    loc = tuple(error.get("loc") or ())
     value = error["input"]
     if "env" in loc:
         depth = len(loc) - loc.index("env") - 1      # 0: the mapping, 1: one value
-        if depth == 0 and isinstance(value, dict):
-            value = dict.fromkeys(value, HIDDEN_ENV_VALUE)
-        else:
-            value = HIDDEN_ENV_VALUE
-    elif isinstance(value, dict) and isinstance(value.get("env"), dict):
-        value = {**value, "env": dict.fromkeys(value["env"], HIDDEN_ENV_VALUE)}
-    elif isinstance(value, dict) and "env" in value:
-        value = {**value, "env": HIDDEN_ENV_VALUE}
+        value = _hidden(value) if depth == 0 else HIDDEN_ENV_VALUE
+    else:
+        value = _hide_env_in(value)
     return {**error, "input": value}
 
 
