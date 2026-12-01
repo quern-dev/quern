@@ -122,7 +122,7 @@ async def start_profile(request: Request, body: StartProfileRequest) -> dict:
         profile, room = await manager.start(
             udid=udid, platform=platform, device=device, bundle_id=body.bundle_id,
             preset=body.preset, time_limit_s=body.time_limit_s, principal=caller.principal,
-            warm_up=warm_up)
+            window_s=body.window_s, warm_up=warm_up)
     except ProfileError as e:
         raise _error(e) from e
     view = await asyncio.to_thread(profile.view)
@@ -149,6 +149,9 @@ async def start_profile(request: Request, body: StartProfileRequest) -> dict:
         notes.append(note)
     answer = {**view, "purpose": purpose,
               "stops_at": f"after {body.time_limit_s}s, or on stop_profile",
+              **({"keeps": f"the last {body.window_s} to {2 * body.window_s} s before it "
+                           "stops; times in the summary count from the start of that"}
+                 if body.window_s is not None else {}),
               "notes": [n for n in notes if n]}
     if tp is not None:
         answer["trace_processor"] = tp

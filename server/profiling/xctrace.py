@@ -80,10 +80,14 @@ TABLES = ("potential-hangs", "hitches", "time-profile", "life-cycle-period")
 
 
 def record_command(xctrace: tuple[str, ...], device: str, preset: Preset, time_limit_s: int,
-                   output: Path, bundle_id: str) -> list[str]:
+                   output: Path, bundle_id: str, window_s: int | None = None) -> list[str]:
     cmd = [*xctrace, "record", "--device", device, "--template", preset.template]
     for instrument in preset.instruments:
         cmd += ["--instrument", instrument]
+    if window_s is not None:
+        # A flight recorder (#616): xctrace keeps only the end of the
+        # recording, and the trace stays small however long it runs.
+        cmd += ["--window", f"{window_s}s"]
     return cmd + ["--time-limit", f"{time_limit_s}s", "--no-prompt", "--output", str(output),
                   "--launch", "--", bundle_id]
 

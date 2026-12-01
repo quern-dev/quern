@@ -2199,7 +2199,18 @@ class StartProfileRequest(BaseModel):
     udid: str | None = None
     #: hitches and launch are iOS's (Instruments templates), frames Android's.
     preset: Literal["hangs", "cpu", "hitches", "launch", "frames"] = "hangs"
-    time_limit_s: int = Field(default=30, ge=1, le=300)
+    #: Up to 300 s, or 1800 with window_s: a windowed trace stays small.
+    time_limit_s: int = Field(default=30, ge=1, le=1800)
+    #: iOS only (#616): keep just the last window_s to 2 x window_s seconds
+    #: before the stop, as a flight recorder (`xctrace record --window`).
+    window_s: int | None = Field(default=None, ge=5, le=60)
+
+    @model_validator(mode="after")
+    def _long_needs_window(self) -> StartProfileRequest:
+        if self.window_s is None and self.time_limit_s > 300:
+            raise ValueError("time_limit_s above 300 needs window_s (5 to 60), which keeps "
+                             "only the end of the recording")
+        return self
 
 
 class QueryProfileRequest(BaseModel):

@@ -14,7 +14,9 @@ exit-early, error-stays (reports a failure and keeps running), stubborn
 (ignores SIGINT and never saves), crash (dies mid-recording, never saving),
 toc=<name> (which TOC fixture), fail=<schema>, empty=<schema> (the export
 prints no table), sim-launch (the simulator's empty launch table),
-hangs=<name> (which potential-hangs fixture).
+hangs=<name> (which potential-hangs fixture). Its arguments go to
+<bundle's parent>/record-argv, one per line. With --window, a recording the
+time limit ends exits 54 after saving, as real xctrace does (measured).
 
 triage prints triage=<name>'s .out (real `triage --style hangs` output, but
 sim-busy- and sim-mixed-triage, which are sim-nosyscall- and sim-syscall-triage
@@ -45,6 +47,7 @@ def arg(name):
 
 def record():
     out = Path(arg("--output"))
+    (out.parent / "record-argv").write_text("\n".join(sys.argv[1:]) + "\n")
     limit = float(arg("--time-limit").rstrip("s")) * SCALE
     print(f"Starting recording with the {arg('--template')} template.", flush=True)
     if "offline" in MODE:
@@ -81,7 +84,7 @@ def record():
     print("Recording completed. Saving output file...", flush=True)
     time.sleep(SAVE_S)
     print(f"Output file saved as: {out}", flush=True)
-    return 0
+    return 54 if arg("--window") and not stopped else 0
 
 
 def export():

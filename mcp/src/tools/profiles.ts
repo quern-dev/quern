@@ -40,12 +40,15 @@ preset: hangs (default; main-thread hangs, each with what the thread was doing: 
 
 **Android:** perfetto records the whole device and the app is NOT relaunched -- drive it as it is. presets: hangs (default; input the app left unanswered, frames, CPU, slowest slices), frames (with why each late frame was late, Android 12+), cpu. The deep summary needs trace_processor, which quern downloads on first use (pinned, checksum-verified, ~15 MB) while the first profile records; the answer's trace_processor field and notes say whether it is installed, downloading, failed or turned off, and without it the summary is what the device reported (gfxinfo frames, InputDispatcher hangs when logcat is captured, CPU from /proc).
 
+**Waiting for something rare (iOS):** set window_s (5 to 60) and a long time_limit_s (up to 1800): only the end of the recording is kept, so stop_profile as soon as the problem shows. The summary's window says how much was kept.
+
 One profile per device at a time; the device must be reserved by this session when the server is shared. Kept profiles share a disk budget (config.json profiles.max_mb, default 2048); starting one may remove the oldest finished ones, and the answer says which.`,
     inputSchema: strictParams({
       bundle_id: z.string().min(1).describe("Bundle id (iOS) or package (Android) of the app to record. On iOS xctrace launches it; on Android it is not launched -- it must be running, or be launched during the profile, for the trace to hold its work"),
       udid: z.string().optional().describe("Target device UDID (defaults to the active device)"),
       preset: z.enum(["hangs", "cpu", "hitches", "launch", "frames"]).optional().describe("What to record (default hangs). hitches and launch are iOS only, frames Android only"),
-      time_limit_s: z.number().int().min(1).max(300).optional().describe("Stop by itself after this many seconds (default 30)"),
+      time_limit_s: z.number().int().min(1).max(1800).optional().describe("Stop by itself after this many seconds (default 30; up to 300, or 1800 with window_s)"),
+      window_s: z.number().int().min(5).max(60).optional().describe("iOS only. A flight recorder: keep only the last window_s to 2 x window_s seconds before the stop, so the profile can run up to 30 minutes waiting for a rare hang, and stop_profile right after it. Times in the summary then count from the start of what was kept. Must be shorter than time_limit_s; not with the launch preset, whose launch falls before what is kept"),
     }),
   }, async (args) => {
     try {
