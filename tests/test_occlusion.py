@@ -119,6 +119,59 @@ async def test_a_confirming_read_that_fails_leaves_it_unmarked():
     assert report["could_not_check"] == 1 and report["occluded"] == 0
 
 
+async def test_a_scoped_read_is_judged_against_the_whole_screen():
+    """With children_of the read holds only the subtree, and the field that
+    covers StandBy is outside it. Judged by that read, the hit's owner is the
+    row itself and StandBy reads clear (CodeRabbit on #834)."""
+    from tests.test_tap_covered_inside import STANDBY_ICON, STANDBY_TEXT
+    ctrl = _controller({STANDBY_POINT: FIELD_HIT})
+    scoped = _copy([STANDBY, STANDBY_TEXT, STANDBY_ICON])
+    report = await ctrl.mark_occlusion(SIM, scoped)
+    assert scoped[0].occluded is True
+    assert scoped[0].occluded_by["type"] == "SearchField"
+    assert report["occluded"] == 1
+
+
+async def test_a_hit_that_encloses_the_element_is_not_called_clear():
+    """A container answering at the point proves nothing either way, so the
+    element is unknown, not `occluded: false` (CodeRabbit on #834)."""
+    table = hit("", 0, 0, 402, 874, "Table")
+    ctrl = _controller({STANDBY_POINT: table, SIRI_POINT: SIRI_HIT})
+    tree = _copy(TREE)
+    report = await ctrl.mark_occlusion(SIM, tree)
+    assert _by_label(tree, "StandBy").occluded is None
+    # The field's tap point is StandBy's, so the table answers for it too.
+    assert _by_label(tree, "Search").occluded is None
+    assert _by_label(tree, "Siri").occluded is False
+    assert report["could_not_check"] == 2
+
+
+async def test_an_element_gone_from_the_read_after_is_not_called_clear():
+    """The read taken after the hit-tests no longer has StandBy, so it cannot
+    say whose the hit inside it is (CodeRabbit on #834)."""
+    now = [e for e in TREE if e is not STANDBY]
+    ctrl = _controller({STANDBY_POINT: FIELD_HIT, SIRI_POINT: SIRI_HIT}, current=now)
+    tree = _copy(TREE)
+    report = await ctrl.mark_occlusion(SIM, tree)
+    assert _by_label(tree, "StandBy").occluded is None
+    assert report["could_not_check"] == 1
+
+
+async def test_a_part_of_the_element_answering_is_clear():
+    """Clear is established, not assumed: the row's own text answering inside
+    it is placed in the row's subtree by the read."""
+    from tests.test_tap_covered_inside import STANDBY_ICON
+    detail = UIElement(type="StaticText", label="Off", depth=3,
+                       frame={"x": 180, "y": 810, "width": 100, "height": 22})
+    screen = [e for e in TREE if e is not SEARCH_FIELD]
+    screen.insert(screen.index(STANDBY_ICON) + 1, detail)
+    ctrl = _controller({STANDBY_POINT: hit("Off", 180, 810, 100, 22, "StaticText")},
+                       current=screen)
+    tree = _copy(screen)
+    await ctrl.mark_occlusion(SIM, tree)
+    assert _by_label(tree, "StandBy").occluded is False
+
+
 async def test_a_tap_point_outside_the_app_is_off_screen():
     below = UIElement(type="Button", label="Below", depth=2,
                       frame={"x": 16, "y": 900, "width": 370, "height": 52})

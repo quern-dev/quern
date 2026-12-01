@@ -910,13 +910,41 @@ def _hit_at(hit: dict | None, x: float, y: float) -> dict | None:
     return hit if hit and hit_contains(hit.get("frame"), x, y) else None
 
 
-def _set_occlusion(el: UIElement, covering: dict | None) -> None:
-    """Record what `_covering_element` said of `el` (#816)."""
-    if covering is None:
-        el.occluded, el.occluded_by = False, None
-    else:
-        el.occluded = True
-        el.occluded_by = {k: covering.get(k) for k in ("type", "label", "identifier")}
+def _occlusion_of(target: UIElement, hit: dict,
+                  tree: list[UIElement] | None) -> tuple[bool | None, dict | None]:
+    """Whether a tap at `target`'s point reaches it, as `get_ui_tree
+    occlusion=true` reports it (#816): (True, what covers it), (False, None)
+    when the hit is shown to be the target's, or (None, None) when nothing
+    says either way.
+
+    `_covering_element` answers None both for a hit that is the target and
+    for one it cannot judge, which is right for a tap -- a check that could
+    not run must not refuse one -- and wrong for a report, where None would
+    read as clear (CodeRabbit on #834). So clear is only what is established:
+    the hit is the target's own frame, or the target read a moment apart, or
+    sits inside it and `tree` places it in the target's own subtree. A hit
+    that encloses the target is a container and proves nothing, and one
+    inside it with no tree to place it, or a tree that cannot, is unknown.
+    """
+    covering = _covering_element(target, hit, tree=tree)
+    if covering is not None:
+        return True, {k: covering.get(k) for k in ("type", "label", "identifier")}
+    try:
+        frame = {k: float(hit["frame"][k]) for k in ("x", "y", "width", "height")}
+        tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
+    except (KeyError, TypeError, ValueError):
+        return None, None
+    inside, around = _contains(tframe, frame), _contains(frame, tframe)
+    if inside and around:
+        return False, None
+    if inside:
+        placed = _hit_is_the_targets(target, frame, tree, hit) if tree else None
+        return (False, None) if placed is True else (None, None)
+    if around:
+        return None, None
+    if _same_place(str(hit.get("AXLabel") or ""), frame, target.label, tframe):
+        return False, None
+    return None, None
 
 
 def _covering_element(target: UIElement, hit: dict | None, *,
@@ -2183,11 +2211,10 @@ class DeviceControllerUI:
         just made, and say what was checked (#816).
 
         Each element's tap point is hit-tested and the answer placed in the
-        read, by the rule `tap_element` refuses by. Where the read alone makes
-        an element occluded -- the hit sits inside it -- the read is confirmed
-        once, on a read taken after every hit-test, as `_obstruction` confirms
-        its own: one read for the batch, not one an element. An element the
-        check cannot tell about is left unset and counted, never called clear.
+        read, by the rule `tap_element` refuses by, judged against one read of
+        the whole screen taken after every hit-test (`_occlusion_of`). An
+        element the check cannot tell about is left unset and counted, never
+        called clear: clear is only a hit shown to be the element's.
 
         Only on an iOS simulator read through the accessibility tree, where
         `tap_element` checks its landings too; elsewhere nothing is set and the
@@ -2202,8 +2229,7 @@ class DeviceControllerUI:
                    if e.frame and e.type.lower() in _INTERACTIVE_TYPES]
         bounds = self._screen_bounds.get(udid)
         reader = self._ui_backend(udid)
-        hits: list[tuple[UIElement, dict | None]] = []
-        confirm: list[tuple[UIElement, dict]] = []
+        hits: list[tuple[UIElement, dict]] = []
         unknown = 0
         for el in targets:
             el.occluded = el.occluded_by = None
@@ -2223,28 +2249,23 @@ class DeviceControllerUI:
                 unknown += 1  # no answer, or none holding the point: cannot tell
                 continue
             hits.append((el, hit))
+        # Every hit is judged against one read of the whole screen taken
+        # after the hit-tests, never the read being marked: that read predates
+        # them, and with children_of it holds only the subtree, so an overlay
+        # outside it could not be seen and the row beneath would read clear
+        # (CodeRabbit on #834). Without that read, only what the frames alone
+        # say stands; whatever needed the tree is unknown.
+        current = await self._current_tree(udid) if hits else None
         for el, hit in hits:
             try:
-                covering = _covering_element(el, hit, tree=elements)
-                if covering is not None and _covering_element(el, hit) is None:
-                    confirm.append((el, hit))  # the read alone says so
-                    continue
+                state, by = _occlusion_of(el, hit, current)
             except Exception:
                 logger.debug("could not compare an occlusion hit", exc_info=True)
+                state, by = None, None
+            if state is None:
                 unknown += 1
                 continue
-            _set_occlusion(el, covering)
-        if confirm:
-            current = await self._current_tree(udid)
-            for el, hit in confirm:
-                if not current:
-                    unknown += 1
-                    continue
-                try:
-                    _set_occlusion(el, _covering_element(el, hit, tree=current))
-                except Exception:
-                    logger.debug("could not compare an occlusion hit", exc_info=True)
-                    unknown += 1
+            el.occluded, el.occluded_by = state, by
         checked = [e for e in targets if e.occluded is not None]
         return {"checked": len(checked),
                 "occluded": sum(1 for e in checked if e.occluded),
