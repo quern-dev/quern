@@ -2305,7 +2305,10 @@ class DeviceControllerUI:
         except Exception:
             logger.debug("could not check a visible wait's matches", exc_info=True)
             return matches[0]
-        return next((c for c in candidates if c.occluded is not True), candidates[0])
+        # A match with no frame is never visible, so it is never the one taken
+        # over a later one that is (CodeRabbit on #837).
+        return next((c for c in candidates if c.frame is not None and c.occluded is not True),
+                    candidates[0])
 
     def _remember_screen(self, udid: str, raw) -> None:
         """Keep the screen's size from a raw tree, for reads that filter it out."""
@@ -4691,6 +4694,10 @@ class DeviceControllerUI:
             if (condition == WaitCondition.VISIBLE and current_element is not None
                     and self._checks_landing(resolved)):
                 current_element = await self._first_reachable(resolved, matches)
+                # The hit-tests take time: measured again, so a check that ate
+                # the rest of the timeout does not buy another poll, and the
+                # answer's elapsed time includes it (CodeRabbit on #837).
+                elapsed = time.time() - start_time
             last_element = current_element
             # More than one: the first in tree order is the one judged, and
             # the answer says how many there were, as get_element_state's
