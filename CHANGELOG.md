@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **A call tree is cut to what's worth reading.** Measured on a 5 s simulator recording, the whole Time Profiler call tree was 1.86 MB in 17,226 rows, and 84 of them carried 5% of the weight or more. `min_weight_percent` and `max_depth` drop rows by xctrace's own weight and tree-level columns: 5% left 6 KB, depth 10 left 20 KB.
   - **Every answer is capped** at `max_chars` (20,000 by default), says when it was cut and by how much, and suggests how to narrow it. Rows a call tree cut left out are counted apart, in `rows_dropped`, and a cut the tree has no column for is listed in `ignored`. A query xctrace takes over 120 s to answer is a 504 that says how to narrow it.
   - **A refusal is xctrace's own words,** which name the tracks that do exist, and is the caller's error (422), not the server's. A profile that has not finished answers 409: query it again once it has. An Android profile, a perfetto trace, is pointed to `download_profile` (422).
+- **Simulator appearance and language for testing like a user's phone (#811).** `set_simulator_appearance` sets a booted iOS simulator's dark mode, Dynamic Type size (up to the largest accessibility size), Increase Contrast and Reduce Motion, and `set_locale` now works on simulators too. These are the setups that find layout bugs nothing else does. A test-persona project's best finding was an iPhone SE at the largest text size where an app couldn't send a message at all. Measured on iOS 18.6, 26.5 and 27.2 simulators:
+  - **Live:** dark mode, text size and Increase Contrast reach an app that's already running, with no relaunch.
+  - **After a relaunch:** Reduce Motion and the language reach apps launched after them, and the answer's `relaunch_needed` says so. Settings came back in German after a relaunch, with no reboot.
+  - **Undo:** every value lasts until the simulator is erased, and quern doesn't put it back on its own. Each answer's `changed` says what the value was before, and `default` restores a new simulator's.
+  - **Confirmed:** each value is read back after it's set, so the answer is what the simulator now says. A simulator that isn't booted is refused with a reason.
 
 ## [0.27.0] - 2026-11-29
 

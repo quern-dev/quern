@@ -3240,6 +3240,21 @@ class SetLocaleRequest(BaseModel):
     udid: str | None = None
 
 
+class SetSimulatorAppearanceRequest(BaseModel):
+    """Request body for POST /device/appearance (#811). Each field left out is
+    left as it is; "default" restores a stock simulator's value."""
+
+    appearance: Literal["light", "dark", "default"] | None = None
+    text_size: Literal[
+        "extra-small", "small", "medium", "large", "extra-large", "extra-extra-large",
+        "extra-extra-extra-large", "accessibility-medium", "accessibility-large",
+        "accessibility-extra-large", "accessibility-extra-extra-large",
+        "accessibility-extra-extra-extra-large", "default"] | None = None
+    increase_contrast: Literal["on", "off", "default"] | None = None
+    reduce_motion: Literal["on", "off", "default"] | None = None
+    udid: str | None = None
+
+
 class SetSimulatorSettingRequest(BaseModel):
     """Request body for POST /device/settings."""
 
