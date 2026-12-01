@@ -2112,6 +2112,18 @@ class DeviceControllerUI:
             tree = (cached[0] if cached and not pushed and not pushed_cache
                     and time.time() - cached[1] <= _TREE_FRESH_S else None)
             covering = _covering_element(target, hit, leaf=pushed, screen=screen, tree=tree)
+            # The cached read predates the hit-test, and nothing in it can
+            # show it is still the screen: a part of the target that has moved
+            # to where an overlay was, saying what the overlay said, matches
+            # the overlay in every field. So a refusal only the tree makes is
+            # confirmed on a read taken now, after the hit-test, and a read
+            # that cannot be had does not refuse (CodeRabbit on #824). Paid
+            # only on that path, which is rare.
+            if (covering is not None and tree is not None
+                    and _covering_element(target, hit, leaf=pushed, screen=screen) is None):
+                current = await self._current_tree(udid)
+                covering = (_covering_element(target, hit, leaf=pushed, tree=current)
+                            if current else None)
         except Exception:
             # A shape the comparison did not expect is a check that could not
             # run, and that must not refuse a tap any more than a failed ask.
@@ -2128,6 +2140,19 @@ class DeviceControllerUI:
                        "sheet or keyboard: scroll it into view (scroll_to_element) or "
                        "dismiss what is on top, then tap again."),
         }
+
+    async def _current_tree(self, udid: str) -> list[UIElement] | None:
+        """A read of the screen taken now, in tree order with depths, or None
+        when one cannot be had -- the read failed, or came from the phone's
+        push, which has no depths (#816)."""
+        try:
+            elements, _ = await self.get_ui_elements(udid, use_cache=False)
+        except Exception:
+            logger.debug("could not re-read the screen before refusing a tap", exc_info=True)
+            return None
+        if self._ui_cache_backend.get(udid) == self.coredevice_ax.TOOL_NAME:
+            return None
+        return elements or None
 
     def _remember_screen(self, udid: str, raw) -> None:
         """Keep the screen's size from a raw tree, for reads that filter it out."""

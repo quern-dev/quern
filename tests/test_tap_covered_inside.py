@@ -149,14 +149,52 @@ async def _tap(ctrl, **kwargs):
         return await ctrl.tap_element(skip_stability_check=True, **kwargs)
 
 
+def _reads(ctrl, current):
+    """The lookup reads the target; a read taken uncached is the screen now."""
+    async def read(udid=None, use_cache=True, **kwargs):
+        if use_cache:
+            return [STANDBY], SIM
+        if isinstance(current, Exception):
+            raise current
+        return current, SIM
+    ctrl.get_ui_elements = AsyncMock(side_effect=read)
+
+
 async def test_standby_under_the_search_field_is_not_tapped():
     ctrl, backend = _controller(cache=TREE)
+    _reads(ctrl, TREE)
     result = await _tap(ctrl, label="StandBy", element_type="Button")
 
     assert result["status"] == "obstructed", result
     assert result["reason"] == "covered"
     assert result["covered_by"]["type"] == "SearchField"
     backend.tap.assert_not_called()
+    # Confirmed on a read taken after the hit-test, not the cached one alone.
+    assert any(c.kwargs.get("use_cache") is False for c in ctrl.get_ui_elements.await_args_list)
+
+
+async def test_an_overlay_gone_since_the_cached_read_does_not_refuse():
+    """The cached read has the search field; since then it has gone and a part
+    of the row sits exactly where it was, saying what it said. Nothing in the
+    old read can tell them apart, so the read taken now decides (CodeRabbit
+    on #824)."""
+    lookalike = el("Search", 28, 808, 346, 28, "SearchField", 3)
+    now = [APP, LIST, STANDBY, STANDBY_TEXT, lookalike, NEXT_ROW]
+    ctrl, backend = _controller(cache=TREE)
+    _reads(ctrl, now)
+    result = await _tap(ctrl, label="StandBy", element_type="Button")
+
+    assert result["status"] == "ok", result
+    backend.tap.assert_awaited_once()
+
+
+async def test_a_read_that_cannot_be_had_does_not_refuse():
+    ctrl, backend = _controller(cache=TREE)
+    _reads(ctrl, RuntimeError("sim-bridge gone"))
+    result = await _tap(ctrl, label="StandBy", element_type="Button")
+
+    assert result["status"] == "ok", result
+    backend.tap.assert_awaited_once()
 
 
 async def test_a_stale_read_does_not_decide():
