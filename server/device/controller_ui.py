@@ -747,6 +747,15 @@ def _encloses(e: UIElement, frame: dict[str, float]) -> bool:
 _TREE_FRESH_S = 10.0
 
 
+def _at_frame(e: UIElement, frame: dict[str, float], slack: float = 0.5) -> bool:
+    """`e` sits at `frame`, to within `slack` points on each edge."""
+    try:
+        return all(abs(float(e.frame[k]) - frame[k]) <= slack
+                   for k in ("x", "y", "width", "height"))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
                         tree: list[UIElement]) -> bool | None:
     """Whether a hit inside the target's frame is the target or one of its
@@ -761,8 +770,10 @@ def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
     StandBy row (16,796 370x52), which took the tap while tap_element answered
     ok (#816). None when the tree cannot say: the target is not in it, it
     carries no depths, the owner holds the target too (a wrapper the same
-    size as it, which is a container and not something on top), or the owner
-    was placed by probing, which gives no depth.
+    size as it, which is a container and not something on top), the owner
+    was placed by probing, which gives no depth, or no element in the tree
+    sits at the hit's frame -- a refusal needs the hit itself in the tree, or
+    the tree is not the screen the hit came from.
     """
     index = next((i for i, e in enumerate(tree) if _same_element(e, target)), None)
     if index is None or tree[index].depth is None or not target.frame:
@@ -782,6 +793,12 @@ def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
         return True
     tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
     if owner.depth is None or _encloses(owner, tframe):
+        return None
+    if not _at_frame(owner, frame):
+        # The tree does not show the hit where the hit-test found it, so it
+        # is not the screen the hit came from: a part of the target that has
+        # moved since the read would be placed in an overlay that has since
+        # gone, and its tap refused (CodeRabbit on #824).
         return None
     return False
 

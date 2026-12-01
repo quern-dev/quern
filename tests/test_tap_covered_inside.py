@@ -177,3 +177,16 @@ async def test_the_phones_push_is_not_read_as_a_tree():
 
     assert result["status"] == "ok", result
     backend.tap.assert_awaited_once()
+
+
+def test_a_tree_that_does_not_hold_the_hit_does_not_refuse():
+    """The read predates the hit-test. If the overlay has gone and a part of
+    the target has moved, the hit is that part at its new frame, which the
+    old read would place inside the overlay that is no longer there. The
+    tree must hold the hit itself to refuse (CodeRabbit on #824)."""
+    moved_text = hit("StandBy", 64, 812, 90, 22, "StaticText")
+    assert _hit_is_the_targets(STANDBY, moved_text["frame"], TREE) is None
+    assert _covering_element(STANDBY, moved_text, tree=TREE) is None
+    # Within half a point it is still the overlay, and still covers.
+    assert _covering_element(STANDBY, hit("Search", 28.3, 808, 346, 28, "SearchField"),
+                             tree=TREE) is not None
