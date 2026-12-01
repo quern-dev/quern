@@ -2355,7 +2355,10 @@ class DeviceControllerUI:
         except Exception:
             logger.debug("could not check an ambiguous tap's matches", exc_info=True)
             return matches, [], None
-        reachable = [i for i, c in enumerate(copies) if c.occluded is not True]
+        # A match with no frame has no point to tap, so it is never the one
+        # left (as a visible wait skips one, CodeRabbit on #837).
+        reachable = [i for i, c in enumerate(copies)
+                     if c.frame is not None and c.occluded is not True]
         if len(reachable) != 1:
             return matches, [], copies
         return ([matches[reachable[0]]],

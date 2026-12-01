@@ -146,3 +146,13 @@ async def test_a_label_many_rows_share_is_not_checked():
     result = await _tap(ctrl, label="Detail")
     assert result["status"] == "ambiguous"
     assert backend.describe_point.await_count == 0
+
+
+async def test_a_match_with_no_frame_is_never_the_one_left():
+    """Covered row, plus a frameless copy: the frameless one has no point to
+    tap, so nothing is left and the tap stays ambiguous."""
+    frameless = ROOT.model_copy(update={"frame": None, "identifier": "frameless"})
+    ctrl, backend = _controller({ROOT_POINT: OVERLAY}, screen=(ROOT, frameless))
+    result = await _tap(ctrl, label="Accessibility")
+    assert result["status"] == "ambiguous"
+    backend.tap.assert_not_called()
