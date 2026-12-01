@@ -1024,8 +1024,10 @@ def leak_stacks(leaks: dict[str, str], stacks: dict[str, list[tuple[str, str | N
         if frames is None:
             unmatched += 1
             continue
-        start = next((i for i, (_n, b) in enumerate(frames) if app_binary and b == app_binary),
-                     None)
+        # A Debug build since Xcode 16 keeps the app's code in
+        # <App>.debug.dylib (ENABLE_DEBUG_DYLIB), as the hang stacks allow too.
+        start = next((i for i, (_n, b) in enumerate(frames)
+                      if app_binary and b in (app_binary, f"{app_binary}.debug.dylib")), None)
         shown = tuple(frames[start or 0:][:LEAK_STACK_FRAMES])
         by_type.setdefault(kind, Counter())[(start is not None, shown)] += 1
     types = []

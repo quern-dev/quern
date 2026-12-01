@@ -14,6 +14,8 @@ given to every address the Leaks fixture lists but two.
 
 import asyncio
 import json
+import os
+import signal
 from pathlib import Path
 
 import pytest
@@ -121,6 +123,14 @@ class TestWhatIsShown:
         assert node["stacks"][0]["count"] == 6
         assert (result["leaks"], result["matched"], result["unmatched"]) == (12, 11, 1)
 
+    def test_a_debug_dylib_is_the_apps_own(self):
+        # Xcode 16+ Debug builds keep the app's code in <App>.debug.dylib
+        # beside a stub executable (review on #840).
+        stacks = {"0xa": [("swift_slowAlloc", "libswiftCore.dylib"),
+                          ("Node.init()", "App.debug.dylib"), ("main", "App")]}
+        (stack,) = xt.leak_stacks({"0xa": "Node"}, stacks, "App")["types"][0]["stacks"]
+        assert stack["in_app"] is True and stack["frames"][0]["function"] == "Node.init()"
+
     def test_a_stack_is_cut_to_its_frames(self):
         frames = [(f"f{i}", "App") for i in range(40)]
         (stack,) = xt.leak_stacks({"0xa": "Node"}, {"0xa": frames}, "App")["types"][0]["stacks"]
@@ -191,6 +201,7 @@ class TestTheQuery:
         ("detail-fail=Allocations List", "is damaged"),
         ("detail-empty=Allocations List", "returned no detail"),
         ("detail-cut=Allocations List", "not XML"),
+        ("detail-bad=Allocations List", "not XML"),         # mid-stream, not at close
         ("detail-fail=Leaks", "Leaks detail could not be read"),
         ("detail-empty=Leaks", "Leaks detail could not be read"),
     ])
@@ -219,6 +230,16 @@ class TestTheQuery:
             await m.query(done, what="leak_stacks", max_chars=20_000)
         assert e.value.status == 504 and asyncio.get_running_loop().time() - started < 10
         assert not (done.dir / manager_mod.LEAK_STACKS_FILE).exists() and done.readers == 0
+        pid = int((done.dir / "export-pid").read_text())
+        for _ in range(50):              # ended, not left sleeping (review on #840)
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            os.kill(pid, signal.SIGKILL)
+            pytest.fail("the export was left running")
 
     async def test_no_leaks_reads_no_allocations(self, state, memory_mode, monkeypatch):
         m = _manager()
