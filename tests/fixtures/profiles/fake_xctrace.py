@@ -12,7 +12,8 @@ record runs for --time-limit seconds scaled by FAKE_XCTRACE_SCALE, and saves
 for FAKE_XCTRACE_SAVE_S. FAKE_XCTRACE_MODE picks the behaviour: ok, offline,
 exit-early, error-stays (reports a failure and keeps running), stubborn
 (ignores SIGINT and never saves), crash (dies mid-recording, never saving),
-app-exits (the app exits mid-recording, and xctrace says so and saves),
+app-exits (the app exits mid-recording, and xctrace says so and, after
+FAKE_XCTRACE_EXIT_GAP_S, saves),
 toc=<name> (which TOC fixture), fail=<schema>, empty=<schema> (the export
 prints no table), sim-launch (the simulator's empty launch table),
 hangs=<name> (which potential-hangs fixture). Its arguments go to
@@ -97,6 +98,8 @@ def record():
             break
     if exited:
         print("Target app exited, ending recording...", flush=True)
+        # Seconds on an iPhone before xctrace says it is saving.
+        time.sleep(float(os.environ.get("FAKE_XCTRACE_EXIT_GAP_S", "0")))
     elif stopped:
         print("Stopping recording...", flush=True)
     else:

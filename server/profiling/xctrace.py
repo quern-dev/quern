@@ -39,11 +39,14 @@ FAILURE_MARKERS = (
 #: a trace is whole. Measured on Xcode 27.2: a time limit prints "Reached
 #: specified time limit", a ^C "Stopping recording..." -- seconds before
 #: "Saving output file" on an iPhone.
-SAVING_MARKERS = ("Reached specified time limit", "Stopping recording", "Saving output file")
-SAVED_MARKER = "Output file saved as"
 #: The app ended the recording by exiting, crashed or not: "Target app
-#: exited, ending recording..." (measured, Xcode 27.2, an iPhone 11).
+#: exited, ending recording..." (measured, Xcode 27.2, an iPhone 11). It
+#: is a saving marker too: from it on, a stop must signal nothing, or its
+#: SIGINT lands in the save and its "stopped" hides why it ended (review).
 APP_EXITED_MARKER = "Target app exited"
+SAVING_MARKERS = ("Reached specified time limit", "Stopping recording", APP_EXITED_MARKER,
+                  "Saving output file")
+SAVED_MARKER = "Output file saved as"
 
 #: How a launch path tells an app's own code from the system's: an app's
 #: binary sits in its container on both platforms -- `.../data/Containers/...`
