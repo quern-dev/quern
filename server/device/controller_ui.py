@@ -4433,6 +4433,7 @@ class DeviceControllerUI:
         start_time = time.time()
         polls = 0
         last_element: UIElement | None = None
+        last_count = 0
         # Any poll, not only the last: an element seen and then gone was not
         # a lookup that missed, and gets no web-content hint.
         ever_found = False
@@ -4546,6 +4547,11 @@ class DeviceControllerUI:
             # Get first match (or None if no matches)
             current_element = matches[0] if matches else None
             last_element = current_element
+            # More than one: the first in tree order is the one judged, and
+            # the answer says how many there were, as get_element_state's
+            # does -- a wait matched on a copy behind an overlay read as the
+            # one in front (#816).
+            last_count = len(matches)
             ever_found = ever_found or current_element is not None
 
             # Check condition
@@ -4556,6 +4562,8 @@ class DeviceControllerUI:
                     "polls": polls,
                     "element": current_element.model_dump() if current_element else None,
                 }
+                if current_element is not None and last_count > 1:
+                    result["match_count"] = last_count
                 if current_element is not None:
                     _note_equivalence(result, element_type, current_element)
                     _note_merged_label(result, label, current_element, pushed)
@@ -4599,6 +4607,8 @@ class DeviceControllerUI:
                     "last_state": last_element.model_dump() if last_element else None,
                     "screen_context": screen_context,
                 }
+                if last_element is not None and last_count > 1:
+                    result["match_count"] = last_count
                 if hint:
                     result["web_content_hint"] = hint
                 if note := self.read_note():
