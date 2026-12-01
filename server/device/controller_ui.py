@@ -922,7 +922,7 @@ def _occlusion_of(target: UIElement, hit: dict,
     not run must not refuse one -- and wrong for a report, where None would
     read as clear (CodeRabbit on #834). So clear is only what is established:
     the hit is the target's own frame, or the target read a moment apart, or
-    sits inside it and `tree` places it in the target's own subtree. A hit
+    sits inside it and is in `tree`, in the target's own subtree. A hit
     that encloses the target is a container and proves nothing, and one
     inside it with no tree to place it, or a tree that cannot, is unknown.
     """
@@ -938,7 +938,15 @@ def _occlusion_of(target: UIElement, hit: dict,
     if inside and around:
         return False, None
     if inside:
-        placed = _hit_is_the_targets(target, frame, tree, hit) if tree else None
+        # Clear only with the hit itself in the read: where it is not, the
+        # tree places it by the smallest element holding it, which may be a
+        # part of the target while the hit is something the read never saw.
+        # True there lets a tap through, as it should; it does not show the
+        # tap reaches the target (CodeRabbit on #834).
+        seen = bool(tree) and any(
+            e.type != "Application" and e.frame and _is_the_hit(e, frame, hit)
+            for e in tree)
+        placed = _hit_is_the_targets(target, frame, tree, hit) if seen else None
         return (False, None) if placed is True else (None, None)
     if around:
         return None, None

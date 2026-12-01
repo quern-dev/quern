@@ -172,6 +172,23 @@ async def test_a_part_of_the_element_answering_is_clear():
     assert _by_label(tree, "StandBy").occluded is False
 
 
+async def test_a_hit_the_read_never_saw_is_not_called_clear():
+    """The hit sits inside the row's own text, but nothing in the read is the
+    hit, so the tree can only guess by what holds it -- the row's part. That
+    lets a tap through; it is not a clear (CodeRabbit on #834)."""
+    from tests.test_tap_covered_inside import STANDBY_ICON
+    detail = UIElement(type="StaticText", label="Off", depth=3,
+                       frame={"x": 180, "y": 810, "width": 100, "height": 22})
+    screen = [e for e in TREE if e is not SEARCH_FIELD]
+    screen.insert(screen.index(STANDBY_ICON) + 1, detail)
+    unseen = hit("Badge", 190, 812, 40, 18, "Image")
+    ctrl = _controller({STANDBY_POINT: unseen, SIRI_POINT: SIRI_HIT}, current=screen)
+    tree = _copy(screen)
+    report = await ctrl.mark_occlusion(SIM, tree)
+    assert _by_label(tree, "StandBy").occluded is None
+    assert report["could_not_check"] == 1
+
+
 async def test_a_tap_point_outside_the_app_is_off_screen():
     below = UIElement(type="Button", label="Below", depth=2,
                       frame={"x": 16, "y": 900, "width": 370, "height": 52})
