@@ -14,7 +14,7 @@ from server.device import performance, thread_stacks
 from server.device.android.adb import AdbBackend
 from server.device.android.u2_client import U2Backend
 from server.device.controller_ui import DeviceControllerUI
-from server.device.ios import native_tunnel, sim_appearance, sim_settings
+from server.device.ios import native_tunnel, sim_appearance, sim_settings, tunneld
 from server.device.ios.coredevice_apps import CoreDeviceApps
 from server.device.ios.coredevice_ax import CoreDeviceAxReader
 from server.device.ios.coredevice_input import CoreDeviceInput
@@ -48,6 +48,30 @@ from server.session import current_session, parse_session
 from server.sources.symbolicate import SymbolFinder
 
 logger = logging.getLogger(__name__)
+
+#: Said of a phone with no tunnel open yet, which is not an error: one opens
+#: when something first needs it.
+NO_TUNNEL_YET = ("no tunnel is open to it yet; one opens on first use: quern's tunneld "
+                 "over USB, or the tunnel macOS keeps to a phone on Wi-Fi")
+
+
+def _route_of(udid: str, tunnels: dict[str, list[dict]] | None, why: str) -> tuple[str, str]:
+    """(via, via_note) for a physical iPhone (#826), in the order
+    `performance._device_address` uses the routes: a tunneld tunnel with an
+    address first, then the native tunnel held to it. tunneld keys its
+    tunnels by the phone's hardware UDID, so every spelling of it is tried.
+    `tunnels` is None when tunneld could not be asked, which says nothing
+    about the phone unless a native tunnel is held regardless."""
+    names = {udid, *spellings_of(canonical_device_id(udid))}
+    for name in names:
+        for entry in (tunnels or {}).get(name) or []:
+            if isinstance(entry, dict) and entry.get("tunnel-address"):
+                return "tunneld", ""
+    if native_tunnel.is_held(udid):
+        return "native", ""
+    if tunnels is None:
+        return "unknown", why
+    return "none", f"{why}; {NO_TUNNEL_YET}" if why else NO_TUNNEL_YET
 
 
 def _display_name(name: str | None, kind: str | None) -> str | None:
@@ -257,6 +281,10 @@ class DeviceController(DeviceControllerUI):
         #: wrong too. Read so "nothing matched" is not claimed on an empty
         #: list that only means discovery failed (review).
         self.listing_failures: dict[str, str] = {}
+        #: Each physical iPhone's (via, via_note) from the latest listing
+        #: (#826), for answers that name a device without listing them all,
+        #: such as resolve_device's.
+        self.last_routes: dict[str, tuple[str, str]] = {}
         # Simulators whose input services have been checked this boot.
         # See server/device/ios/sim_input.py; the check costs a `simctl
         # spawn` (~0.5s), so it is paid once per device rather than per
@@ -1088,6 +1116,20 @@ class DeviceController(DeviceControllerUI):
                 self._usbmux_udid_map[d.udid] = matched[d.udid]
             else:
                 self._usbmux_udid_map.pop(d.udid, None)
+
+        phones = [d for d in physical_devices + usbmux_devices
+                  if d.device_type == DeviceType.DEVICE]
+        routes: dict[str, tuple[str, str]] = {}
+        if phones:
+            # One read for every phone, and its own: a listing that could not
+            # ask tunneld must not report "no tunnel" (#826).
+            tunnels, why = await tunneld.tunneld_listing()
+            for d in phones:
+                d.via, d.via_note = _route_of(d.udid, tunnels, why)
+                routes[d.udid] = (d.via, d.via_note)
+        # Replaced whole, never merged: a route is live state, and one kept
+        # for a phone this listing no longer has would be reported as current.
+        self.last_routes = routes
 
         return sim_devices + physical_devices + usbmux_devices + android_devices
 

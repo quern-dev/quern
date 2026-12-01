@@ -2027,8 +2027,18 @@ class DeviceInfo(BaseModel):
     connection_type: str = ""
     #: "native" while this server reaches the phone through the tunnel macOS
     #: keeps to it itself -- a phone on Wi-Fi only, which quern's tunneld
-    #: (USB only) has no tunnel to (#781). Empty otherwise.
+    #: (USB only) has no tunnel to (#781). Empty otherwise -- which is either
+    #: tunneld or no tunnel at all; `via` tells them apart.
     tunnel: str = ""
+    #: The route quern reaches a physical iPhone by, in the order it uses
+    #: them (#826): "tunneld" (quern's own, over USB), "native" (the tunnel
+    #: macOS keeps to a phone on Wi-Fi, #781), "none" (no tunnel to it is
+    #: known -- tunneld answered with none, or is not running -- and no native
+    #: one is held: one opens on first use), or "unknown" (tunneld could not
+    #: be asked for another reason, so this says nothing).
+    #: `via_note` says why for the last two. Empty for every other device.
+    via: str = ""
+    via_note: str = ""
     device_family: str = ""  # "iPhone", "iPad", "Apple Watch", "Apple TV", or ""
     #: The hardware model, as Apple names it ("iPhone 15 Pro", "iPad Pro
     #: 11-inch (M4)"), or "" when unknown. A simulator's `name` is only its

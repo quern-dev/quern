@@ -107,11 +107,16 @@ async def resolve_device(request: Request, body: ResolveDeviceRequest):
         )
         waited = round(time.time() - start, 2)
         device = await pool.get_device_state(udid)
+        # A physical iPhone's route, from the listing behind this resolve's
+        # pool refresh, at most its 2 s cache old (#826): live state, so it is
+        # not kept in the pool file.
+        route = (getattr(pool.controller, "last_routes", None) or {}).get(udid)
         return {
             "udid": udid,
             "name": device.name if device else "",
             "state": device.state.value if device else "unknown",
             "os_version": device.os_version if device else "",
+            **({"via": route[0], "via_note": route[1]} if route else {}),
             "waited_seconds": waited,
             "active": True,
             **report,
