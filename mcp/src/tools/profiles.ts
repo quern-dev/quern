@@ -49,6 +49,7 @@ One profile per device at a time; the device must be reserved by this session wh
       preset: z.enum(["hangs", "cpu", "hitches", "launch", "memory", "frames"]).optional().describe("What to record (default hangs). hitches, launch and memory are iOS only, frames Android only"),
       time_limit_s: z.number().int().min(1).max(1800).optional().describe("Stop by itself after this many seconds (default 30; up to 300, or 1800 with window_s; up to 120 with the memory preset)"),
       window_s: z.number().int().min(5).max(60).optional().describe("iOS only. A flight recorder: keep only the last window_s to 2 x window_s seconds before the stop, so the profile can run up to 30 minutes waiting for a rare hang, and stop_profile right after it. Times in the summary then count from the start of what was kept. Must be shorter than time_limit_s; not with the launch preset, whose launch falls before what is kept"),
+      env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(4096)).optional().describe("iOS only. Environment variables for the launched app, such as a feature flag: {\"NAME\": \"value\"}, up to 32. The profile shows their names (env_names), not their values, but the values are not secret: xctrace takes them as process arguments, which anyone on the server's Mac can list while it records, and writes them into the trace, so download_profile hands them out. Don't pass secrets here. The memory preset needs none: Allocations records each allocation's stack itself"),
     }),
   }, async (args) => {
     try {
