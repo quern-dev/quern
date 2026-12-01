@@ -190,3 +190,17 @@ def test_a_tree_that_does_not_hold_the_hit_does_not_refuse():
     # Within half a point it is still the overlay, and still covers.
     assert _covering_element(STANDBY, hit("Search", 28.3, 808, 346, 28, "SearchField"),
                              tree=TREE) is not None
+
+
+def test_a_part_moved_to_where_the_overlay_was_does_not_refuse():
+    """The overlay has gone and a part of the target now sits exactly where it
+    was. The frame matches the old read's overlay; what the hit says does not,
+    so the tree cannot tell them apart and must not refuse (CodeRabbit on
+    #824)."""
+    moved = hit("StandBy", 28, 808, 346, 28, "StaticText")
+    assert _hit_is_the_targets(STANDBY, moved["frame"], TREE, moved) is None
+    assert _covering_element(STANDBY, moved, tree=TREE) is None
+    unnamed = hit("", 28, 808, 346, 28, "SearchField")
+    assert _covering_element(STANDBY, unnamed, tree=TREE) is None
+    # The overlay itself, still there, still covers.
+    assert _hit_is_the_targets(STANDBY, FIELD_HIT["frame"], TREE, FIELD_HIT) is False

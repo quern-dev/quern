@@ -747,17 +747,30 @@ def _encloses(e: UIElement, frame: dict[str, float]) -> bool:
 _TREE_FRESH_S = 10.0
 
 
-def _at_frame(e: UIElement, frame: dict[str, float], slack: float = 0.5) -> bool:
-    """`e` sits at `frame`, to within `slack` points on each edge."""
+def _is_the_hit(e: UIElement, frame: dict[str, float], hit: dict | None,
+                slack: float = 0.5) -> bool:
+    """`e` is the element the hit-test answered with: at its frame, to within
+    `slack` points on each edge, and saying what it says -- type, label and,
+    where both have one, identifier. A frame alone cannot tell an overlay
+    from a part of the target that has moved to where the overlay was."""
     try:
-        return all(abs(float(e.frame[k]) - frame[k]) <= slack
-                   for k in ("x", "y", "width", "height"))
+        if not all(abs(float(e.frame[k]) - frame[k]) <= slack
+                   for k in ("x", "y", "width", "height")):
+            return False
     except (KeyError, TypeError, ValueError):
         return False
+    if hit is None:
+        return True
+    if (hit.get("type") or "") != (e.type or ""):
+        return False
+    if str(hit.get("AXLabel") or "").strip() != (e.label or "").strip():
+        return False
+    ident = hit.get("AXUniqueId")
+    return not (ident and e.identifier and ident != e.identifier)
 
 
 def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
-                        tree: list[UIElement]) -> bool | None:
+                        tree: list[UIElement], hit: dict | None = None) -> bool | None:
     """Whether a hit inside the target's frame is the target or one of its
     own parts, judged by where the hit sits in the tree it was read from.
 
@@ -772,8 +785,9 @@ def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
     carries no depths, the owner holds the target too (a wrapper the same
     size as it, which is a container and not something on top), the owner
     was placed by probing, which gives no depth, or no element in the tree
-    sits at the hit's frame -- a refusal needs the hit itself in the tree, or
-    the tree is not the screen the hit came from.
+    is the hit itself: at its frame and, given `hit`, saying what it says. A
+    refusal needs the hit in the tree, or the tree is not the screen the hit
+    came from.
     """
     index = next((i for i, e in enumerate(tree) if _same_element(e, target)), None)
     if index is None or tree[index].depth is None or not target.frame:
@@ -794,11 +808,12 @@ def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
     tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
     if owner.depth is None or _encloses(owner, tframe):
         return None
-    if not _at_frame(owner, frame):
-        # The tree does not show the hit where the hit-test found it, so it
-        # is not the screen the hit came from: a part of the target that has
-        # moved since the read would be placed in an overlay that has since
-        # gone, and its tap refused (CodeRabbit on #824).
+    if not _is_the_hit(owner, frame, hit):
+        # The tree does not show the hit as the hit-test found it, so it is
+        # not the screen the hit came from: a part of the target that has
+        # moved since the read, even to where the overlay was, would be
+        # placed in an overlay that has since gone, and its tap refused
+        # (CodeRabbit on #824).
         return None
     return False
 
@@ -941,7 +956,7 @@ def _covering_element(target: UIElement, hit: dict | None, *,
         # label, its title inside the target (CodeRabbit on #712). On a
         # simulator the tree says the same of an overlay inside the target
         # (CodeRabbit on #824).
-        if not leaf and inside and tree and _hit_is_the_targets(target, frame, tree) is False:
+        if not leaf and inside and tree and _hit_is_the_targets(target, frame, tree, hit) is False:
             return covering
         owner = _hit_owner(screen, frame) if leaf and screen else None
         if owner is None or _same_element(owner, target) or _encloses(owner, tframe):
@@ -957,7 +972,7 @@ def _covering_element(target: UIElement, hit: dict | None, *,
             return covering
         return None
     if inside and tree:
-        placed = _hit_is_the_targets(target, frame, tree)
+        placed = _hit_is_the_targets(target, frame, tree, hit)
         if placed is False:
             return covering
         return None
