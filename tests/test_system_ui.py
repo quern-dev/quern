@@ -128,6 +128,13 @@ class TestIOSSimulator:
         said = system_ui.describe(els, "ios", system_ui.origins(els, "ios"))
         assert "alert" not in said
 
+    def test_text_with_no_buttons_is_no_alert(self):
+        """Notification Center reads as its date and time alone."""
+        els = [root(springboard=True), ios("StaticText", "Mon Nov 30", 100, 77, 200, 36),
+               ios("StaticText", "8:48 PM", 120, 120, 160, 100)]
+        said = system_ui.describe(els, "ios", system_ui.origins(els, "ios"))
+        assert "alert" not in said and "SpringBoard is in front" in said["note"]
+
     def test_an_alert_may_have_many_buttons(self):
         els = [root(springboard=True), ios("StaticText", "Choose", 71, 200, 260, 42),
                *[ios("Button", f"Option {n}", 57, 260 + 56 * n, 288, 48) for n in range(6)]]
