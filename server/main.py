@@ -1144,6 +1144,32 @@ def _json_safe(value):
     return value
 
 
+#: What a refused environment value is shown as. `env` (launch_app,
+#: start_profile) may carry a token, and a 422 echoes each rejected input.
+HIDDEN_ENV_VALUE = "[hidden]"
+
+
+def _hide_env(error: dict) -> dict:
+    """One validation error, with no environment value in it: the rejected
+    `env` itself, a value under it, or `env` inside a whole body a model-level
+    check rejected (whose `input` is the body)."""
+    loc = tuple(error.get("loc") or ())
+    if "input" not in error:
+        return error
+    value = error["input"]
+    if "env" in loc:
+        depth = len(loc) - loc.index("env") - 1      # 0: the mapping, 1: one value
+        if depth == 0 and isinstance(value, dict):
+            value = dict.fromkeys(value, HIDDEN_ENV_VALUE)
+        else:
+            value = HIDDEN_ENV_VALUE
+    elif isinstance(value, dict) and isinstance(value.get("env"), dict):
+        value = {**value, "env": dict.fromkeys(value["env"], HIDDEN_ENV_VALUE)}
+    elif isinstance(value, dict) and "env" in value:
+        value = {**value, "env": HIDDEN_ENV_VALUE}
+    return {**error, "input": value}
+
+
 async def _validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """FastAPI's own 422, made able to describe a NaN.
 
@@ -1153,8 +1179,9 @@ async def _validation_error(_request: Request, exc: RequestValidationError) -> J
     breaking (#252's review). Same shape as the default, the offending values
     as strings.
     """
+    errors = [_hide_env(e) for e in exc.errors()]
     return JSONResponse(status_code=422,
-                        content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
+                        content={"detail": _json_safe(jsonable_encoder(errors))})
 
 
 def create_app(

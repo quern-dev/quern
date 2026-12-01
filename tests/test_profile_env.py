@@ -106,3 +106,38 @@ class TestTheRoute:
                 "bundle_id": "com.x", "udid": SIM, "env": env})
         assert r.status_code == 422, r.text
         assert app.state.profiles.list() == []
+
+
+SECRET = "zz-s3cret-zz"
+
+
+class TestARefusalShowsNoValue:
+    """A 422 echoes what it refused, and an env value may be a token
+    (CodeRabbit on #839): every refusal hides them, however it was refused."""
+
+    @pytest.mark.parametrize("body", [
+        {"env": {"TOKEN": SECRET, "BAD-NAME": "x"}},          # one bad name: the whole env
+        {"env": {"TOKEN": SECRET}, "time_limit_s": 301},       # the model's own check: the body
+        {"env": {"TOKEN": SECRET * 400}},                      # the value itself refused
+        {"env": {f"V{i}": SECRET for i in range(33)}},         # too many
+        {"env": {"TOKEN": SECRET, "N": 5}},                    # one not a string
+    ])
+    async def test_start_profile(self, app, body):  # noqa: F811
+        async with _client(app) as http:
+            r = await http.post("/api/v1/profiles", json={"bundle_id": "com.x", "udid": SIM,
+                                                          **body})
+        assert r.status_code == 422, r.text
+        assert SECRET not in r.text
+        assert "[hidden]" in r.text          # the refusal still says where it was
+
+    async def test_launch_app(self, app):  # noqa: F811
+        async with _client(app) as http:
+            r = await http.post("/api/v1/device/app/launch", json={
+                "bundle_id": "com.x", "env": {"TOKEN": SECRET, "A=B": "x"}})
+        assert r.status_code == 422, r.text
+        assert SECRET not in r.text
+
+    async def test_other_refusals_still_echo_their_input(self, app):  # noqa: F811
+        async with _client(app) as http:
+            r = await http.post("/api/v1/profiles", json={"bundle_id": "com x", "udid": SIM})
+        assert r.status_code == 422 and "com x" in r.text
