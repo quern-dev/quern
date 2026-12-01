@@ -1272,7 +1272,7 @@ class ProfileManager:
                         await asyncio.to_thread(parser.feed, chunk)
                     await proc.wait()
             except TimeoutError as e:
-                await asyncio.shield(_end(proc))
+                await asyncio.shield(_end_draining(proc))
                 raise ProfileError(
                     f"{verb} did not finish within {timeout:.0f} s: this trace's Allocations "
                     "List is too large to read here. download_profile and open it in "
@@ -1280,10 +1280,10 @@ class ProfileManager:
             except ET.ParseError as e:
                 # Fed as it arrives, a fault in the middle surfaces here, not
                 # at close (review): xctrace's fault, said as one.
-                await asyncio.shield(_end(proc))
+                await asyncio.shield(_end_draining(proc))
                 raise ProfileError(f"{verb} wrote what is not XML: {e}", 502) from e
             except BaseException:
-                await asyncio.shield(_end(proc))
+                await asyncio.shield(_end_draining(proc))
                 raise
             if proc.returncode != 0:
                 err.seek(0)
@@ -1415,6 +1415,17 @@ async def _end(proc: asyncio.subprocess.Process) -> None:
             proc.kill()
         with contextlib.suppress(Exception):
             await asyncio.shield(proc.wait())
+
+
+async def _end_draining(proc: asyncio.subprocess.Process) -> None:
+    """End a process whose stdout quern was reading, then read what is left
+    to its end: a pipe with output unread keeps its transport open after the
+    process exits (measured: "unclosed transport" when an export failed)."""
+    await _end(proc)
+    with contextlib.suppress(Exception):
+        async with asyncio.timeout(10):
+            while await proc.stdout.read(EXPORT_CHUNK):
+                pass
 
 
 def _raise(e: OSError) -> None:
