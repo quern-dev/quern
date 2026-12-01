@@ -1,0 +1,65 @@
+ID         Syscall / Process                Count  Logical Writes  Logical Reads  Other Filesystem Bytes   Duration  Min Duration  Avg Duration  Std Dev Duration  Max Duration
+2518880:0  * All *                         15,744        1.56 MiB       3.82 MiB               183 Bytes  383.87 ms        166 ns      24.38 µs         138.57 µs       4.34 ms
+118720:1   ├─ access                        1,077         0 Bytes        0 Bytes                 0 Bytes   24.78 ms       1.21 µs      23.01 µs           8.77 µs     100.83 µs
+118720:2   │  └─ QuernProbeHosted (92204)   1,077         0 Bytes        0 Bytes                 0 Bytes   24.78 ms       1.21 µs      23.01 µs           8.77 µs     100.83 µs
+160480:1   ├─ connect                           1         0 Bytes        0 Bytes                 0 Bytes   10.42 µs      10.42 µs      10.42 µs               n/a      10.42 µs
+160480:2   │  └─ QuernProbeHosted (92204)       1         0 Bytes        0 Bytes                 0 Bytes   10.42 µs      10.42 µs      10.42 µs               n/a      10.42 µs
+320:1      ├─ fsgetpath                         9         0 Bytes        0 Bytes                 0 Bytes  141.83 µs       4.96 µs      15.76 µs          10.05 µs      36.25 µs
+320:2      │  └─ QuernProbeHosted (92204)       9         0 Bytes        0 Bytes                 0 Bytes  141.83 µs       4.96 µs      15.76 µs          10.05 µs      36.25 µs
+800:1      ├─ fstatat64                        10         0 Bytes        0 Bytes                 0 Bytes   80.33 µs       5.25 µs       8.03 µs           4.58 µs      20.46 µs
+800:2      │  └─ QuernProbeHosted (92204)      10         0 Bytes        0 Bytes                 0 Bytes   80.33 µs       5.25 µs       8.03 µs           4.58 µs      20.46 µs
+2483520:1  ├─ fsync                           400         0 Bytes        0 Bytes                 0 Bytes   51.84 ms      64.50 µs     129.61 µs          80.23 µs       1.17 ms
+2483520:2  │  └─ QuernProbeHosted (92204)     400         0 Bytes        0 Bytes                 0 Bytes   51.84 ms      64.50 µs     129.61 µs          80.23 µs       1.17 ms
+116480:1   ├─ getattrlist                     760         0 Bytes        0 Bytes                 0 Bytes    5.56 ms       1.17 µs       7.31 µs           4.57 µs      53.67 µs
+116480:2   │  └─ QuernProbeHosted (92204)     760         0 Bytes        0 Bytes                 0 Bytes    5.56 ms       1.17 µs       7.31 µs           4.57 µs      53.67 µs
+113440:1   ├─ ioctl                             1         0 Bytes        0 Bytes                 0 Bytes     875 ns        875 ns        875 ns               n/a        875 ns
+113440:2   │  └─ QuernProbeHosted (92204)       1         0 Bytes        0 Bytes                 0 Bytes     875 ns        875 ns        875 ns               n/a        875 ns
+227360:1   ├─ lseek                           504         0 Bytes        0 Bytes                 0 Bytes  224.04 µs        166 ns        445 ns            430 ns       3.21 µs
+227360:2   │  └─ QuernProbeHosted (92204)     504         0 Bytes        0 Bytes                 0 Bytes  224.04 µs        166 ns        445 ns            430 ns       3.21 µs
+1490080:1  ├─ lstat64                       1,390         0 Bytes        0 Bytes                 0 Bytes   10.56 ms        750 ns       7.60 µs           3.56 µs      56.33 µs
+1490080:2  │  └─ QuernProbeHosted (92204)   1,390         0 Bytes        0 Bytes                 0 Bytes   10.56 ms        750 ns       7.60 µs           3.56 µs      56.33 µs
+1305440:1  ├─ mkdirat                           8         0 Bytes        0 Bytes                 0 Bytes  842.79 µs       5.46 µs     105.35 µs         165.74 µs     387.00 µs
+1305440:2  │  └─ QuernProbeHosted (92204)       8         0 Bytes        0 Bytes                 0 Bytes  842.79 µs       5.46 µs     105.35 µs         165.74 µs     387.00 µs
+1920:1     ├─ open                          3,220         0 Bytes        0 Bytes                 0 Bytes   67.49 ms       3.12 µs      20.96 µs          55.90 µs       2.95 ms
+1920:2     │  └─ QuernProbeHosted (92204)   3,220         0 Bytes        0 Bytes                 0 Bytes   67.49 ms       3.12 µs      20.96 µs          55.90 µs       2.95 ms
+203680:1   ├─ open_nocancel                   255         0 Bytes        0 Bytes                 0 Bytes    6.66 ms       5.12 µs      26.11 µs          15.93 µs     119.79 µs
+203680:2   │  └─ QuernProbeHosted (92204)     255         0 Bytes        0 Bytes                 0 Bytes    6.66 ms       5.12 µs      26.11 µs          15.93 µs     119.79 µs
+888800:1   ├─ pathconf                          1         0 Bytes        0 Bytes                 0 Bytes    1.54 µs       1.54 µs       1.54 µs               n/a       1.54 µs
+888800:2   │  └─ QuernProbeHosted (92204)       1         0 Bytes        0 Bytes                 0 Bytes    1.54 µs       1.54 µs       1.54 µs               n/a       1.54 µs
+24160:1    ├─ pread                           446         0 Bytes       1.38 MiB                 0 Bytes   23.21 ms        250 ns      52.03 µs         241.85 µs       1.91 ms
+24160:2    │  └─ QuernProbeHosted (92204)     446         0 Bytes       1.38 MiB                 0 Bytes   23.21 ms        250 ns      52.03 µs         241.85 µs       1.91 ms
+200800:1   ├─ read                            895         0 Bytes       2.33 MiB                 0 Bytes  136.90 ms        291 ns     152.97 µs         501.67 µs       4.34 ms
+200800:2   │  └─ QuernProbeHosted (92204)     895         0 Bytes       2.33 MiB                 0 Bytes  136.90 ms        291 ns     152.97 µs         501.67 µs       4.34 ms
+379040:1   ├─ read_nocancel                    10         0 Bytes     112.95 KiB                 0 Bytes   10.04 µs        292 ns       1.00 µs            858 ns       2.75 µs
+379040:2   │  └─ QuernProbeHosted (92204)      10         0 Bytes     112.95 KiB                 0 Bytes   10.04 µs        292 ns       1.00 µs            858 ns       2.75 µs
+673280:1   ├─ readlink                         14         0 Bytes        0 Bytes                 0 Bytes   90.17 µs       1.21 µs       6.44 µs           1.52 µs       7.21 µs
+673280:2   │  └─ QuernProbeHosted (92204)      14         0 Bytes        0 Bytes                 0 Bytes   90.17 µs       1.21 µs       6.44 µs           1.52 µs       7.21 µs
+2518880:1  ├─ rmdir                             2         0 Bytes        0 Bytes                 0 Bytes  103.46 µs      51.46 µs      51.73 µs            383 ns      52.00 µs
+2518880:2  │  └─ QuernProbeHosted (92204)       2         0 Bytes        0 Bytes                 0 Bytes  103.46 µs      51.46 µs      51.73 µs            383 ns      52.00 µs
+160640:1   ├─ sendto                            1         0 Bytes        0 Bytes               183 Bytes    5.21 µs       5.21 µs       5.21 µs               n/a       5.21 µs
+160640:2   │  └─ QuernProbeHosted (92204)       1         0 Bytes        0 Bytes               183 Bytes    5.21 µs       5.21 µs       5.21 µs               n/a       5.21 µs
+181280:1   ├─ shm_open                          1         0 Bytes        0 Bytes                 0 Bytes    3.79 µs       3.79 µs       3.79 µs               n/a       3.79 µs
+181280:2   │  └─ QuernProbeHosted (92204)       1         0 Bytes        0 Bytes                 0 Bytes    3.79 µs       3.79 µs       3.79 µs               n/a       3.79 µs
+160320:1   ├─ socket                            1         0 Bytes        0 Bytes                 0 Bytes    2.96 µs       2.96 µs       2.96 µs               n/a       2.96 µs
+160320:2   │  └─ QuernProbeHosted (92204)       1         0 Bytes        0 Bytes                 0 Bytes    2.96 µs       2.96 µs       2.96 µs               n/a       2.96 µs
+3040:1     ├─ stat64                        3,133         0 Bytes        0 Bytes                 0 Bytes   32.31 ms       2.50 µs      10.31 µs          70.25 µs       3.93 ms
+3040:2     │  └─ QuernProbeHosted (92204)   3,133         0 Bytes        0 Bytes                 0 Bytes   32.31 ms       2.50 µs      10.31 µs          70.25 µs       3.93 ms
+924160:1   ├─ statfs64                         23         0 Bytes        0 Bytes                 0 Bytes  176.04 µs       3.00 µs       7.65 µs           6.80 µs      30.12 µs
+924160:2   │  └─ QuernProbeHosted (92204)      23         0 Bytes        0 Bytes                 0 Bytes  176.04 µs       3.00 µs       7.65 µs           6.80 µs      30.12 µs
+2400:1     ├─ sys_close                     1,534         0 Bytes        0 Bytes                 0 Bytes    1.71 ms        166 ns       1.12 µs           1.52 µs      26.83 µs
+2400:2     │  └─ QuernProbeHosted (92204)   1,534         0 Bytes        0 Bytes                 0 Bytes    1.71 ms        166 ns       1.12 µs           1.52 µs      26.83 µs
+149760:1   ├─ sys_close_nocancel              234         0 Bytes        0 Bytes                 0 Bytes  174.87 µs        250 ns        747 ns            901 ns       9.88 µs
+149760:2   │  └─ QuernProbeHosted (92204)     234         0 Bytes        0 Bytes                 0 Bytes  174.87 µs        250 ns        747 ns            901 ns       9.88 µs
+1280:1     ├─ sys_dup                           4         0 Bytes        0 Bytes                 0 Bytes    2.92 µs        417 ns        729 ns            259 ns       1.04 µs
+1280:2     │  └─ QuernProbeHosted (92204)       4         0 Bytes        0 Bytes                 0 Bytes    2.92 µs        417 ns        729 ns            259 ns       1.04 µs
+4160:1     ├─ sys_fcntl                       407         0 Bytes        0 Bytes                 0 Bytes  784.08 µs        166 ns       1.93 µs           3.61 µs      43.12 µs
+4160:2     │  └─ QuernProbeHosted (92204)     407         0 Bytes        0 Bytes                 0 Bytes  784.08 µs        166 ns       1.93 µs           3.61 µs      43.12 µs
+19840:1    ├─ sys_fstat64                     600         0 Bytes        0 Bytes                 0 Bytes  368.60 µs        250 ns        614 ns            938 ns      18.38 µs
+19840:2    │  └─ QuernProbeHosted (92204)     600         0 Bytes        0 Bytes                 0 Bytes  368.60 µs        250 ns        614 ns            938 ns      18.38 µs
+2518720:1  ├─ unlink                          402         0 Bytes        0 Bytes                 0 Bytes   13.90 ms       6.04 µs      34.59 µs           4.21 µs      61.50 µs
+2518720:2  │  └─ QuernProbeHosted (92204)     402         0 Bytes        0 Bytes                 0 Bytes   13.90 ms       6.04 µs      34.59 µs           4.21 µs      61.50 µs
+2484800:1  └─ write                           401        1.56 MiB        0 Bytes                 0 Bytes    5.92 ms       5.75 µs      14.76 µs           8.02 µs      80.17 µs
+2484800:2     └─ QuernProbeHosted (92204)     401        1.56 MiB        0 Bytes                 0 Bytes    5.92 ms       5.75 µs      14.76 µs           8.02 µs      80.17 µs
+
+This detail has 1 focus destination; follow it with --focus <ID> --title <label>:
+  [list] Filesystem Events (schema: FsSyscall)

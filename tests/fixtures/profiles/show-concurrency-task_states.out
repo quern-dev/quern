@@ -1,0 +1,80 @@
+ID        Task State / Swift Task                                                  Avg Duration  Count  Min Duration  Max Duration   Duration
+426972:0  * All *                                                                     418.31 µs  6,280       3.08 µs     121.05 ms     2.63 s
+224944:1  ├─ Creating                                                                 124.73 µs     90       5.54 µs     698.00 µs   11.23 ms
+68:2      │  ├─ 0x1c5224b20 (1)                                                        76.17 µs      2      64.08 µs      88.25 µs  152.33 µs
+340:2     │  ├─ 0x1c5224b20 (2)                                                       135.12 µs      2      92.71 µs     177.54 µs  270.25 µs
+612:2     │  ├─ 0x1c5224b20 (3)                                                        55.96 µs      2      34.21 µs      77.71 µs  111.92 µs
+3128:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (10)      91.50 µs      2      16.75 µs     166.25 µs  183.00 µs
+3400:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (11)      32.15 µs      2      19.21 µs      45.08 µs   64.29 µs
+4012:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (12)     121.56 µs      2      39.92 µs     203.21 µs  243.12 µs
+4760:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (13)     143.04 µs      2      70.71 µs     215.38 µs  286.08 µs
+5576:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (14)     177.10 µs      2      31.08 µs     323.12 µs  354.21 µs
+5848:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (15)      55.08 µs      2      54.17 µs      56.00 µs  110.17 µs
+6324:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (16)     144.71 µs      2      93.33 µs     196.08 µs  289.42 µs
+7004:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (17)      57.10 µs      2      30.38 µs      83.83 µs  114.21 µs
+7548:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (18)     103.38 µs      2      64.46 µs     142.29 µs  206.75 µs
+7956:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (19)      53.58 µs      2       8.67 µs      98.50 µs  107.17 µs
+8704:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (20)     159.04 µs      2     107.58 µs     210.50 µs  318.08 µs
+9520:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (21)     255.56 µs      2     242.83 µs     268.29 µs  511.12 µs
+10608:2   │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (22)      95.79 µs      2       5.54 µs     186.04 µs  191.58 µs
+11220:2   │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (23)      81.33 µs      2      78.21 µs      84.46 µs  162.67 µs
+12036:2   │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (24)     138.40 µs      2      72.79 µs     204.00 µs  276.79 µs
+213996:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (26)      24.73 µs      2      24.38 µs      25.08 µs   49.46 µs
+214132:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (27)      30.11 µs      2      12.67 µs      47.54 µs   60.21 µs
+214404:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (28)      44.31 µs      2      13.46 µs      75.17 µs   88.62 µs
+214880:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (29)     128.67 µs      2     110.96 µs     146.38 µs  257.33 µs
+216104:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (30)      64.54 µs      2      57.12 µs      71.96 µs  129.08 µs
+216716:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (31)     214.38 µs      2     195.54 µs     233.21 µs  428.75 µs
+216988:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (32)     241.77 µs      2      77.50 µs     406.04 µs  483.54 µs
+217600:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (33)     109.35 µs      2      14.12 µs     204.58 µs  218.71 µs
+218280:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (34)     176.06 µs      2      37.29 µs     314.83 µs  352.12 µs
+219504:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (35)     169.35 µs      2      96.46 µs     242.25 µs  338.71 µs
+219776:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (36)      87.21 µs      2      58.21 µs     116.21 µs  174.42 µs
+220524:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (37)     119.40 µs      2      75.00 µs     163.79 µs  238.79 µs
+221612:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (38)     303.04 µs      2      32.29 µs     573.79 µs  606.08 µs
+221748:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (39)      44.04 µs      2       8.21 µs      79.88 µs   88.08 µs
+223040:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (40)     299.79 µs      2      89.96 µs     509.62 µs  599.58 µs
+223516:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (41)      92.31 µs      2      30.46 µs     154.17 µs  184.62 µs
+223924:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (42)      49.54 µs      2      29.21 µs      69.88 µs   99.08 µs
+224672:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (43)     188.79 µs      2      24.17 µs     353.42 µs  377.58 µs
+224944:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (44)      72.15 µs      2      44.42 µs      99.88 µs  144.29 µs
+226100:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (45)     211.48 µs      2      11.54 µs     411.42 µs  422.96 µs
+1088:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (5)       12.12 µs      2      10.96 µs      13.29 µs   24.25 µs
+1156:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (6)       23.15 µs      2       6.17 µs      40.12 µs   46.29 µs
+1700:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (7)       18.08 µs      2      17.67 µs      18.50 µs   36.17 µs
+2244:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (8)       85.12 µs      2      38.25 µs     132.00 µs  170.25 µs
+2788:2    │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (9)       18.60 µs      2      12.54 µs      24.67 µs   37.21 µs
+213724:2  │  ├─ static ProbeWorkloads.runTasks() (25)                                 563.11 µs      2     428.21 µs     698.00 µs    1.13 ms
+816:2     │  └─ static ProbeWorkloads.runTasks() (4)                                  244.92 µs      2     185.62 µs     304.21 µs  489.83 µs
+422756:1  ├─ Enqueued                                                                   1.16 ms  1,995      11.67 µs     121.05 ms     2.32 s
+136:2     │  ├─ 0x1c5224b20 (1)                                                        63.85 ms      1      63.85 ms      63.85 ms   63.85 ms
+408:2     │  ├─ 0x1c5224b20 (2)                                                        27.54 ms      1      27.54 ms      27.54 ms   27.54 ms
+680:2     │  ├─ 0x1c5224b20 (3)                                                       121.05 ms      1     121.05 ms     121.05 ms  121.05 ms
+187952:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (10)       1.13 ms     50     729.21 µs       1.68 ms   56.69 ms
+188156:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (11)       1.13 ms     50     699.71 µs       1.60 ms   56.33 ms
+206788:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (12)       1.13 ms     50     802.25 µs       1.56 ms   56.64 ms
+154564:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (13)       1.13 ms     50     810.33 µs       1.66 ms   56.55 ms
+133280:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (14)       1.13 ms     50     622.38 µs       1.72 ms   56.52 ms
+189176:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (15)       1.13 ms     50     604.67 µs       1.69 ms   56.44 ms
+206516:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (16)       1.13 ms     50     627.42 µs       1.73 ms   56.35 ms
+207944:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (17)       1.12 ms     50     469.42 µs       1.70 ms   55.94 ms
+154904:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (18)       1.13 ms     50     475.67 µs       1.71 ms   56.46 ms
+200736:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (19)       1.11 ms     50     481.92 µs       1.64 ms   55.64 ms
+168844:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (20)       1.11 ms     50     403.12 µs       1.60 ms   55.51 ms
+211548:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (21)       1.11 ms     50     369.75 µs       1.69 ms   55.49 ms
+206108:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (22)       1.11 ms     50     421.79 µs       1.70 ms   55.29 ms
+202776:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (23)       1.10 ms     50     337.46 µs       1.65 ms   54.90 ms
+158372:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (24)       1.09 ms     50     309.75 µs       1.57 ms   54.66 ms
+408816:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (26)     995.92 µs     49     195.25 µs       2.16 ms   48.80 ms
+387804:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (27)     998.05 µs     48      54.46 µs       2.28 ms   47.91 ms
+386648:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (28)     996.07 µs     49      36.21 µs       2.25 ms   48.81 ms
+410788:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (29)       1.00 ms     50     432.12 µs       2.20 ms   50.02 ms
+410312:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (30)       1.01 ms     50     641.83 µs       2.17 ms   50.29 ms
+413304:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (31)       1.01 ms     50     629.46 µs       1.91 ms   50.40 ms
+418812:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (32)       1.02 ms     50     710.29 µs       2.18 ms   51.20 ms
+411536:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (33)       1.02 ms     50     698.04 µs       2.18 ms   50.76 ms
+418064:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (34)       1.02 ms     50     662.33 µs       2.05 ms   50.76 ms
+401064:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (35)     994.94 µs     50     556.08 µs       2.29 ms   49.75 ms
+420444:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (36)       1.01 ms     50     677.71 µs       2.17 ms   50.44 ms
+416432:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (37)       1.01 ms     50     513.46 µs       2.13 ms   50.36 ms
+413644:2  │  ├─ closure #1 in closure #1 in static ProbeWorkloads.runTasks() (38)     998.85 µs     50     425.54 µs       2.13 ms   49.94 ms

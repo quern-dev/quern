@@ -406,7 +406,7 @@ class ProfileManager:
         if preset_limit is not None and not 1 <= time_limit_s <= preset_limit:
             raise ProfileError(
                 f"time_limit_s must be 1 to {preset_limit} for the {preset} preset: its trace "
-                "grows fast (a memory profile measured ~150 MB in 40 s on a simulator)")
+                f"grows fast (measured: {chosen.limit_why})")
         limit = TIME_LIMIT_MAX_S if window_s is None else WINDOWED_TIME_LIMIT_MAX_S
         if not 1 <= time_limit_s <= limit:
             raise ProfileError(
@@ -843,6 +843,9 @@ class ProfileManager:
             for key in ("hangs", "hitches", "time_profile"):
                 del summary[key]
             summary.update(allocations=None, leaks=None)
+        shown = preset.details if preset else ()
+        for read in shown:
+            summary[read.section] = None
         try:
             toc = xt.parse_toc(await self._export(profile.trace, None))
         except asyncio.CancelledError:
@@ -867,6 +870,16 @@ class ProfileManager:
         if memory:
             await self._memory(profile, toc, summary)
             readers = {}
+        if shown:
+            # A template quern has no table reader for: its summary is what
+            # `show` prints, and the usual sections only where it recorded
+            # their tables (Swift Concurrency carries Hangs and Time Profiler;
+            # Logging carries neither, and three "not recorded" would be noise).
+            for schema, (section, _parse) in list(readers.items()):
+                if schema not in toc["tables"]:
+                    del readers[schema]
+                    summary.pop(section, None)
+            await self._details(profile, shown, summary)
         for schema, (section, parse) in readers.items():
             if schema not in toc["tables"]:
                 summary["unavailable"][section] = (
@@ -907,6 +920,28 @@ class ProfileManager:
                 kept.add(i)
             summary["hangs"] = [h for i, h in enumerate(hangs) if i in kept]
         return summary
+
+    async def _details(self, profile: Profile, reads: tuple[xt.DetailRead, ...],
+                       summary: dict) -> None:
+        """Each detail a preset reads with `xctrace show`, on its own: one that
+        cannot be read is null with xctrace's reason, which names the tracks
+        there are when it is not recorded."""
+        for read in reads:
+            try:
+                text = await self._run_xctrace(xt.show_command(
+                    self.xctrace, profile.trace, track=read.track, detail=read.kind,
+                    name=read.name))
+                summary[read.section] = await asyncio.to_thread(xt.read_detail, read, text)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 -- one detail never sinks the others
+                summary["unavailable"][read.section] = (
+                    f"the {read.track} {read.name} could not be read: {_why(e)}")
+        summary["details_note"] = (
+            f"Each section is the first {xt.DETAIL_ROWS} rows of one detail, values cut at "
+            f"{xt.DETAIL_VALUE_CHARS} characters; rows_count is how many there were. Its "
+            "query is the query_profile call for all of it, with xctrace's filters and time "
+            "window; what=toc lists every detail this trace has.")
 
     async def _memory(self, profile: Profile, toc: dict, summary: dict) -> None:
         """Allocations' Statistics and the Leaks list, each read on its own:

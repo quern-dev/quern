@@ -56,6 +56,26 @@ APP_CONTAINER = "/containers/bundle/application/"
 
 
 @dataclass(frozen=True)
+class DetailRead:
+    """One detail a preset's summary reads with `xctrace show` (#616), the
+    way query_profile does: no XML parser per template. A summary is a tree,
+    kept to `depth`; a list is a table, kept to `columns`, longest
+    `sort_by` first, without the system's own rows when `app_only`."""
+    section: str
+    track: str
+    kind: str                   # "summary" or "list"
+    name: str
+    #: What this section is, for the reader of the summary.
+    about: str
+    depth: int = 1
+    columns: tuple[str, ...] = ()
+    sort_by: str | None = None
+    #: A list's column that names a subsystem: rows of Apple's own
+    #: (com.apple.*) are left out, since an app's process logs plenty of them.
+    app_only: str | None = None
+
+
+@dataclass(frozen=True)
 class Preset:
     template: str
     instruments: tuple[str, ...]
@@ -70,8 +90,13 @@ class Preset:
     #: A shorter limit than every preset's, for a template whose trace grows
     #: fast; None is the usual one.
     max_time_limit_s: int | None = None
+    #: Why, as measured, for the refusal of a longer one.
+    limit_why: str = ""
     #: Whether `--window` shortens what it keeps: measured not to for Leaks.
     windowable: bool = True
+    #: What the summary reads with `xctrace show`, for a template quern has
+    #: no table reader for.
+    details: tuple[DetailRead, ...] = ()
 
 
 PRESETS: dict[str, Preset] = {
@@ -97,7 +122,67 @@ PRESETS: dict[str, Preset] = {
                      "leaks, and what memory the app keeps or allocates and frees: Allocations "
                      "and Leaks",
                      options={"Allocations": {"recordReferenceCounts": False}},
-                     max_time_limit_s=120, windowable=False),
+                     max_time_limit_s=120, windowable=False,
+                     limit_why="~150 MB in 40 s on a simulator"),
+    # Simulators record no SwiftUI data (measured on iOS 27.2: the SwiftUI
+    # instrument alone saved a trace with none, and the template's Hitches is
+    # refused there), so it is physical devices only. Its trace grows fast:
+    # 207 MB for 35 s on an iPhone 11.
+    "swiftui": Preset(
+        "SwiftUI", (), False,
+        "SwiftUI view body updates, the long ones first, with what caused them: the "
+        "SwiftUI template",
+        max_time_limit_s=60, limit_why="207 MB in 35 s on an iPhone 11",
+        details=(DetailRead("long_updates", "SwiftUI", "list", "Long Updates",
+                            "SwiftUI's long updates, longest first",
+                            columns=("Start", "Duration", "Update Type", "View Name", "Module",
+                                     "Description", "Category", "Severity"),
+                            sort_by="Duration"),)),
+    "concurrency": Preset(
+        "Swift Concurrency", (), True,
+        "Swift tasks, actors and executors: how long tasks spend in each state, and which "
+        "actors ran",
+        details=(DetailRead("task_states", "Swift Tasks", "summary", "Summary: Task States",
+                            "time Swift tasks spent in each state"),
+                 DetailRead("actors", "Swift Actors", "summary", "Summary: Actor Lifetime",
+                            "the actor classes that lived, and for how long", depth=2))),
+    "signposts": Preset(
+        "Logging", (), True,
+        "the app's os_signpost intervals, the longest first: its own Points of Interest",
+        details=(DetailRead("intervals", "os_signpost", "list", "List: Intervals",
+                            "the app's signpost intervals, longest first (Apple's own "
+                            "subsystems left out)",
+                            columns=("Start", "Duration", "Subsystem", "Category", "Name",
+                                     "Start Message", "End Message"),
+                            sort_by="Duration", app_only="Subsystem"),)),
+    "files": Preset(
+        "File Activity", (), True,
+        "file system calls and disk I/O, with Instruments' suggestions about them",
+        details=(DetailRead("suggestions", "Filesystem Suggestions", "summary",
+                            "Filesystem Suggestions",
+                            "what Instruments flags about the app's file use", depth=4),
+                 DetailRead("syscalls", "Filesystem Activity", "summary",
+                            "Filesystem Statistics", "each file system call: count, bytes, time"))),
+    "coredata": Preset(
+        "Data Persistence", (), True,
+        "Core Data fetches, saves and faults, the slowest first",
+        details=(DetailRead("fetches", "Data Fetches", "list", "Fetches",
+                            "Core Data fetches, slowest first", sort_by="Fetch Duration"),
+                 DetailRead("saves", "Data Saves", "list", "Saves",
+                            "Core Data saves, slowest first", sort_by="Save Duration"),
+                 DetailRead("faults", "Data Faults", "list", "Faults",
+                            "Core Data faults, slowest first", sort_by="Fault Duration"))),
+    # Simulators refuse it ("The Power Profiler instrument is not supported on
+    # the Simulator", measured).
+    "power": Preset(
+        "Power Profiler", (), False,
+        "the app's power use by CPU, GPU, display and networking, and the device's thermal "
+        "state: the Power Profiler template",
+        details=(DetailRead("power", "Power Profiler", "summary",
+                            "Summary: Process Power Impact",
+                            "average power impact by subsystem, for the app"),
+                 DetailRead("thermal", "Thermal State", "list", "Thermal States",
+                            "the device's thermal state over the recording"))),
 }
 
 #: The tables a summary reads, when the template recorded them.
@@ -752,3 +837,91 @@ def parse_allocation_stats(text: str, limit: int) -> dict:
                    "count": _int(r, "count-transient")}
                   for r in churn[:limit] if _int(r, "transient-bytes")],
     }
+
+
+# -- reading `xctrace show` --------------------------------------------------
+
+#: How many rows a detail read keeps in a summary.
+DETAIL_ROWS = 20
+#: The longest any one value is kept, in characters: a SwiftUI description
+#: or view hierarchy runs to thousands.
+DETAIL_VALUE_CHARS = 300
+_TREE_PREFIX = re.compile(r"^[\s│]*(?:[├└]─\s)?")
+_UNITS = {"ns": 1e-9, "µs": 1e-6, "us": 1e-6, "ms": 1e-3, "s": 1.0, "min": 60.0}
+
+
+def _short(value: str) -> str:
+    value = value.strip()
+    return value if len(value) <= DETAIL_VALUE_CHARS else value[:DETAIL_VALUE_CHARS - 1] + "…"
+
+
+def parse_summary_tree(text: str, depth: int) -> list[dict]:
+    """A `show` summary, printed as text: a header row of column titles, then
+    one row per node, its ID's suffix its depth (`459624:1`) and its label
+    drawn as a tree. Rows down to `depth` are kept, each with its columns by
+    title. The columns are two or more spaces apart, and a label never holds
+    two spaces running (measured on the summaries the presets read)."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    header = next((i for i, line in enumerate(lines) if line.startswith("ID ")
+                   and len(re.split(r"\s{2,}", line.strip())) >= 2), None)
+    if header is None:
+        raise ValueError("the summary has no header row")
+    titles = re.split(r"\s{2,}", lines[header].strip())
+    rows = []
+    for line in lines[header + 1:]:
+        node, _, rest = line.partition(" ")
+        level = node.rpartition(":")[2]
+        if not level.isdigit():
+            break                       # the focus list xctrace prints after the table
+        if int(level) > depth:
+            continue
+        body = _TREE_PREFIX.sub("", rest.lstrip(" "), count=1)
+        values = re.split(r"\s{2,}", body.strip())
+        row = {"depth": int(level)}
+        for title, value in zip(titles[1:], values, strict=False):
+            row[title] = _short(value)
+        rows.append(row)
+    return rows
+
+
+def parse_markdown_rows(text: str) -> list[dict]:
+    """A `show` list printed as markdown: one dict per row, by column title."""
+    lines = [line for line in text.splitlines() if line.startswith("|")]
+    if len(lines) < 2:
+        if "No Data" in text or not text.strip():
+            return []
+        raise ValueError("the list is not a table")
+    titles = [t.strip() for t in lines[0].strip("|").split("|")]
+    rows = []
+    for line in lines[2:]:
+        cells = line.strip().removeprefix("|").removesuffix("|").split("|")
+        rows.append(dict(zip(titles, (c.strip() for c in cells), strict=False)))
+    return rows
+
+
+def seconds(value: str) -> float | None:
+    """A duration as xctrace prints it ("4.97 ms", "83 ns", "1.2 s"), in seconds."""
+    m = re.fullmatch(r"([\d.,]+)\s*(ns|µs|us|ms|s|min)", value.strip())
+    if not m:
+        return None
+    return float(m.group(1).replace(",", "")) * _UNITS[m.group(2)]
+
+
+def read_detail(read: DetailRead, text: str) -> dict:
+    """One section of a show-based summary: its rows, how many there were,
+    and how to ask query_profile for the rest."""
+    if read.kind == "summary":
+        rows = parse_summary_tree(text, read.depth)
+    else:
+        rows = parse_markdown_rows(text)
+        if read.app_only:
+            rows = [r for r in rows if not r.get(read.app_only, "").startswith("com.apple.")]
+        if read.sort_by:
+            rows.sort(key=lambda r: -(seconds(r.get(read.sort_by, "")) or 0.0))
+        if read.columns:
+            rows = [{c: r.get(c, "") for c in read.columns} for r in rows]
+        rows = [{k: _short(v) for k, v in r.items()} for r in rows]
+    query = {"what": "show", "track": read.track,
+             ("list" if read.kind == "list" else "summary"): read.name}
+    return {"about": read.about, "rows": rows[:DETAIL_ROWS], "rows_count": len(rows),
+            "query": query}
