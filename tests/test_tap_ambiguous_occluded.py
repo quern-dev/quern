@@ -156,3 +156,77 @@ async def test_a_match_with_no_frame_is_never_the_one_left():
     result = await _tap(ctrl, label="Accessibility")
     assert result["status"] == "ambiguous"
     backend.tap.assert_not_called()
+
+
+# The rechecks before the tap follow the one chosen by what it is, not by where
+# it comes in a fresh read (CodeRabbit on #838).
+
+def _moving(ctrl, moved):
+    """From the first recheck on, every read is `moved`."""
+    first = ctrl.get_ui_elements.side_effect
+    state = {"moved": False}
+
+    def read(*a, **k):
+        if k.get("use_cache") is False and "filter_label" in k:
+            state["moved"] = True
+        return (list(moved), SIM) if state["moved"] else first(*a, **k)
+    ctrl.get_ui_elements = AsyncMock(side_effect=read)
+
+
+async def test_a_frameless_copy_first_is_not_taken_on_the_recheck():
+    """It is never covered, so it is not among those dropped; first in the
+    re-read, it was taken for the target moving, and had no point to tap."""
+    frameless = ROOT.model_copy(update={"frame": None, "identifier": "frameless"})
+    ctrl, backend = _controller({ROOT_POINT: OVERLAY, SUGGESTION_POINT: itself(SUGGESTION)},
+                                screen=(frameless, ROOT, SUGGESTION))
+    result = await _tap(ctrl, skip=False, label="Accessibility")
+    assert result["status"] == "ok"
+    assert _tapped_y(backend) == 226
+    ctrl.wait_for_settle.assert_not_awaited()
+
+
+async def test_a_covered_copy_that_moved_is_not_taken_for_the_target():
+    """The root's row moves out from under the overlay; it no longer looks
+    like the one dropped, and first in the re-read it would be tapped."""
+    moved_root = row(450, "com.apple.settings.accessibility")
+    ctrl, backend = _controller({ROOT_POINT: OVERLAY, SUGGESTION_POINT: itself(SUGGESTION),
+                                 (201, 476): itself(moved_root)})
+    _moving(ctrl, (moved_root, SUGGESTION))
+    result = await _tap(ctrl, skip=False, label="Accessibility")
+    assert result["status"] == "ok"
+    assert _tapped_y(backend) == 226
+
+
+async def test_when_everything_moved_the_one_a_tap_would_reach_is_found_again():
+    moved_root, moved_suggestion = row(450, "com.apple.settings.accessibility"), row(250, None)
+    overlay_moved = dict(OVERLAY, frame={"x": 0.0, "y": 460.0, "width": 402.0, "height": 40.0})
+    ctrl, backend = _controller({ROOT_POINT: OVERLAY, SUGGESTION_POINT: itself(SUGGESTION),
+                                 (201, 476): overlay_moved,
+                                 (201, 276): itself(moved_suggestion)})
+    _moving(ctrl, (moved_root, moved_suggestion))
+    result = await _tap(ctrl, skip=False, label="Accessibility")
+    assert result["status"] == "ok"
+    assert _tapped_y(backend) == 276
+
+
+async def test_when_a_fresh_read_cannot_tell_them_apart_nothing_is_tapped():
+    moved_root, moved_suggestion = row(450, "com.apple.settings.accessibility"), row(250, None)
+    ctrl, backend = _controller({ROOT_POINT: OVERLAY, SUGGESTION_POINT: itself(SUGGESTION),
+                                 (201, 476): itself(moved_root),
+                                 (201, 276): itself(moved_suggestion)})
+    _moving(ctrl, (moved_root, moved_suggestion))
+    result = await _tap(ctrl, skip=False, label="Accessibility")
+    assert result["status"] == "ambiguous"
+    assert len(result["excluded_occluded"]) == 1
+    backend.tap.assert_not_called()
+
+
+async def test_when_none_is_left_a_tap_would_reach_nothing_is_tapped():
+    moved_suggestion = row(250, None)
+    overlay_moved = dict(OVERLAY, frame={"x": 0.0, "y": 260.0, "width": 402.0, "height": 40.0})
+    ctrl, backend = _controller({ROOT_POINT: OVERLAY, SUGGESTION_POINT: itself(SUGGESTION),
+                                 (201, 276): overlay_moved})
+    _moving(ctrl, (ROOT, moved_suggestion))
+    result = await _tap(ctrl, skip=False, label="Accessibility")
+    assert result["status"] == "not_found"
+    backend.tap.assert_not_called()

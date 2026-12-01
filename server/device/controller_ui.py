@@ -725,13 +725,6 @@ def _note_excluded(result: dict, excluded: list[UIElement]) -> None:
         ]
 
 
-def _without(matches: list[UIElement], excluded: list[UIElement]) -> list[UIElement]:
-    """`matches` less those that are one of `excluded`."""
-    if not excluded:
-        return matches
-    return [m for m in matches if not any(_same_element(m, e) for e in excluded)]
-
-
 def _hit_owner(screen: list[UIElement], frame: dict[str, float]) -> UIElement | None:
     """The smallest element on `screen` whose frame holds `frame`, the
     application aside; None when none does."""
@@ -2363,6 +2356,38 @@ class DeviceControllerUI:
             return matches, [], copies
         return ([matches[reachable[0]]],
                 [c for c in copies if c.occluded is True], copies)
+
+    async def _still_chosen(
+        self, udid: str, fresh: list[UIElement], chosen: UIElement,
+    ) -> list[UIElement] | None:
+        """For a tap that chose one of several (#816): `chosen` in a fresh
+        read, followed by what it is rather than by where it comes in the
+        read. The first fresh match is not it: that is how a frameless copy,
+        or a covered one that moved and so no longer looks like the one
+        dropped, was taken for the target and tapped (CodeRabbit on #838).
+
+        Found where it was, it is the one. Otherwise something moved, and the
+        fresh matches are hit-tested again as the first were. Returns the one
+        a tap would reach, [] when none is left, or None when the fresh read
+        cannot say which: several are left, too many to check, or the check
+        failed.
+        """
+        same = [m for m in fresh if _same_element(m, chosen)]
+        if same:
+            return same[:1]
+        if not fresh:
+            return []
+        if len(fresh) > _AMBIGUOUS_CHECKED:
+            return None
+        copies = [m.model_copy() for m in fresh]
+        try:
+            await self.mark_occlusion(udid, copies, interactive_only=False)
+        except Exception:
+            logger.debug("could not re-check a chosen tap's matches", exc_info=True)
+            return None
+        reachable = [m for m, c in zip(fresh, copies)
+                     if c.frame is not None and c.occluded is not True]
+        return None if len(reachable) > 1 else reachable
 
     def _remember_screen(self, udid: str, raw) -> None:
         """Keep the screen's size from a raw tree, for reads that filter it out."""
@@ -5530,8 +5555,10 @@ class DeviceControllerUI:
         # same name, and only the suggestion can be tapped.
         excluded: list[UIElement] = []
         marked: list[UIElement] | None = None
+        narrowed = False
         if len(matches) > 1 and not pushed and self._checks_landing(resolved):
             matches, excluded, marked = await self._drop_occluded(resolved, matches)
+            narrowed = len(matches) == 1
 
         if len(matches) == 1:
             el = matches[0]
@@ -5696,9 +5723,6 @@ class DeviceControllerUI:
                 # Folded as the first read was, or a part listed before its
                 # control is taken for the target (#490 review, CodeRabbit).
                 matches_check, _ = _fold_nested_matches(matches_check)
-                # The copies a tap could not reach stay dropped: the first match
-                # of a fresh read would otherwise be the covered one again.
-                matches_check = _without(matches_check, excluded)
                 def gone_again() -> dict:
                     """The fast path saw the target vanish, and a re-check finds
                     it gone too: pressing where an earlier read put it would
@@ -5712,6 +5736,39 @@ class DeviceControllerUI:
                     if sweep.get("attempted"):
                         result["scroll"] = _scroll_report(sweep, scroll_to_find)
                     return result
+
+                def lost_among(fresh: list[UIElement]) -> dict:
+                    """A target chosen from several moved, and a fresh read
+                    cannot say which of its matches it is now: tapping the
+                    first would be a guess (CodeRabbit on #838)."""
+                    result = {
+                        "status": "ambiguous",
+                        "matches": [{"label": m.label, "type": m.type,
+                                     "identifier": m.identifier} for m in fresh],
+                        "message": (f"'{el.label or el.identifier or el.type}' moved "
+                                    "while quern looked for it, and a fresh read could "
+                                    "not tell which match it is now -- read the screen "
+                                    "and try again"),
+                    }
+                    _note_excluded(result, excluded)
+                    return result
+
+                async def follow(fresh: list[UIElement],
+                                 chosen: UIElement) -> list[UIElement] | dict:
+                    """`fresh`, or for a target chosen from several only the
+                    one it is -- or the answer to give when it is gone or
+                    cannot be told apart."""
+                    if not narrowed:
+                        return fresh
+                    kept = await self._still_chosen(resolved, fresh, chosen)
+                    if kept is None:
+                        return lost_among(fresh)
+                    return kept or gone_again()
+
+                followed = await follow(matches_check, el)
+                if isinstance(followed, dict):
+                    return followed
+                matches_check = followed
 
                 vanished = _FAST_PATH_NOTE.get() == _VANISHED_NOTE
                 if not matches_check and vanished:
@@ -5749,7 +5806,10 @@ class DeviceControllerUI:
                             element_type=element_type,
                         )
                         matches_final, _ = _fold_nested_matches(matches_final)
-                        matches_final = _without(matches_final, excluded)
+                        followed = await follow(matches_final, matches_check[0])
+                        if isinstance(followed, dict):
+                            return followed
+                        matches_final = followed
                         if not matches_final and vanished:
                             return gone_again()
                         if matches_final:
