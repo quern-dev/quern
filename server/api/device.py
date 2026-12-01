@@ -837,7 +837,11 @@ async def terminate_app(request: Request, body: TerminateAppRequest):
                 bundle_id=body.bundle_id, udid=body.udid,
             )
             act.udid = udid
-            act.step = steps.step("terminate_app", bundle_id=body.bundle_id)
+            # Kept when the app was not running, too, with was_running saying
+            # so: a replay's run may find it running, and terminating it then
+            # gives the next step the state the recorded one had (#813).
+            act.step = steps.step("terminate_app", bundle_id=body.bundle_id,
+                                  was_running=was_running)
             return {
                 "status": "not_running" if was_running is False else "terminated",
                 "was_running": was_running,

@@ -121,6 +121,24 @@ class TestTheStepOnTheEntry:
         assert entry.step["chars"] == len("hunter2-secret")
         assert entry.step["text_ref"].startswith("v-")
 
+    @pytest.mark.parametrize("was_running", [True, False, None])
+    async def test_a_terminate_keeps_its_step_and_says_whether_it_ran(
+            self, was_running, monkeypatch):
+        """Kept when the app was not running: a replay may find it running,
+        and terminating it then gives the next step the recorded state."""
+        from server.api import device
+        from server.models import TerminateAppRequest
+
+        controller = _controller(terminate_app=AsyncMock(return_value=(UDID, was_running)))
+        monkeypatch.setattr(device, "_get_controller", lambda request: controller)
+        entry = (await _capture(lambda: device.terminate_app(
+            request=_request(controller),
+            body=TerminateAppRequest(bundle_id="com.x"))))[0]
+
+        assert entry.step["kind"] == "terminate_app"
+        assert entry.step["bundle_id"] == "com.x"
+        assert entry.step.get("was_running") == was_running
+
     async def test_an_entry_with_no_step_shows_none(self):
         """Absent, not null: nearly every log line has no step."""
         entry = LogEntry(id="1", timestamp="2026-12-01T00:00:00Z", message="m",
@@ -238,10 +256,13 @@ class TestAUrlWithASecret:
 # -- the path -------------------------------------------------------------------
 
 
-def _action(action, *, outcome="ok", step=None, category="device.action", at="00"):
+def _action(action, *, outcome="ok", step=None, category="device.action", at="00",
+            duration_ms=None):
     data = {"id": action + at, "timestamp": f"2026-12-01T10:00:{at}+00:00",
             "message": action, "source": "server", "action": action,
             "outcome": outcome, "udid": UDID, "category": category}
+    if duration_ms is not None:
+        data["duration_ms"] = duration_ms
     if step is not None:
         data["step"] = step
     return recording_mod._line("action", data)
@@ -333,6 +354,54 @@ class TestThePath:
         assert any("from" in g for g in path["gaps"]), path["gaps"]
         assert path["complete"] is False
 
+    def test_steps_are_in_the_order_the_actions_began(self, tmp_path):
+        """An entry is written when its action ends. A launch waiting on its
+        after-screenshot ends after a tap that began later, and a replay that
+        taps before it launches is not the run it recorded (CodeRabbit, #841)."""
+        _write(tmp_path, [
+            _action("press_button", step=steps.step("press_button", button="home"),
+                    at="03", duration_ms=500),
+            _action("launch_app", step=steps.step("launch_app", bundle_id="com.x"),
+                    at="05", duration_ms=4000),
+        ])
+        path = path_mod.export(tmp_path)
+        assert [s["kind"] for s in path["steps"]] == ["launch_app", "press_button"]
+        assert [s["n"] for s in path["steps"]] == [1, 2]
+
+    def test_a_cancelled_change_is_a_gap_and_a_failure_neither(self, tmp_path):
+        """A cancelled action may be half-applied, since input is not
+        idempotent; a replay that skips it silently runs a different path."""
+        _write(tmp_path, [
+            _action("type_text", outcome="cancelled", at="01"),
+            _action("get_ui_tree", outcome="cancelled", category="device.read", at="02"),
+            _action("tap", outcome="failed", at="03"),
+        ])
+        path = path_mod.export(tmp_path)
+        assert path["steps"] == []
+        assert [g["action"] for g in path["gaps"]] == ["type_text"]
+        assert "may have taken effect" in path["gaps"][0]["why"]
+        assert path["complete"] is False
+
+    def test_a_stop_landing_mid_export_never_reads_complete_and_short(
+            self, tmp_path, monkeypatch):
+        """A stop writes its last actions and its stopped marker in one batch.
+        An export that read the actions before it and the markers after would
+        see a clean stop with the last steps missing (CodeRabbit, #841)."""
+        _write(tmp_path, [_action("tap", step=steps.step("tap", x=1, y=2), at="01")],
+               stopped=False)
+        real = path_mod._actions
+
+        def actions_then_the_stop_lands(events):
+            read = real(events)
+            with open(events, "a") as f:
+                f.write(_action("tap", step=steps.step("tap", x=3, y=4), at="02") + "\n")
+                f.write(recording_mod._line("stopped") + "\n")
+            return read
+
+        monkeypatch.setattr(path_mod, "_actions", actions_then_the_stop_lands)
+        path = path_mod.export(tmp_path)
+        assert not (path["complete"] and len(path["steps"]) < 2), path
+
     def test_an_unreadable_params_file_is_refused(self, tmp_path):
         """A path whose values cannot be named is not one to hand out whole."""
         _write(tmp_path, [], params=None)
@@ -362,3 +431,14 @@ class TestALaunchEnvironment:
         params = recording_mod.read_params(rec.dir)
         assert params["ENV_1"]["ref"] == entry.step["env_ref"]
         assert json.loads(params["ENV_1"]["value"]) == {"API_TOKEN": "sekrit-123"}
+
+
+class TestTheRoute:
+    def test_the_path_has_a_response_schema(self):
+        import server.main as m
+        from server.config import ServerConfig
+
+        spec = m.create_app(ServerConfig(api_key="k")).openapi()
+        op = spec["paths"]["/api/v1/recordings/{recording_id}/path"]["get"]
+        ref = op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+        assert ref.endswith("/RecordingPath")

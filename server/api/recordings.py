@@ -17,7 +17,13 @@ from server import visibility
 from server.api.actions import logged_action
 from server.api.trace import _proxy_is_running
 from server.device.ios.devicectl import canonical_device_id
-from server.models import DeviceType, RecordingKeyframeRequest, RecordingStartRequest, UtcDatetime
+from server.models import (
+    DeviceType,
+    RecordingKeyframeRequest,
+    RecordingPath,
+    RecordingStartRequest,
+    UtcDatetime,
+)
 from server.proxy import redact
 from server.recording import recorder as recording_mod
 from server.recording.recorder import (
@@ -442,7 +448,7 @@ async def recording_file(request: Request, recording_id: str, name: str):
         "Content-Length": str(size), "Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@router.get("/{recording_id}/path")
+@router.get("/{recording_id}/path", response_model=RecordingPath)
 async def recording_path(request: Request, recording_id: str) -> dict:
     """The recording's steps as one path a replay can run (#813): what each
     action did, with typed text and secret-bearing URLs named, never given."""
