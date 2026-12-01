@@ -83,7 +83,7 @@ from server.lifecycle.state import (
     write_state,
 )
 from server.lifecycle.watchdog import proxy_watchdog
-from server.models import LogEntry, LogLevel, LogQueryParams, LogSource
+from server.models import LogEntry, LogLevel, LogQueryParams, LogSource, env_name_shown
 from server.processing.deduplicator import Deduplicator
 from server.processing.ingestion_filter import IngestionFilter
 from server.proxy.capture_session import CaptureSessionManager
@@ -1160,7 +1160,11 @@ def _hide_env_in(value):
 
 
 def _hidden(env):
-    return dict.fromkeys(env, HIDDEN_ENV_VALUE) if isinstance(env, dict) else HIDDEN_ENV_VALUE
+    """Every value hidden, and each name cut where it stops being a name: a
+    value written into one, `TOKEN=secret`, is a value too."""
+    if not isinstance(env, dict):
+        return HIDDEN_ENV_VALUE
+    return {env_name_shown(str(k)): HIDDEN_ENV_VALUE for k in env}
 
 
 def _hide_env(error: dict) -> dict:

@@ -3,8 +3,10 @@
 Measured on Xcode 27.2 with the Leaks template: `--env MallocStackLogging=1`
 reached the probe (each leaked ProbeLeakNode grew from 32 to 48 bytes) and
 gave no stacks the profile lacked: Allocations records every allocation's stack
-itself. So env is for the app's own switches, and its values are kept out of
-the profile's record: a value may be a token, and the record is shown.
+itself. So env is for the app's own switches. Its values are kept out of the
+profile's record, which is shown, but not out of the trace: xctrace writes the
+launch environment into it (measured: `export --toc` prints each one), so the
+docs say not to pass secrets.
 """
 
 import json
@@ -87,7 +89,8 @@ class TestTheRoute:
                 "bundle_id": "com.x", "udid": SIM, "env": {"FLAG": "on"}})
             assert r.status_code == 200, r.text
             body = r.json()
-            assert body["env_names"] == ["FLAG"] and "on" not in json.dumps(body["env_names"])
+            assert body["env_names"] == ["FLAG"]
+            assert '"FLAG": "on"' not in r.text and "FLAG=on" not in r.text
             done = await _finished(app.state.profiles.get(body["id"]))
             assert _envs(_argv(done)) == ["FLAG=on"]
 
@@ -141,6 +144,19 @@ class TestARefusalShowsNoValue:
         assert r.status_code == 422, r.text
         if isinstance(body, list):
             assert SECRET not in r.text and "[hidden]" in r.text
+
+    @pytest.mark.parametrize("route, extra", [
+        ("/api/v1/profiles", {"udid": SIM}), ("/api/v1/device/app/launch", {})])
+    @pytest.mark.parametrize("name", [f"TOKEN={SECRET}", f"TOKEN {SECRET}"])
+    async def test_a_value_written_into_the_name(self, app, route, extra, name):  # noqa: F811
+        # The obvious mistake: the variable as one string (review on #839).
+        if route.endswith("/launch") and "=" not in name:
+            pytest.skip("launch_app accepts any name without = or NUL")
+        async with _client(app) as http:
+            r = await http.post(route, json={"bundle_id": "com.x", **extra,
+                                             "env": {name: "x"}})
+        assert r.status_code == 422, r.text
+        assert SECRET not in r.text and "TOKEN" in r.text     # still says which one
 
     async def test_launch_app(self, app):  # noqa: F811
         async with _client(app) as http:
