@@ -30,6 +30,8 @@ final class DiagViewController: UIViewController {
             ("Crash (uncaught exception)", "diag_crash_uncaught", #selector(crashUncaught)),
             ("Crash (fatalError)", "diag_crash_fatal", #selector(crashFatal)),
             ("Hang main thread", "diag_hang", #selector(hang)),
+            ("Leak memory", "diag_leak", #selector(leak)),
+            ("Grow memory", "diag_grow", #selector(grow)),
         ] {
             let button = UIButton(type: .system)
             button.frame = CGRect(x: 20, y: y, width: width, height: 40)
@@ -55,4 +57,33 @@ final class DiagViewController: UIViewController {
     @objc private func hang() {
         Thread.sleep(forTimeInterval: 12)
     }
+
+    /// A memory profile's fixtures (#616). A leak is memory nothing refers to
+    /// any more: 100 pairs of objects that hold each other, each with 10 KB,
+    /// dropped by the only reference from outside, so Leaks finds them as
+    /// cycles of `ProbeLeakNode`.
+    @objc private func leak() {
+        for _ in 0..<100 {
+            let a = ProbeLeakNode(), b = ProbeLeakNode()
+            a.other = b
+            b.other = a
+        }
+    }
+
+    /// Growth that is not a leak: 10 MB kept by a reference the app still
+    /// holds, so Allocations shows it persisting and Leaks does not.
+    @objc private func grow() {
+        for _ in 0..<10 {
+            ProbeGrowth.kept.append([UInt8](repeating: 1, count: 1_048_576))
+        }
+    }
+}
+
+final class ProbeLeakNode {
+    var other: ProbeLeakNode?
+    let payload = [UInt8](repeating: 2, count: 10_240)
+}
+
+enum ProbeGrowth {
+    static var kept: [[UInt8]] = []
 }

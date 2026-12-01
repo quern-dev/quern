@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<trace-query-result>
+<node xpath='//trace-toc[1]/run[1]/tracks[1]/track[1]/details[1]/detail[1]'><row category="All Heap &amp; Anonymous VM" persistent-bytes="49786736" count-persistent="166572" total-bytes="231969424" transient-bytes="182182688" count-events="2421820" count-transient="1131080" count-total="1297652"/>
+<row category="All Heap Allocations" persistent-bytes="36204400" count-persistent="166507" total-bytes="204264080" transient-bytes="168059680" count-events="2421273" count-transient="1130839" count-total="1297346"/>
+<row category="All Anonymous VM" persistent-bytes="13582336" count-persistent="65" total-bytes="27705344" transient-bytes="14123008" count-events="547" count-transient="241" count-total="306"/>
+<row category="_ContiguousArrayStorage&lt;UInt8&gt;" persistent-bytes="15565168" count-persistent="415" total-bytes="15620096" transient-bytes="54928" count-events="775" count-transient="180" count-total="595"/>
+<row category="VM: CoreServices" persistent-bytes="8634368" count-persistent="1" total-bytes="8634368" transient-bytes="0" count-events="1" count-transient="0" count-total="1"/>
+<row category="VM: UITableViewLabel (CALayer)" persistent-bytes="1638400" count-persistent="10" total-bytes="3276800" transient-bytes="1638400" count-events="30" count-transient="10" count-total="20"/>
+<row category="CFString (store)" persistent-bytes="1446544" count-persistent="5490" total-bytes="5542736" transient-bytes="4096192" count-events="74342" count-transient="34426" count-total="39916"/>
+<row category="Malloc 16.00 KiB" persistent-bytes="1196032" count-persistent="73" total-bytes="1572864" transient-bytes="376832" count-events="116" count-transient="23" count-total="96"/>
+<row category="VM: Stack" persistent-bytes="1146880" count-persistent="2" total-bytes="2293760" transient-bytes="1146880" count-events="6" count-transient="2" count-total="4"/>
+<row category="CFString (immutable)" persistent-bytes="1103184" count-persistent="15995" total-bytes="37230128" transient-bytes="36126944" count-events="380023" count-transient="182014" count-total="198009"/>
+<row category="CFRetained" persistent-bytes="808464" count-persistent="7973" total-bytes="883312" transient-bytes="74848" count-events="9209" count-transient="618" count-total="8591"/>
+<row category="NSPathStore2" persistent-bytes="768368" count-persistent="1432" total-bytes="5626976" transient-bytes="4858608" count-events="41246" count-transient="19907" count-total="21339"/>
+<row category="Malloc 320 Bytes" persistent-bytes="757760" count-persistent="2368" total-bytes="1996160" transient-bytes="1238400" count-events="10078" count-transient="3870" count-total="6238"/>
+<row category="Malloc 32 Bytes" persistent-bytes="756768" count-persistent="23649" total-bytes="4125504" transient-bytes="3368736" count-events="232413" count-transient="105273" count-total="128922"/>
+<row category="Malloc 48 Bytes" persistent-bytes="645888" count-persistent="13456" total-bytes="4612800" transient-bytes="3966912" count-events="177709" count-transient="82644" count-total="96100"/>
+<row category="Malloc 8.00 KiB" persistent-bytes="630784" count-persistent="77" total-bytes="3162112" transient-bytes="2531328" count-events="695" count-transient="309" count-total="386"/>
+<row category="Malloc 2.00 KiB" persistent-bytes="493568" count-persistent="241" total-bytes="1980416" transient-bytes="1486848" count-events="1686" count-transient="726" count-total="967"/>
+<row category="VM: UILabel (CALayer)" persistent-bytes="425984" count-persistent="4" total-bytes="442368" transient-bytes="16384" count-events="6" count-transient="1" count-total="5"/>
+<row category="VM: UITextFieldLabel (CALayer)" persistent-bytes="409600" count-persistent="5" total-bytes="409600" transient-bytes="0" count-events="5" count-transient="0" count-total="5"/>
+<row category="Malloc 384 Bytes" persistent-bytes="332928" count-persistent="867" total-bytes="980352" transient-bytes="647424" count-events="4236" count-transient="1686" count-total="2553"/>
+<row category="Malloc 1.00 KiB" persistent-bytes="322560" count-persistent="315" total-bytes="1623040" transient-bytes="1300480" count-events="2849" count-transient="1270" count-total="1585"/>
+<row category="Malloc 128 Bytes" persistent-bytes="315392" count-persistent="2464" total-bytes="2515584" transient-bytes="2200192" count-events="36793" count-transient="17189" count-total="19653"/>
+<row category="Malloc 64 Bytes" persistent-bytes="312384" count-persistent="4881" total-bytes="5203264" transient-bytes="4890880" count-events="157079" count-transient="76420" count-total="81301"/>
+<row category="VM: CoreAnimation" persistent-bytes="311296" count-persistent="18" total-bytes="1622016" transient-bytes="1310720" count-events="54" count-transient="18" count-total="36"/>
+<row category="Malloc 20.00 KiB" persistent-bytes="286720" count-persistent="14" total-bytes="839680" transient-bytes="552960" count-events="67" count-transient="27" count-total="41"/>
+<row category="Malloc 5.00 KiB" persistent-bytes="271360" count-persistent="53" total-bytes="1428480" transient-bytes="1157120" count-events="501" count-transient="226" count-total="279"/>
+<row category="Malloc 80 Bytes" persistent-bytes="268880" count-persistent="3361" total-bytes="2676800" transient-bytes="2407920" count-events="63445" count-transient="30099" count-total="33460"/>
+<row category="Malloc 16 Bytes" persistent-bytes="265360" count-persistent="16585" total-bytes="1650848" transient-bytes="1385488" count-events="187226" count-transient="86593" count-total="103178"/>
+<row category="VM: Activity Tracing" persistent-bytes="262144" count-persistent="1" total-bytes="262144" transient-bytes="0" count-events="1" count-transient="0" count-total="1"/>
+<row category="_DictionaryStorage&lt;UInt, _UICustomTraitStorage.TraitValue&gt;" persistent-bytes="252096" count-persistent="619" total-bytes="628416" transient-bytes="376320" count-events="2243" count-transient="812" count-total="1431"/>
+<row category="GestureNode&lt;()&gt;" persistent-bytes="249280" count-persistent="779" total-bytes="270400" transient-bytes="21120" count-events="911" count-transient="66" count-total="845"/>
+<row category="UITraitCollection" persistent-bytes="248960" count-persistent="778" total-bytes="654400" transient-bytes="405440" count-events="3312" count-transient="1267" count-total="2045"/>
+<row category="Malloc 80.00 KiB" persistent-bytes="245760" count-persistent="3" total-bytes="409600" transient-bytes="163840" count-events="7" count-transient="2" count-total="5"/>
+<row category="Malloc 96 Bytes" persistent-bytes="242592" count-persistent="2527" total-bytes="2315904" transient-bytes="2073312" count-events="45561" count-transient="21597" count-total="24124"/>
+<row category="Malloc 10.00 KiB" persistent-bytes="225280" count-persistent="22" total-bytes="26490880" transient-bytes="26265600" count-events="5152" count-transient="2565" count-total="2587"/>
+<row category="Malloc 4.00 KiB" persistent-bytes="212992" count-persistent="52" total-bytes="2641920" transient-bytes="2428928" count-events="1233" count-transient="593" count-total="645"/>
+<row category="VM: UIButtonLabel (CALayer)" persistent-bytes="212992" count-persistent="7" total-bytes="212992" transient-bytes="0" count-events="7" count-transient="0" count-total="7"/>
+<row category="Malloc 256 Bytes" persistent-bytes="211456" count-persistent="826" total-bytes="1196288" transient-bytes="984832" count-events="8513" count-transient="3847" count-total="4673"/>
+<row category="VM: CoreUI Image Data" persistent-bytes="196608" count-persistent="1" total-bytes="1556480" transient-bytes="1359872" count-events="17" count-transient="8" count-total="9"/>
+<row category="Malloc 512 Bytes" persistent-bytes="182272" count-persistent="356" total-bytes="1165824" transient-bytes="983552" count-events="4191" count-transient="1921" count-total="2277"/>
+<row category="__NSArrayM" persistent-bytes="140496" count-persistent="2927" total-bytes="2237280" transient-bytes="2096784" count-events="90293" count-transient="43683" count-total="46610"/>
+<row category="UnknownObjectType" persistent-bytes="102944" count-persistent="2122" total-bytes="2459488" transient-bytes="2356544" count-events="91290" count-transient="44584" count-total="46706"/>
+<row category="Malloc 1.25 KiB" persistent-bytes="88320" count-persistent="69" total-bytes="3875840" transient-bytes="3787520" count-events="5980" count-transient="2959" count-total="3028"/>
+<row category="Malloc 640 Bytes" persistent-bytes="79360" count-persistent="124" total-bytes="6637440" transient-bytes="6558080" count-events="20605" count-transient="10247" count-total="10371"/>
+<row category="Malloc 224 Bytes" persistent-bytes="67872" count-persistent="303" total-bytes="2091264" transient-bytes="2023392" count-events="18336" count-transient="9033" count-total="9336"/>
+<row category="__NSMallocBlock__" persistent-bytes="65968" count-persistent="1254" total-bytes="1687744" transient-bytes="1621776" count-events="67038" count-transient="32892" count-total="34146"/>
+<row category="Swift.__StringStorage" persistent-bytes="62288" count-persistent="552" total-bytes="1040608" transient-bytes="978320" count-events="16538" count-transient="7993" count-total="8545"/>
+<row category="Malloc 1.50 KiB" persistent-bytes="58368" count-persistent="38" total-bytes="1089024" transient-bytes="1030656" count-events="1367" count-transient="671" count-total="709"/>
+<row category="Malloc 32.00 KiB" persistent-bytes="32768" count-persistent="1" total-bytes="3670016" transient-bytes="3637248" count-events="223" count-transient="111" count-total="112"/>
+<row category="Malloc 2.50 KiB" persistent-bytes="20480" count-persistent="8" total-bytes="3348480" transient-bytes="3328000" count-events="2602" count-transient="1300" count-total="1308"/>
+<row category="CFString (mutable)" persistent-bytes="3360" count-persistent="70" total-bytes="1654608" transient-bytes="1651248" count-events="68872" count-transient="34401" count-total="34471"/>
+<row category="_DictionaryStorage&lt;GlassMaterialProvider.ResolvedComposite.Key, Double&gt;" persistent-bytes="2240" count-persistent="5" total-bytes="2831552" transient-bytes="2829312" count-events="6455" count-transient="3225" count-total="3230"/>
+<row category="VM: Allocation 16.00 KiB" persistent-bytes="0" count-persistent="0" total-bytes="2015232" transient-bytes="2015232" count-events="246" count-transient="123" count-total="123"/>
+<row category="VM: Allocation 96.00 KiB" persistent-bytes="0" count-persistent="0" total-bytes="6291456" transient-bytes="6291456" count-events="128" count-transient="64" count-total="64"/>
+</node></trace-query-result>
