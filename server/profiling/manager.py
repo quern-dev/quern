@@ -1102,6 +1102,7 @@ class ProfileManager:
             if current is not None and current.readers:
                 continue
             self._profiles.pop(name, None)
+            self._leak_locks.pop(name, None)
             await asyncio.to_thread(shutil.rmtree, directory, True)
             used -= sizes[name]
             evicted.append({"id": name, "principal": owner})
@@ -1276,6 +1277,11 @@ class ProfileManager:
                     f"{verb} did not finish within {timeout:.0f} s: this trace's Allocations "
                     "List is too large to read here. download_profile and open it in "
                     "Instruments.", 504) from e
+            except ET.ParseError as e:
+                # Fed as it arrives, a fault in the middle surfaces here, not
+                # at close (review): xctrace's fault, said as one.
+                await asyncio.shield(_end(proc))
+                raise ProfileError(f"{verb} wrote what is not XML: {e}", 502) from e
             except BaseException:
                 await asyncio.shield(_end(proc))
                 raise

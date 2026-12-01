@@ -24,7 +24,8 @@ options-fail. A track detail export (#616) prints sim-memory-leaks.xml or
 sim-memory-statistics.xml, real exports of a memory profile of the probe app
 (the statistics cut to the 54 rows that lead by persistent or transient bytes);
 detail-fail=<detail> fails one, detail-empty=<detail> matches nothing,
-detail-slow=<detail> takes 30 s, detail-cut=<detail> stops mid-way. Allocations
+detail-slow=<detail> takes 30 s (its pid in <trace's parent>/export-pid),
+detail-cut=<detail> stops mid-way, detail-bad=<detail> is not XML from the start. Allocations
 List prints sim-memory-allocations-list.xml: the real stacks of one leak of each
 type, given to every address the Leaks fixture lists but two (which then have
 no allocation), cut to 14 frames. Each detail exported is noted in <trace's
@@ -158,9 +159,12 @@ def _detail(xpath):
             "Allocations List": "sim-memory-allocations-list"}[detail]
     text = (HERE / f"{name}.xml").read_text()
     if detail in (_modes("detail-slow")):
+        (Path(arg("--input")).parent / "export-pid").write_text(str(os.getpid()))
         sys.stdout.write(text[:1000])
         sys.stdout.flush()
         time.sleep(30)
+    if detail in _modes("detail-bad"):
+        text = '<?xml version="1.0"?><trace-query-result><node><row></nope>' + text
     if detail in _modes("detail-cut"):
         text = text[:len(text) // 2]
     sys.stdout.write(text)

@@ -124,9 +124,9 @@ When xctrace refuses (a track or detail that is not there), the error is xctrace
   }, async ({ profile_id, ...question }) => {
     try {
       const id = checkId(profile_id);
-      // leak_stacks may export a whole Allocations List: the server gives it
-      // 600 s, so the wait here is longer than that.
-      const timeout = question.what === "leak_stacks" ? 660_000 : 150_000;
+      // leak_stacks may read the toc and Leaks (120 s each at most) and then a
+      // whole Allocations List (600 s): the wait here is longer than all three.
+      const timeout = question.what === "leak_stacks" ? 900_000 : 150_000;
       const result = await apiRequest("GET", `/api/v1/profiles/${id}/query`, question, undefined,
         timeout) as { output: string } & Record<string, unknown>;
       const { output, ...meta } = result;
