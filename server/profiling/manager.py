@@ -389,8 +389,8 @@ class ProfileManager:
             if not getattr(chosen, "windowable", True):
                 raise ProfileError(
                     f"window_s does not go with the {preset} preset: --window does not shorten "
-                    f"a {chosen.template} recording (measured: 1.3 GB kept of 60 s windowed, "
-                    "1.2 GB without). Leave window_s out, and keep time_limit_s short.")
+                    f"a {chosen.template} recording (measured: {chosen.window_why}). Leave "
+                    "window_s out, and keep time_limit_s short.")
             if preset == "launch":
                 # The launch happens at the start of the recording, and a
                 # window keeps only its end: the summary would say the app

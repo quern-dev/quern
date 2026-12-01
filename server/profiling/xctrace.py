@@ -94,6 +94,8 @@ class Preset:
     limit_why: str = ""
     #: Whether `--window` shortens what it keeps: measured not to for Leaks.
     windowable: bool = True
+    #: What was measured when it did not, for the refusal.
+    window_why: str = ""
     #: What the summary reads with `xctrace show`, for a template quern has
     #: no table reader for.
     details: tuple[DetailRead, ...] = ()
@@ -123,16 +125,18 @@ PRESETS: dict[str, Preset] = {
                      "and Leaks",
                      options={"Allocations": {"recordReferenceCounts": False}},
                      max_time_limit_s=120, windowable=False,
+                     window_why="1.3 GB kept of 60 s windowed, 1.2 GB without",
                      limit_why="~150 MB in 40 s on a simulator"),
     # Simulators record no SwiftUI data (measured on iOS 27.2: the SwiftUI
     # instrument alone saved a trace with none, and the template's Hitches is
     # refused there), so it is physical devices only. Its trace grows fast:
-    # 207 MB for 35 s on an iPhone 11.
+    # 207 MB for 35 s on an iPhone 11, and `--window` does not shorten it.
     "swiftui": Preset(
         "SwiftUI", (), False,
         "SwiftUI view body updates, the long ones first, with what caused them: the "
         "SwiftUI template",
-        max_time_limit_s=60, limit_why="207 MB in 35 s on an iPhone 11",
+        max_time_limit_s=60, limit_why="207 MB in 35 s on an iPhone 11", windowable=False,
+        window_why="a 10 s window kept all 32 s, 218 MB, on an iPhone 11",
         details=(DetailRead("long_updates", "SwiftUI", "list", "Long Updates",
                             "SwiftUI's long updates, longest first",
                             columns=("Start", "Duration", "Update Type", "View Name", "Module",

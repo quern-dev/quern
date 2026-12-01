@@ -13,6 +13,6 @@ Each of these is one Instruments template, recorded like any profile (`start_pro
 | `coredata` | Data Persistence | `fetches`, `saves`, `faults`: each slowest first, with the entity and count for a fetch | Simulators and iPhones |
 | `power` | Power Profiler | `power`: average power impact by CPU, GPU, display and networking; `thermal`: the device's thermal state over the recording. It pairs with `set_device_condition`'s thermal states | Physical iPhones only: simulators refuse it |
 
-`window_s` works with these: measured on a simulator, a 5 s window kept 10 s of a 30 s recording for Swift Concurrency, File Activity, Logging and Data Persistence.
+`window_s` works with all but `swiftui`: a 5 s window kept 10 s of a 30 s recording for Swift Concurrency, File Activity, Logging and Data Persistence on a simulator, and a 10 s window 20 s of Power Profiler's on an iPhone 11. For SwiftUI it kept everything (all 32 s, 218 MB), so `window_s` is refused there.
 
 The summary is a first look. For a SwiftUI update's causes, a task's creation call tree, or a file call's stack, use `query_profile` with `what="toc"` to list every detail the trace has, then `what="show"`.

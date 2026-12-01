@@ -61,6 +61,20 @@ class TestThePresets:
         assert e.value.status == 400
 
 
+    async def test_swiftui_refuses_a_window_saying_what_was_measured(self, state):
+        m = _manager()
+        with pytest.raises(ProfileError, match=r"does not shorten a SwiftUI .*kept all 32 s") as e:
+            await _start(m, udid=PHONE, platform="device", preset="swiftui", limit=60,
+                         window_s=10)
+        assert e.value.status == 400 and m.list() == []
+
+    @pytest.mark.parametrize("name", ["concurrency", "signposts", "files", "coredata", "power"])
+    def test_the_others_take_a_window(self, name):
+        # Measured: a 5 s window kept 10 s of 30 for the four on a simulator,
+        # and a 10 s window 20 s of Power Profiler's on an iPhone 11.
+        assert xt.PRESETS[name].windowable
+
+
 class TestReadingASummary:
     def test_a_tree_is_kept_to_its_depth_with_its_columns(self):
         rows = xt.parse_summary_tree(_shown("show-concurrency-task_states"), depth=1)
