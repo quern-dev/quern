@@ -6,8 +6,9 @@ import asyncio
 import contextlib
 import os
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
@@ -17,7 +18,7 @@ from server.api.device import _get_controller, _handle_device_error
 from server.config import profile_settings
 from server.device.ios.devicectl import spellings_of
 from server.logging_ext import current_action
-from server.models import DeviceError, DeviceType, StartProfileRequest
+from server.models import DeviceError, DeviceType, QueryProfileRequest, StartProfileRequest
 from server.profiling import android as ad
 from server.profiling import xctrace as xt
 from server.profiling.manager import ID, ProfileError, ProfileManager
@@ -190,6 +191,33 @@ async def list_profiles(request: Request) -> dict:
 async def get_profile(request: Request, profile_id: str) -> dict:
     """One profile: its state and, once finished, its summary."""
     return await asyncio.to_thread(_own(request, profile_id).view)
+
+
+@router.get("/{profile_id}/query")
+async def query_profile(request: Request, profile_id: str,
+                        body: Annotated[QueryProfileRequest, Query()]) -> dict:
+    """Ask xctrace about a finished iOS profile's trace on this server (#616),
+    so an agent can dig in without downloading it. A GET, as the profile's
+    other reads are: it changes nothing, and a client key with view access
+    may ask of its own profiles (a POST would read as a change and need more)."""
+    profile = _own(request, profile_id)
+    show = {}
+    if body.what == "show":
+        detail = next(d for d in ("calltree", "summary", "list_") if getattr(body, d))
+        show = {
+            "track": body.track, "detail": detail.rstrip("_"), "name": getattr(body, detail),
+            "time_start_ns": None if body.time_start_s is None else round(body.time_start_s * 1e9),
+            "duration_ns": None if body.duration_s is None else round(body.duration_s * 1e9),
+            "functions": body.functions, "filters": body.filters, "sort": body.sort,
+            "ascending": body.ascending, "minimum_values": body.minimum_values,
+            "focus": body.focus, "title": body.title,
+        }
+    try:
+        return await _manager(request).query(
+            profile, what=body.what, max_chars=body.max_chars, track_type=body.type,
+            max_depth=body.max_depth, min_weight_percent=body.min_weight_percent, **show)
+    except ProfileError as e:
+        raise _error(e) from e
 
 
 @router.get("/{profile_id}/files/{name}")

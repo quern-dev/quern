@@ -91,6 +91,48 @@ summary.hangs lists main-thread hangs: start_s (seconds into the recording), dur
     }
   });
 
+  server.registerTool("query_profile", {
+    description: `Ask xctrace about a finished iOS profile's trace where it is kept, on the server, without downloading it: xctrace's own toc, list tracks and show. Start with what="toc" (the default): it lists the trace's tracks, and the details each offers as [calltree], [summary] or [list] with their names. Then what="show" with that track and exactly one detail name. A track inside a process or thread comes from what="tracks" with a dynamic type toc lists, such as "Process/Thread".
+
+A whole call tree is large: one 5 s simulator recording's was 1.8 MB, 17,000 rows, of which 84 carried 5% of the weight or more. Narrow it before reading: min_weight_percent (5 keeps the heavy rows), max_depth, a time window (time_start_s, duration_s; for a hang in get_profile's summary, time_start_s is its start_s and duration_s is its duration_ms / 1000), or functions such as hide-system-libraries or invert-calltree. Rows are marked with the heaviest stack and carry node ids that focus and xctrace's functions take. The answer is cut at max_chars (default 20,000) and says so in truncated and note. A summary prints as text, a call tree or list as markdown.
+
+When xctrace refuses (a track or detail that is not there), the error is xctrace's own words, which name what is there. iOS only: an Android profile is a perfetto trace, for download_profile and ui.perfetto.dev. A client key queries only its own profiles.`,
+    inputSchema: strictParams({
+      profile_id: z.string().describe("The profile's id, from start_profile or get_profile"),
+      what: z.enum(["toc", "tracks", "show"]).optional().describe("toc (default): tracks and their details. tracks: the tracks of one dynamic type. show: one detail"),
+      type: z.string().optional().describe('For what="tracks": a dynamic track shape from toc, e.g. "Process/Thread"'),
+      track: z.string().optional().describe('For what="show": a track path from toc or tracks, e.g. "Time Profiler" or "Hangs"'),
+      calltree: z.string().optional().describe('For what="show": a [calltree] detail name, e.g. "Profile"'),
+      summary: z.string().optional().describe('For what="show": a [summary] detail name, e.g. "Summary: Hangs"'),
+      list: z.string().optional().describe('For what="show": a [list] detail name, e.g. "Hangs"'),
+      time_start_s: z.number().min(0).optional().describe("Show only from this many seconds into the recording"),
+      duration_s: z.number().positive().optional().describe("Show only this many seconds, from time_start_s (or the start)"),
+      functions: z.array(z.string()).max(16).optional().describe("xctrace call tree functions, in order: hide-system-libraries, invert-calltree, flatten-recursion, separate-by-thread, and the rest xctrace lists"),
+      filters: z.array(z.string()).max(16).optional().describe('Keep rows whose column holds a value: "Column=value"'),
+      minimum_values: z.array(z.string()).max(16).optional().describe('Summary or list rows at least this: "Duration=100ms"'),
+      sort: z.string().optional().describe("Order rows by this column's title, largest first"),
+      ascending: z.boolean().optional().describe("With sort: smallest first"),
+      focus: z.string().optional().describe("A summary row's node id: follow its focus action to the detail behind it"),
+      title: z.string().optional().describe("With focus: which focus action, when a row has several"),
+      max_depth: z.number().int().min(1).optional().describe("A call tree: leave out rows deeper than this"),
+      min_weight_percent: z.number().positive().max(100).optional().describe("A call tree: leave out rows lighter than this percentage of the tree shown -- a thread's own tree when track is a thread (e.g. 5)"),
+      max_chars: z.number().int().min(500).max(200000).optional().describe("Cut the answer here (default 20000)"),
+    }),
+  }, async ({ profile_id, ...question }) => {
+    try {
+      const id = checkId(profile_id);
+      const result = await apiRequest("GET", `/api/v1/profiles/${id}/query`, question, undefined,
+        150_000) as { output: string } & Record<string, unknown>;
+      const { output, ...meta } = result;
+      return { content: [
+        { type: "text" as const, text: JSON.stringify(meta, null, 2) },
+        { type: "text" as const, text: output },
+      ] };
+    } catch (e) {
+      return failure(e);
+    }
+  });
+
   server.registerTool("download_profile", {
     description: "Copy a profile to a directory on this machine: summary.json, its log and, once finished, the trace -- profile.trace.zip for iOS (unzip it and open profile.trace in Instruments), profile.pftrace for Android (open it at ui.perfetto.dev). A failed profile has no trace to download, only its log. For when the server is another machine. A client key downloads only its own profiles.",
     inputSchema: strictParams({

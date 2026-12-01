@@ -38,6 +38,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Unpack
 
 from server import config as config_mod
 from server.device.ios._xcode import needs_xcode, xcode_available
@@ -282,6 +283,18 @@ def _records_into(command: str | None, trace: Path) -> bool:
     reused pid never passes for the profile's process."""
     return bool(command) and "xctrace" in command and f" --output {trace} " in f" {command} "
 
+
+
+#: How to ask a smaller question of a trace (#616).
+NARROW = ("Narrow it: a time window (time_start_s, duration_s), filters or minimum_values, "
+          "and for a call tree max_depth, min_weight_percent, or functions such as "
+          "hide-system-libraries.")
+# For a query xctrace was too slow over: only what xctrace itself is asked
+# changes its work. max_depth and min_weight_percent cut the answer after it
+# returns, so retrying with them would time out the same way.
+NARROW_SLOW = ("Ask xctrace for less: a time window (time_start_s, duration_s), filters or "
+               "minimum_values, or functions such as hide-system-libraries. max_depth and "
+               "min_weight_percent cut the answer afterwards, so they would not make it faster.")
 
 
 def _why(e: BaseException) -> str:
@@ -725,8 +738,10 @@ class ProfileManager:
     async def _export(self, trace: Path, schema: str | None) -> str:
         return await self._run_xctrace(xt.export_command(self.xctrace, trace, schema))
 
-    async def _run_xctrace(self, cmd: list[str]) -> str:
-        """One xctrace reading command: its output, or ProfileError with its words."""
+    async def _run_xctrace(self, cmd: list[str], refused_status: int = 500) -> str:
+        """One xctrace reading command: its output, or ProfileError with its words.
+        `refused_status` is the status when xctrace answers with an error: a
+        server fault for quern's own reads, the caller's for a query it wrote."""
         verb = f"xctrace {cmd[len(self.xctrace)]}"
         if not await asyncio.to_thread(xcode_available):
             # A profile resumed at start-up, recorded before Xcode went, is
@@ -745,7 +760,7 @@ class ProfileManager:
             raise
         if proc.returncode != 0:
             raise ProfileError(f"{verb} failed: {err.decode(errors='replace').strip()}"
-                               f" (exit {proc.returncode})", 500)
+                               f" (exit {proc.returncode})", refused_status)
         return out.decode(errors="replace")
 
     async def summarize(self, profile: Profile) -> dict:
@@ -965,6 +980,71 @@ class ProfileManager:
         return {"evicted": evicted, "used_bytes": used, "budget_bytes": limit}
 
     # -- files -----------------------------------------------------------------
+
+    async def query(self, profile: Profile, *, what: str, max_chars: int,
+                    track_type: str | None = None, max_depth: int | None = None,
+                    min_weight_percent: float | None = None,
+                    **show: Unpack[xt.ShowArgs]) -> dict:
+        """Ask xctrace about a finished iOS profile's own trace (#616): its
+        table of contents, the tracks of one dynamic type, or one detail.
+        The answer is capped at `max_chars`, and says how much was left out."""
+        if self._profiles.get(profile.id) is not profile:
+            raise ProfileError(f"{profile.id} was removed to make room", 404)
+        if profile.android:
+            raise ProfileError(
+                f"{profile.id} is an Android profile: its perfetto trace is read with "
+                "trace_processor or ui.perfetto.dev, not xctrace. download_profile fetches it.",
+                422)
+        if profile.state != "finished":
+            raise ProfileError(
+                f"{profile.id} is {profile.state}: its trace can be queried once finished", 409)
+        if not profile.trace.is_dir() or profile.trace.is_symlink():
+            raise ProfileError(f"{profile.id} has no trace bundle to query", 404)
+        if what == "toc":
+            cmd = xt.toc_command(self.xctrace, profile.trace)
+        elif what == "tracks":
+            cmd = xt.tracks_command(self.xctrace, profile.trace, track_type or "")
+        else:
+            cmd = xt.show_command(self.xctrace, profile.trace, **show)
+        profile.readers += 1
+        try:
+            out = await self._run_xctrace(cmd, refused_status=422)
+        except TimeoutError as e:
+            # A bare TimeoutError reached the route as a 500 with no words
+            # (review). The likeliest cause is a whole call tree, and the
+            # same question asked again times out again, so say how to narrow.
+            raise ProfileError(f"{_why(e)}. {NARROW_SLOW}", 504) from e
+        finally:
+            profile.readers -= 1
+        dropped, ignored = 0, []
+        if what == "show" and show.get("detail") == "calltree":
+            # Off the event loop: a whole call tree is ~1.8 MB, 17,000 rows.
+            out, dropped, ignored = await asyncio.to_thread(
+                xt.cut_calltree, out, max_depth=max_depth,
+                min_weight_percent=min_weight_percent)
+        text, truncated = xt.cap(out, max_chars)
+        answer = {"profile_id": profile.id, "what": what, "output": text,
+                  "chars": len(text), "total_chars": len(out), "truncated": truncated}
+        notes = []
+        if dropped:
+            # Rows dropped by a cut are not a truncation: total_chars counts
+            # what was left, so say so whether or not the cap cut too.
+            answer["rows_dropped"] = dropped
+            applied = [name for name, value in (("max_depth", max_depth),
+                                                ("min_weight_percent", min_weight_percent))
+                       if value is not None and name not in ignored]
+            notes.append(f"{dropped:,} call tree rows were left out by {' and '.join(applied)}; "
+                         "total_chars counts what was left.")
+        if ignored:
+            answer["ignored"] = ignored
+            notes.append(f"{' and '.join(ignored)} could not be applied: this call tree has "
+                         "no column for it (tree level for max_depth, Weight or Duration for "
+                         "min_weight_percent).")
+        if truncated:
+            notes.append(f"Cut at {len(text):,} of {len(out):,} characters. {NARROW}")
+        if notes:
+            answer["note"] = " ".join(notes)
+        return answer
 
     async def zip_trace(self, profile: Profile) -> Path:
         """A temporary zip of the trace bundle; the caller removes it."""
