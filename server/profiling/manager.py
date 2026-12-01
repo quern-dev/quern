@@ -377,6 +377,17 @@ class ProfileManager:
                     "Leave window_s out, or profile an iOS app.", 422)
             if not WINDOW_MIN_S <= window_s <= WINDOW_MAX_S:
                 raise ProfileError(f"window_s must be {WINDOW_MIN_S} to {WINDOW_MAX_S}")
+            if preset == "launch":
+                # The launch happens at the start of the recording, and a
+                # window keeps only its end: the summary would say the app
+                # recorded no launch phases when the window dropped them.
+                raise ProfileError(
+                    "window_s does not go with the launch preset: the launch is at the start "
+                    "of the recording, and a window keeps only its end. Leave window_s out.")
+            if window_s >= time_limit_s:
+                raise ProfileError(
+                    f"window_s ({window_s}) must be shorter than time_limit_s ({time_limit_s}): "
+                    "a window that long keeps the whole recording. Leave window_s out.")
         limit = TIME_LIMIT_MAX_S if window_s is None else WINDOWED_TIME_LIMIT_MAX_S
         if not 1 <= time_limit_s <= limit:
             raise ProfileError(

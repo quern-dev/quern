@@ -48,7 +48,7 @@ One profile per device at a time; the device must be reserved by this session wh
       udid: z.string().optional().describe("Target device UDID (defaults to the active device)"),
       preset: z.enum(["hangs", "cpu", "hitches", "launch", "frames"]).optional().describe("What to record (default hangs). hitches and launch are iOS only, frames Android only"),
       time_limit_s: z.number().int().min(1).max(1800).optional().describe("Stop by itself after this many seconds (default 30; up to 300, or 1800 with window_s)"),
-      window_s: z.number().int().min(5).max(60).optional().describe("iOS only. A flight recorder: keep only the last window_s to 2 x window_s seconds before the stop, so the profile can run up to 30 minutes waiting for a rare hang, and stop_profile right after it. Times in the summary then count from the start of what was kept"),
+      window_s: z.number().int().min(5).max(60).optional().describe("iOS only. A flight recorder: keep only the last window_s to 2 x window_s seconds before the stop, so the profile can run up to 30 minutes waiting for a rare hang, and stop_profile right after it. Times in the summary then count from the start of what was kept. Must be shorter than time_limit_s; not with the launch preset, whose launch falls before what is kept"),
     }),
   }, async (args) => {
     try {

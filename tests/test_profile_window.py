@@ -16,7 +16,7 @@ import pytest
 from server.profiling import manager as manager_mod
 from server.profiling import xctrace as xt
 from server.profiling.manager import ProfileError
-from tests.test_profiles import SIM, _client, _finished, _manager, _start
+from tests.test_profiles import PHONE, SIM, _client, _finished, _manager, _start
 from tests.test_profiles import app as app  # noqa: F401 -- the route fixture
 from tests.test_profiles import state as state  # noqa: F401 -- the manager fixture
 
@@ -90,6 +90,8 @@ class TestTheManager:
         (1801, 10, "1 to 1800"),
         (30, 4, "window_s must be 5 to 60"),
         (30, 61, "window_s must be 5 to 60"),
+        (10, 10, "must be shorter than time_limit_s"),   # it would keep everything
+        (10, 60, "must be shorter than time_limit_s"),
     ])
     async def test_limits(self, state, limit, window, says):
         m = _manager()
@@ -104,6 +106,15 @@ class TestTheManager:
             await _start(m, udid="emulator-5554", platform="android", window_s=10)
         assert e.value.status == 422 and m.list() == []
         assert not (state / "profiles").exists() or not any((state / "profiles").iterdir())
+
+    async def test_the_launch_preset_is_refused(self, state):
+        # A launch is at the start of the recording, and a window keeps its end:
+        # the summary would say no launch was recorded when the window dropped it.
+        m = _manager()
+        with pytest.raises(ProfileError, match="launch preset") as e:
+            await _start(m, udid=PHONE, platform="device", preset="launch", limit=600,
+                         window_s=10)
+        assert e.value.status == 400 and m.list() == [] and PHONE not in m._active
 
     def test_the_bounds_are_what_was_decided(self):
         assert (manager_mod.WINDOW_MIN_S, manager_mod.WINDOW_MAX_S) == (5, 60)
