@@ -14,6 +14,8 @@ An element can be in the tree and still not be tappable. A sheet, the keyboard, 
 
 The answer's `occlusion` field counts `checked`, `occluded` and `could_not_check`. In `format: "text"` the header carries the same counts, and an occluded element's line ends `occluded_by=...`.
 
+`wait_for_element` with `condition: "visible"` uses the same check on its own matches, so a covered element is not visible (`quern://guide/ui/waiting`).
+
 **Where and what it costs.** On an iOS simulator read through the accessibility tree only, where `tap_element` checks its landings too; anywhere else nothing is checked and `occlusion.note` says so. One hit-test per interactive element: measured on an iOS 27.2 simulator, Settings' 13 took about 3 s, against 0.15 s for a plain read. Ask for it when a tap or a wait surprises you, not on every read.
 
 **What it can't see.** A tap through blank space that is no element -- an overlay's empty area over a row -- answers as the row, so the row reads as clear. Measured: with Settings' search open, Camera under the results' blank area reads `occluded: false`, and a tap there opens nothing. No tree can show this; `verify_changed: true` on the tap is the check after the fact.

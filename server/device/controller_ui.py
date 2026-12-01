@@ -747,6 +747,11 @@ def _encloses(e: UIElement, frame: dict[str, float]) -> bool:
 #: frame, are what keep an earlier screen from deciding.
 _TREE_FRESH_S = 10.0
 
+#: How many of a `visible` wait's matches are hit-tested a poll (#816): enough
+#: for an element and the copies an overlay leaves behind it, bounded so a
+#: label every row shares does not cost a quarter-second a row.
+_VISIBLE_CHECKED = 4
+
 
 def _is_the_hit(e: UIElement, frame: dict[str, float], hit: dict | None,
                 slack: float = 0.5) -> bool:
@@ -2214,7 +2219,8 @@ class DeviceControllerUI:
             return None
         return elements or None
 
-    async def mark_occlusion(self, udid: str, elements: list[UIElement]) -> dict:
+    async def mark_occlusion(self, udid: str, elements: list[UIElement], *,
+                             interactive_only: bool = True) -> dict:
         """Set `occluded` / `occluded_by` on the interactive elements of a read
         just made, and say what was checked (#816).
 
@@ -2227,14 +2233,16 @@ class DeviceControllerUI:
         Only on an iOS simulator read through the accessibility tree, where
         `tap_element` checks its landings too; elsewhere nothing is set and the
         answer says why. It marks the elements it is given, so a caller holding
-        the cached read passes copies.
+        the cached read passes copies. `interactive_only=False` checks every
+        element with a frame: a wait for `visible` checks what it matched,
+        whatever its type.
         """
         if not self._checks_landing(udid):
             return {"checked": 0, "occluded": 0, "could_not_check": 0,
                     "note": ("occlusion is checked on an iOS simulator read through "
                              "the accessibility tree only; nothing was checked here")}
-        targets = [e for e in elements
-                   if e.frame and e.type.lower() in _INTERACTIVE_TYPES]
+        targets = [e for e in elements if e.frame
+                   and (not interactive_only or e.type.lower() in _INTERACTIVE_TYPES)]
         bounds = self._screen_bounds.get(udid)
         reader = self._ui_backend(udid)
         hits: list[tuple[UIElement, dict]] = []
@@ -2278,6 +2286,29 @@ class DeviceControllerUI:
         return {"checked": len(checked),
                 "occluded": sum(1 for e in checked if e.occluded),
                 "could_not_check": unknown}
+
+    async def _first_reachable(self, udid: str, matches: list[UIElement]) -> UIElement:
+        """For a wait on `visible` (#816): the first of `matches`, in tree
+        order, that a tap would reach -- marked by `mark_occlusion`, on a copy
+        -- or, when every one checked is covered or off screen, the first,
+        marked so. With Settings' search open the root's rows stay in the tree
+        behind the suggestions, so "Accessibility" is there twice, and only
+        the suggestion can be tapped.
+
+        At most `_VISIBLE_CHECKED` matches are hit-tested, a quarter-second
+        each. A check that fails leaves the first match unmarked, which reads
+        as visible, as it did before.
+        """
+        candidates = [m.model_copy() for m in matches[:_VISIBLE_CHECKED]]
+        try:
+            await self.mark_occlusion(udid, candidates, interactive_only=False)
+        except Exception:
+            logger.debug("could not check a visible wait's matches", exc_info=True)
+            return matches[0]
+        # A match with no frame is never visible, so it is never the one taken
+        # over a later one that is (CodeRabbit on #837).
+        return next((c for c in candidates if c.frame is not None and c.occluded is not True),
+                    candidates[0])
 
     def _remember_screen(self, udid: str, raw) -> None:
         """Keep the screen's size from a raw tree, for reads that filter it out."""
@@ -4502,8 +4533,11 @@ class DeviceControllerUI:
             return el is None
 
         def check_visible(el: UIElement | None) -> bool:
-            # Treat visible as "exists and has a frame"
-            return el is not None and el.frame is not None
+            # Exists, has a frame, and is not shown to be covered or off
+            # screen (#816). Where occlusion is checked, the poll below has
+            # already marked it; unmarked -- not checked, or could not tell --
+            # is visible, as before, by the rule a tap is let through by.
+            return el is not None and el.frame is not None and el.occluded is not True
 
         def check_enabled(el: UIElement | None) -> bool:
             return el is not None and el.enabled
@@ -4657,6 +4691,13 @@ class DeviceControllerUI:
 
             # Get first match (or None if no matches)
             current_element = matches[0] if matches else None
+            if (condition == WaitCondition.VISIBLE and current_element is not None
+                    and self._checks_landing(resolved)):
+                current_element = await self._first_reachable(resolved, matches)
+                # The hit-tests take time: measured again, so a check that ate
+                # the rest of the timeout does not buy another poll, and the
+                # answer's elapsed time includes it (CodeRabbit on #837).
+                elapsed = time.time() - start_time
             last_element = current_element
             # More than one: the first in tree order is the one judged, and
             # the answer says how many there were, as get_element_state's
