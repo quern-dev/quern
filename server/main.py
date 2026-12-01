@@ -83,7 +83,7 @@ from server.lifecycle.state import (
     write_state,
 )
 from server.lifecycle.watchdog import proxy_watchdog
-from server.models import LogEntry, LogLevel, LogQueryParams, LogSource
+from server.models import LogEntry, LogLevel, LogQueryParams, LogSource, env_name_shown
 from server.processing.deduplicator import Deduplicator
 from server.processing.ingestion_filter import IngestionFilter
 from server.proxy.capture_session import CaptureSessionManager
@@ -1144,6 +1144,45 @@ def _json_safe(value):
     return value
 
 
+#: What a refused environment value is shown as. `env` (launch_app,
+#: start_profile) may carry a token, and a 422 echoes each rejected input.
+HIDDEN_ENV_VALUE = "[hidden]"
+
+
+def _hide_env_in(value):
+    """`value` with every environment value in it hidden, at any depth: a
+    body is an object, or a list of them, or anything a caller sent."""
+    if isinstance(value, dict):
+        return {k: (_hidden(v) if k == "env" else _hide_env_in(v)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_hide_env_in(v) for v in value]
+    return value
+
+
+def _hidden(env):
+    """Every value hidden, and each name cut where it stops being a name: a
+    value written into one, `TOKEN=secret`, is a value too."""
+    if not isinstance(env, dict):
+        return HIDDEN_ENV_VALUE
+    return {env_name_shown(str(k)): HIDDEN_ENV_VALUE for k in env}
+
+
+def _hide_env(error: dict) -> dict:
+    """One validation error, with no environment value in it: the rejected
+    `env` itself, a value under it, or `env` anywhere inside a whole body a
+    check rejected (whose `input` is the body, an object or a list)."""
+    if "input" not in error:
+        return error
+    loc = tuple(error.get("loc") or ())
+    value = error["input"]
+    if "env" in loc:
+        depth = len(loc) - loc.index("env") - 1      # 0: the mapping, 1: one value
+        value = _hidden(value) if depth == 0 else HIDDEN_ENV_VALUE
+    else:
+        value = _hide_env_in(value)
+    return {**error, "input": value}
+
+
 async def _validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """FastAPI's own 422, made able to describe a NaN.
 
@@ -1153,8 +1192,9 @@ async def _validation_error(_request: Request, exc: RequestValidationError) -> J
     breaking (#252's review). Same shape as the default, the offending values
     as strings.
     """
+    errors = [_hide_env(e) for e in exc.errors()]
     return JSONResponse(status_code=422,
-                        content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
+                        content={"detail": _json_safe(jsonable_encoder(errors))})
 
 
 def create_app(
