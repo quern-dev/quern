@@ -648,8 +648,15 @@ class U2Backend:
                     f"point ({x:.0f}, {y:.0f}) is off the {width}x{height} screen", tool="u2")
         await self._touch.perform(udid, plan, int(width), int(height))
 
-    async def px_per_dp(self, udid: str) -> float | None:
-        """Pixels per dp on this screen, or None when it cannot be read.
+    async def screen_facts(self, udid: str) -> tuple[float | None, str | None]:
+        """Pixels per dp on this screen, and the package of the phone's
+        current keyboard; (None, None) when the density cannot be read.
+
+        Read together, in one call (`device.info` and `settings get secure
+        default_input_method`): a summary needs both, and asking for each
+        apart read a failing phone twice per summary. The keyboard's keys are
+        in every tree read while it is up, and are not the app's; its package
+        is None when unread, and the density alone still serves.
 
         Cached per device for DENSITY_TTL_S: the density can change on the
         phone (Settings > Display size) without quern seeing it, so a reading
@@ -657,17 +664,6 @@ class U2Backend:
         dropped connection clear it at once. A failed read is not cached, and
         a read overlapping a clear is not stored.
         """
-        facts = await self._screen_facts(udid)
-        return facts[0] if facts else None
-
-    async def keyboard_package(self, udid: str) -> str | None:
-        """The package of the phone's current keyboard, read with the density
-        (`settings get secure default_input_method`): its keys are in every
-        tree read while it is up, and are not the app's. None when unread."""
-        facts = await self._screen_facts(udid)
-        return facts[1] if facts else None
-
-    async def _screen_facts(self, udid: str) -> tuple[float, str | None] | None:
         cached = self._px_per_dp.get(udid)
         if cached is not None and time.monotonic() - cached[2] < DENSITY_TTL_S:
             return cached[0], cached[1]
@@ -688,9 +684,9 @@ class U2Backend:
             unit, ime = await asyncio.to_thread(_read)
         except Exception:  # noqa: BLE001 -- could not tell, and the caller says so
             logger.debug("could not read the density of %s", udid, exc_info=True)
-            return None
+            return None, None
         if not unit or unit <= 0:
-            return None
+            return None, None
         if self._density_generation.get(udid, 0) == generation:
             self._px_per_dp[udid] = (unit, ime, time.monotonic())
         return unit, ime
