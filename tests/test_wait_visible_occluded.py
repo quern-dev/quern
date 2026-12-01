@@ -10,6 +10,7 @@ match visible, as before; elsewhere nothing is hit-tested.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -142,3 +143,27 @@ async def test_a_label_every_row_shares_hit_tests_a_bounded_number():
     result = await _wait(ctrl, label="Detail", timeout=0)
     assert result["matched"] is False
     assert point.await_count == 4
+
+
+async def test_a_match_with_no_frame_is_not_taken_over_one_that_is_visible():
+    frameless = dict(COVERED, frame=None)
+    ctrl = _controller(_Sim(static=[frameless, OPEN], probed=[]))
+    _with_hits(ctrl, {OPEN_POINT: _hit_as_itself(OPEN)})
+    result = await _wait(ctrl, label="General")
+    assert result["matched"] is True
+    assert result["element"]["identifier"] == "suggestion-general"
+
+
+async def test_hit_tests_that_use_up_the_timeout_end_the_wait():
+    """The time the checks take counts: a poll whose hit-tests outlast the
+    timeout is the last, and the answer's elapsed time includes them."""
+    ctrl = _controller(_Sim(static=[COVERED], probed=[]))
+
+    async def slow(udid, x, y):
+        await asyncio.sleep(0.4)
+        return OVERLAY_HIT
+    ctrl._ui_backend(SIM).describe_point = AsyncMock(side_effect=slow)
+    result = await _wait(ctrl, label="General", timeout=0.2)
+    assert result["matched"] is False
+    assert result["polls"] == 1
+    assert result["elapsed_seconds"] >= 0.4
