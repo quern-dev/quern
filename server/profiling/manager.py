@@ -269,6 +269,12 @@ def _records_into(command: str | None, trace: Path) -> bool:
 NARROW = ("Narrow it: a time window (time_start_s, duration_s), filters or minimum_values, "
           "and for a call tree max_depth, min_weight_percent, or functions such as "
           "hide-system-libraries.")
+# For a query xctrace was too slow over: only what xctrace itself is asked
+# changes its work. max_depth and min_weight_percent cut the answer after it
+# returns, so retrying with them would time out the same way.
+NARROW_SLOW = ("Ask xctrace for less: a time window (time_start_s, duration_s), filters or "
+               "minimum_values, or functions such as hide-system-libraries. max_depth and "
+               "min_weight_percent cut the answer afterwards, so they would not make it faster.")
 
 
 def _why(e: BaseException) -> str:
@@ -971,7 +977,7 @@ class ProfileManager:
             # A bare TimeoutError reached the route as a 500 with no words
             # (review). The likeliest cause is a whole call tree, and the
             # same question asked again times out again, so say how to narrow.
-            raise ProfileError(f"{_why(e)}. {NARROW}", 504) from e
+            raise ProfileError(f"{_why(e)}. {NARROW_SLOW}", 504) from e
         finally:
             profile.readers -= 1
         dropped, ignored = 0, []

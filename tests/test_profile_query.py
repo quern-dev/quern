@@ -198,7 +198,10 @@ class TestAnswer:
             await m.query(p, what="show", max_chars=20_000, track="Time Profiler",
                           detail="calltree", name="Profile")
         assert e.value.status == 504
-        assert "did not answer within" in str(e.value) and "min_weight_percent" in str(e.value)
+        why = str(e.value)
+        assert "did not answer within" in why and "time_start_s" in why
+        # The row cuts run after xctrace returns, so they are not offered as the way out.
+        assert "would not make it faster" in why and "Narrow it:" not in why
         assert p.readers == 0
 
     async def test_the_cut_applies_to_a_calltree_only(self, state, monkeypatch):
