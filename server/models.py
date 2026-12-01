@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     AfterValidator,
     BaseModel,
+    ConfigDict,
     Field,
     StrictBool,
     StrictFloat,
@@ -2199,6 +2200,74 @@ class StartProfileRequest(BaseModel):
     #: hitches and launch are iOS's (Instruments templates), frames Android's.
     preset: Literal["hangs", "cpu", "hitches", "launch", "frames"] = "hangs"
     time_limit_s: int = Field(default=30, ge=1, le=300)
+
+
+class QueryProfileRequest(BaseModel):
+    """Query parameters for GET /api/v1/profiles/{id}/query (#616): one question
+    of a finished iOS profile's trace, asked of xctrace itself. A list is
+    repeated keys: `functions=a&functions=b`."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    #: toc: the trace's tracks and the details each offers. tracks: the tracks
+    #: of one dynamic type (`type`, e.g. "Process/Thread"). show: one detail.
+    what: Literal["toc", "tracks", "show"] = "toc"
+    type: str | None = Field(default=None, min_length=1)
+    #: For show: a track path from toc or tracks, and exactly one detail name.
+    track: str | None = Field(default=None, min_length=1)
+    calltree: str | None = Field(default=None, min_length=1)
+    summary: str | None = Field(default=None, min_length=1)
+    #: `list` on the wire; renamed here so it does not shadow the builtin.
+    list_: str | None = Field(default=None, min_length=1, alias="list")
+    #: Finite and at most a day, so the nanoseconds xctrace is given stay an
+    #: int: 1e300 or inf overflowed in the conversion to a bare 500 (review).
+    time_start_s: float | None = Field(default=None, ge=0, le=86_400, allow_inf_nan=False)
+    duration_s: float | None = Field(default=None, gt=0, le=86_400, allow_inf_nan=False)
+    #: xctrace's call tree functions, e.g. invert-calltree, hide-system-libraries.
+    functions: list[str] = Field(default_factory=list, max_length=16)
+    #: "Column=value", as xctrace's --filter and --minimum-value take them.
+    filters: list[str] = Field(default_factory=list, max_length=16)
+    minimum_values: list[str] = Field(default_factory=list, max_length=16)
+    sort: str | None = Field(default=None, min_length=1)
+    ascending: bool = False
+    #: A summary row's node id, and which focus action to follow.
+    focus: str | None = Field(default=None, min_length=1)
+    title: str | None = Field(default=None, min_length=1)
+    #: Cut a call tree here, from xctrace's rows: deeper, or lighter, rows go.
+    max_depth: int | None = Field(default=None, ge=1)
+    min_weight_percent: float | None = Field(default=None, gt=0, le=100)
+    max_chars: int = Field(default=20_000, ge=500, le=200_000)
+
+    @model_validator(mode="after")
+    def _one_question(self) -> QueryProfileRequest:
+        details = [d for d in ("calltree", "summary", "list_") if getattr(self, d)]
+        if self.what == "tracks" and not self.type:
+            raise ValueError('what="tracks" needs type, a dynamic track shape from toc '
+                             '(e.g. "Process/Thread")')
+        if self.what == "show":
+            if not self.track:
+                raise ValueError('what="show" needs track, a path from toc or tracks')
+            if len(details) != 1:
+                raise ValueError('what="show" needs exactly one of calltree, summary or list')
+        elif details or self.track:
+            raise ValueError(f'track and a detail name go with what="show", not "{self.what}"')
+        calltree_only = [n for n in ("max_depth", "min_weight_percent") if getattr(self, n)]
+        if calltree_only and not self.calltree:
+            raise ValueError(f"{' and '.join(calltree_only)} cut a call tree: give calltree")
+        if self.functions and not self.calltree:
+            raise ValueError("functions apply to a call tree: give calltree")
+        if self.title and not self.focus:
+            raise ValueError("title picks a focus action: give focus too")
+        # Each value goes to xctrace as an argument of its own option, so a
+        # value that looks like an option is refused rather than handed over.
+        for name in ("type", "track", "calltree", "summary", "list_", "sort", "focus", "title"):
+            value = getattr(self, name)
+            if value is not None and value.startswith("-"):
+                raise ValueError(f"{name.rstrip('_')} may not start with '-'")
+        for name in ("functions", "filters", "minimum_values"):
+            if any(v.startswith("-") or not v for v in getattr(self, name)):
+                raise ValueError(f"{name} entries may not be empty or start with '-'")
+        return self
 
 
 class DeviceError(Exception):
