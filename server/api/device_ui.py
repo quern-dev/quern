@@ -378,8 +378,10 @@ async def get_ui_elements(
             "accessibility provider on each element. Useful for debugging the "
             "normalizer when you want to see what got collapsed (e.g., Android "
             "selected= or checkable= attributes that map into our value field). "
-            "Stripped by default to keep payloads small. Currently only Android "
-            "populates extra_attrs; iOS responses are unchanged either way."
+            "Stripped by default to keep payloads small. Android populates "
+            "extra_attrs on every element; a simulator read through sim-bridge "
+            "on the Application element alone, with the process the read came "
+            "from (front_pid, front_is_springboard, and front_bundle_id when known)."
         ),
     ),
     output_format: str | None = Query(

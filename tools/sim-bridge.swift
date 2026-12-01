@@ -1032,6 +1032,30 @@ func frontIsSpringBoard(_ front: NSObject) -> Bool? {
     return String(cString: path).hasSuffix("/SpringBoard.app/SpringBoard")
 }
 
+/// The front process, for quern to tell the app's own screen from what the
+/// system draws over it (#815): measured on an iOS 27.2 simulator, a
+/// permission alert is SpringBoard's, and while it is up the read holds the
+/// alert alone, under an Application with a blank label -- as the home screen
+/// is. Keys: `front_pid`, `front_bundle_id` (when the executable sits in a
+/// bundle that names one) and `front_is_springboard`. Nil when the pid or
+/// path cannot be read, so quern says nothing rather than guessing.
+func frontProcessAttrs(_ front: NSObject) -> [String: String]? {
+    let pidSel = NSSelectorFromString("pid")
+    guard front.responds(to: pidSel) else { return nil }
+    typealias PidFn = @convention(c) (AnyObject, Selector) -> Int32
+    let pid = unsafeBitCast(front.method(for: pidSel), to: PidFn.self)(front, pidSel)
+    var path = [CChar](repeating: 0, count: 4096)
+    guard pid > 0, proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
+    let exe = String(cString: path)
+    var attrs = ["front_pid": "\(pid)",
+                 "front_is_springboard": exe.hasSuffix("/SpringBoard.app/SpringBoard") ? "true" : "false"]
+    let bundle = (exe as NSString).deletingLastPathComponent
+    if bundle.hasSuffix(".app"), let id = Bundle(path: bundle)?.bundleIdentifier {
+        attrs["front_bundle_id"] = id
+    }
+    return attrs
+}
+
 /// How the front app's accessibility frames reach the interface's points.
 ///
 /// A Duo's lit panel decides it as before. On a turned one-panel device an
@@ -1326,11 +1350,16 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
     let transform = axTransform(udid: udid, device: device, root: rootElement,
                                 front: translation, lit: litPanel(udid: udid, device: device))
 
-    let tree = walkElement(rootElement, transform: transform, depth: 0,
+    var tree = walkElement(rootElement, transform: transform, depth: 0,
                           deadline: deadline, nested: true)
 
     if let hx = hitX, let hy = hitY {
         return hitTest(tree, x: hx, y: hy) ?? tree
+    }
+    // On the root only, and not on a hit-test's answer: it says whose tree
+    // the whole read is, which one element does not.
+    if let front = frontProcessAttrs(translation) {
+        tree["extra_attrs"] = front
     }
 
     if nested {
