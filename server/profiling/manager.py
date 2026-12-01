@@ -982,8 +982,10 @@ class ProfileManager:
             profile.readers -= 1
         dropped, ignored = 0, []
         if what == "show" and show.get("detail") == "calltree":
-            out, dropped, ignored = xt.cut_calltree(out, max_depth=max_depth,
-                                                    min_weight_percent=min_weight_percent)
+            # Off the event loop: a whole call tree is ~1.8 MB, 17,000 rows.
+            out, dropped, ignored = await asyncio.to_thread(
+                xt.cut_calltree, out, max_depth=max_depth,
+                min_weight_percent=min_weight_percent)
         text, truncated = xt.cap(out, max_chars)
         answer = {"profile_id": profile.id, "what": what, "output": text,
                   "chars": len(text), "total_chars": len(out), "truncated": truncated}
