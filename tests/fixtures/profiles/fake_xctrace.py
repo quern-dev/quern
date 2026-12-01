@@ -23,7 +23,12 @@ leaks-recording-options.json (real, for the Leaks template), or fails with
 options-fail. A track detail export (#616) prints sim-memory-leaks.xml or
 sim-memory-statistics.xml, real exports of a memory profile of the probe app
 (the statistics cut to the 54 rows that lead by persistent or transient bytes);
-detail-fail=<detail> fails one, detail-empty=<detail> matches nothing. With
+detail-fail=<detail> fails one, detail-empty=<detail> matches nothing,
+detail-slow=<detail> takes 30 s, detail-cut=<detail> stops mid-way. Allocations
+List prints sim-memory-allocations-list.xml: the real stacks of one leak of each
+type, given to every address the Leaks fixture lists but two (which then have
+no allocation), cut to 14 frames. Each detail exported is noted in <trace's
+parent>/exports. With
 --window, a recording the time limit ends exits 54 after saving, as real
 xctrace does (measured).
 
@@ -141,15 +146,29 @@ def export():
 
 def _detail(xpath):
     detail = xpath.split('detail[@name="')[1].split('"')[0]
+    with open(Path(arg("--input")).parent / "exports", "a") as f:
+        f.write(detail + "\n")
     if detail in [m.split("=", 1)[1] for m in MODE.split(",") if m.startswith("detail-fail=")]:
         print(f"Error: detail {detail} is damaged", file=sys.stderr)
         return 4
     if detail in [m.split("=", 1)[1] for m in MODE.split(",") if m.startswith("detail-empty=")]:
         print('<?xml version="1.0"?>\n<trace-query-result>\n</trace-query-result>')
         return 0
-    name = {"Leaks": "sim-memory-leaks", "Statistics": "sim-memory-statistics"}[detail]
-    sys.stdout.write((HERE / f"{name}.xml").read_text())
+    name = {"Leaks": "sim-memory-leaks", "Statistics": "sim-memory-statistics",
+            "Allocations List": "sim-memory-allocations-list"}[detail]
+    text = (HERE / f"{name}.xml").read_text()
+    if detail in (_modes("detail-slow")):
+        sys.stdout.write(text[:1000])
+        sys.stdout.flush()
+        time.sleep(30)
+    if detail in _modes("detail-cut"):
+        text = text[:len(text) // 2]
+    sys.stdout.write(text)
     return 0
+
+
+def _modes(key):
+    return [m.split("=", 1)[1] for m in MODE.split(",") if m.startswith(f"{key}=")]
 
 
 def _mode(key):

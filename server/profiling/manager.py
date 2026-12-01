@@ -31,8 +31,10 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -66,6 +68,13 @@ WARM_UP_TIMEOUT_S = 20.0
 FINALIZE_TIMEOUT_S = 180.0
 #: One table's export. Measured 26 s for a table of a 192 MB trace.
 EXPORT_TIMEOUT_S = 120.0
+#: Allocations List is every allocation still live at the stop, with its
+#: stack: measured 206 MB of XML in 62 s for 40 s recorded on a simulator, so
+#: a memory profile's 120 s could take several minutes.
+LEAK_STACKS_TIMEOUT_S = 600.0
+LEAK_STACKS_FILE = "leak-stacks.json"
+LEAK_STACKS_KEYS = {"app_binary", "leaks", "matched", "unmatched", "types"}
+EXPORT_CHUNK = 1 << 20
 #: Exports a summary can run: the table of contents and four tables.
 EXPORTS_MAX = 5
 #: How long stop() waits for the summary before answering 504 ("ask again
@@ -343,6 +352,9 @@ class ProfileManager:
         self._profiles: dict[str, Profile] = {}
         #: An Android profile's perfetto session, one per profile.
         self._devices: dict[str, ad.Device] = {}
+        #: One leak_stacks read at a time per profile: a second waits for the
+        #: first's answer rather than exporting the same slow detail again.
+        self._leak_locks: dict[str, asyncio.Lock] = {}
         #: udid -> profile id, taken before any await so two starts cannot both pass.
         self._active: dict[str, str] = {}
         self._save_lock = asyncio.Lock()
@@ -942,8 +954,10 @@ class ProfileManager:
                 "Leaks checks the heap every 10 s, and not when the recording stops: a leak "
                 "made in the last 10 s is missed (measured), so stop 10 s or more after it. "
                 "A leak is memory nothing refers to any more, and the count can be below "
-                "what leaked (measured: 160 of 200). Its type names the app's code: a Swift "
-                "object's responsible frame is the allocator (swift_slowAlloc).")
+                "what leaked (measured: 160 of 200). A Swift object's responsible frame is "
+                "the allocator (swift_slowAlloc): query_profile with what=\"leak_stacks\" "
+                "gives where each type was allocated in the app's own code (slow the first "
+                "time: about a minute per 40 s recorded).")
         if summary["allocations"] is not None:
             summary["allocations"]["note"] = (
                 "persistent is what was still allocated when the recording stopped, which is "
@@ -1116,6 +1130,8 @@ class ProfileManager:
                 f"{profile.id} is {profile.state}: its trace can be queried once finished", 409)
         if not profile.trace.is_dir() or profile.trace.is_symlink():
             raise ProfileError(f"{profile.id} has no trace bundle to query", 404)
+        if what == "leak_stacks":
+            return await self._query_leak_stacks(profile, max_chars)
         if what == "toc":
             cmd = xt.toc_command(self.xctrace, profile.trace)
         elif what == "tracks":
@@ -1161,6 +1177,116 @@ class ProfileManager:
         if notes:
             answer["note"] = " ".join(notes)
         return answer
+
+    async def _query_leak_stacks(self, profile: Profile, max_chars: int) -> dict:
+        """Each type a memory profile found leaked, with the stacks it was
+        allocated from: the Leaks detail's addresses, found in Allocations
+        List, which records every live allocation's backtrace. Read once and
+        kept beside the trace, since the second detail is slow to export."""
+        cached = profile.dir / LEAK_STACKS_FILE
+        lock = self._leak_locks.setdefault(profile.id, asyncio.Lock())
+        profile.readers += 1
+        try:
+            async with lock:
+                result = await asyncio.to_thread(_read_json, cached)
+                if result is None or not LEAK_STACKS_KEYS <= result.keys():
+                    result = await self._read_leak_stacks(profile)
+                    try:
+                        await asyncio.to_thread(_write_json_atomic, cached, result)
+                    except OSError as e:
+                        # Not kept means read again next time, not a failed answer.
+                        logger.warning("Could not keep %s's leak stacks: %s", profile.id, e)
+        finally:
+            profile.readers -= 1
+        out = xt.render_leak_stacks(result) or "No leaks were found."
+        text, truncated = xt.cap(out, max_chars)
+        answer = {"profile_id": profile.id, "what": "leak_stacks", "output": text,
+                  "chars": len(text), "total_chars": len(out), "truncated": truncated,
+                  **{k: result[k] for k in ("app_binary", "leaks", "matched", "unmatched")}}
+        notes = [f"Each stack starts at the first frame in the app's own binary "
+                 f"({result['app_binary'] or 'not known'}): the frames above it are the "
+                 f"allocator's. Up to {xt.LEAK_STACK_FRAMES} frames, and the "
+                 f"{xt.LEAK_STACKS_PER_TYPE} commonest stacks of each type."]
+        if result["unmatched"]:
+            notes.append(f"{result['unmatched']} of {result['leaks']} leaks had no allocation "
+                         "in Allocations List, so no stack.")
+        if truncated:
+            notes.append(f"Cut at {len(text):,} of {len(out):,} characters: raise max_chars.")
+        answer["note"] = " ".join(notes)
+        return answer
+
+    async def _read_leak_stacks(self, profile: Profile) -> dict:
+        try:
+            toc = xt.parse_toc(await self._export(profile.trace, None))
+        except TimeoutError as e:
+            raise ProfileError(f"the trace's contents could not be read: {_why(e)}", 504) from e
+        except (ProfileError, ValueError, ET.ParseError) as e:
+            raise ProfileError(f"the trace's contents could not be read: {_why(e)}",
+                               503 if getattr(e, "status", 0) == 503 else 502) from e
+        details = toc.get("details", {})
+        if ("Leaks" not in details.get("Leaks", ())
+                or "Allocations List" not in details.get("Allocations", ())):
+            raise ProfileError(
+                f"{profile.id} has no Leaks and Allocations List to read: leak_stacks is for a "
+                "profile recorded with the memory preset", 422)
+        try:
+            leaks = xt.leak_addresses(await self._run_xctrace(
+                xt.detail_export_command(self.xctrace, profile.trace, "Leaks", "Leaks")))
+        except TimeoutError as e:
+            raise ProfileError(f"the Leaks detail could not be read: {_why(e)}", 504) from e
+        except (ProfileError, ValueError, ET.ParseError) as e:
+            # 503 stays itself (no Xcode); anything else xctrace said is its fault.
+            raise ProfileError(f"the Leaks detail could not be read: {_why(e)}",
+                               503 if getattr(e, "status", 0) == 503 else 502) from e
+        stacks: dict = {}
+        if leaks:
+            parser = xt.AllocationBacktraces(set(leaks))
+            await self._stream_xctrace(xt.detail_export_command(
+                self.xctrace, profile.trace, "Allocations", "Allocations List"), parser,
+                LEAK_STACKS_TIMEOUT_S)
+            if not parser.saw_node:
+                raise ProfileError("the Allocations List could not be read: the export "
+                                   "returned no detail", 502)
+            stacks = parser.stacks
+        app = (toc.get("process") or {}).get("name")
+        return xt.leak_stacks(leaks, stacks, app)
+
+    async def _stream_xctrace(self, cmd: list[str], parser: xt.AllocationBacktraces,
+                              timeout: float) -> None:
+        """An export too large to hold, fed to `parser` as it arrives, off the
+        event loop. Its stderr goes to a file: a pipe nobody reads while
+        stdout is drained could fill and stall it."""
+        verb = f"xctrace {cmd[len(self.xctrace)]}"
+        if not await asyncio.to_thread(xcode_available):
+            raise ProfileError(needs_xcode(f"Reading an iOS profile ({verb})"), 503)
+        with tempfile.TemporaryFile() as err:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdout=asyncio.subprocess.PIPE, stderr=err)
+            except OSError as e:
+                raise ProfileError(f"{verb} could not be run: {e}", 500) from e
+            try:
+                async with asyncio.timeout(timeout):
+                    while chunk := await proc.stdout.read(EXPORT_CHUNK):
+                        await asyncio.to_thread(parser.feed, chunk)
+                    await proc.wait()
+            except TimeoutError as e:
+                await asyncio.shield(_end(proc))
+                raise ProfileError(
+                    f"{verb} did not finish within {timeout:.0f} s: this trace's Allocations "
+                    "List is too large to read here. download_profile and open it in "
+                    "Instruments.", 504) from e
+            except BaseException:
+                await asyncio.shield(_end(proc))
+                raise
+            if proc.returncode != 0:
+                err.seek(0)
+                words = err.read().decode(errors="replace").strip()
+                raise ProfileError(f"{verb} failed: {words} (exit {proc.returncode})", 502)
+            try:
+                await asyncio.to_thread(parser.close)
+            except ET.ParseError as e:
+                raise ProfileError(f"{verb} wrote what is not XML: {e}", 502) from e
 
     async def zip_trace(self, profile: Profile) -> Path:
         """A temporary zip of the trace bundle; the caller removes it."""
@@ -1303,6 +1429,16 @@ def _zip_dir(source: Path, dest: Path) -> None:
         with contextlib.suppress(OSError):
             dest.unlink()
         raise
+
+
+def _read_json(path: Path) -> dict | None:
+    """A file quern wrote, or None if it is not there or not whole: a read
+    that cannot use it does the work again rather than answering from it."""
+    try:
+        body = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return body if isinstance(body, dict) else None
 
 
 def _write_json_atomic(path: Path, body: dict) -> None:
