@@ -715,6 +715,23 @@ def _note_collapsed(result: dict, folded: list[UIElement]) -> None:
         ]
 
 
+def _note_excluded(result: dict, excluded: list[UIElement]) -> None:
+    """Say which matches were dropped as unreachable, so a tap that chose one
+    of several is never silent about the others (#816)."""
+    if excluded:
+        result["excluded_occluded"] = [
+            {"type": e.type, "label": e.label, "identifier": e.identifier,
+             "occluded_by": e.occluded_by} for e in excluded
+        ]
+
+
+def _without(matches: list[UIElement], excluded: list[UIElement]) -> list[UIElement]:
+    """`matches` less those that are one of `excluded`."""
+    if not excluded:
+        return matches
+    return [m for m in matches if not any(_same_element(m, e) for e in excluded)]
+
+
 def _hit_owner(screen: list[UIElement], frame: dict[str, float]) -> UIElement | None:
     """The smallest element on `screen` whose frame holds `frame`, the
     application aside; None when none does."""
@@ -746,6 +763,11 @@ def _encloses(e: UIElement, frame: dict[str, float]) -> bool:
 #: an earlier one; this bound, and the target having to be in it at the same
 #: frame, are what keep an earlier screen from deciding.
 _TREE_FRESH_S = 10.0
+
+#: How many of a tap's matches are hit-tested before it is called ambiguous
+#: (#816): an element and the copies an overlay leaves behind it, not a label
+#: every row of a list shares.
+_AMBIGUOUS_CHECKED = 6
 
 #: How many of a `visible` wait's matches are hit-tested a poll (#816): enough
 #: for an element and the copies an overlay leaves behind it, bounded so a
@@ -2306,6 +2328,35 @@ class DeviceControllerUI:
             logger.debug("could not check a visible wait's matches", exc_info=True)
             return matches[0]
         return next((c for c in candidates if c.occluded is not True), candidates[0])
+
+    async def _drop_occluded(
+        self, udid: str, matches: list[UIElement],
+    ) -> tuple[list[UIElement], list[UIElement], list[UIElement] | None]:
+        """For a tap that matched several (#816): hit-test them, as
+        `get_ui_tree occlusion=true` does, and when exactly one is not shown
+        to be covered or off screen, keep only it.
+
+        Returns the matches to go on with, the marked copies of those dropped,
+        and the marked copies of all of them, index for index, or None when
+        nothing was checked. A match the check cannot tell about is kept: only
+        one shown to be unreachable is dropped, so a check that cannot run
+        leaves the tap ambiguous, as before. More than `_AMBIGUOUS_CHECKED`
+        matches are not checked; a quarter-second each is too much to spend
+        on a label every row shares.
+        """
+        if len(matches) > _AMBIGUOUS_CHECKED:
+            return matches, [], None
+        copies = [m.model_copy() for m in matches]
+        try:
+            await self.mark_occlusion(udid, copies, interactive_only=False)
+        except Exception:
+            logger.debug("could not check an ambiguous tap's matches", exc_info=True)
+            return matches, [], None
+        reachable = [i for i, c in enumerate(copies) if c.occluded is not True]
+        if len(reachable) != 1:
+            return matches, [], copies
+        return ([matches[reachable[0]]],
+                [c for c in copies if c.occluded is True], copies)
 
     def _remember_screen(self, udid: str, raw) -> None:
         """Keep the screen's size from a raw tree, for reads that filter it out."""
@@ -5463,6 +5514,15 @@ class DeviceControllerUI:
         if len(matches) > 1:
             matches, folded = _fold_nested_matches(matches)
 
+        # Several, on a simulator: drop the ones a tap could not reach before
+        # calling it ambiguous (#816). With Settings' search open the root's
+        # "Accessibility" row stays in the tree behind the suggestion of the
+        # same name, and only the suggestion can be tapped.
+        excluded: list[UIElement] = []
+        marked: list[UIElement] | None = None
+        if len(matches) > 1 and not pushed and self._checks_landing(resolved):
+            matches, excluded, marked = await self._drop_occluded(resolved, matches)
+
         if len(matches) == 1:
             el = matches[0]
 
@@ -5502,6 +5562,7 @@ class DeviceControllerUI:
                 if web_settled_ms is not None:
                     result["waited_for_settle_ms"] = web_settled_ms
                 _note_collapsed(result, folded)
+                _note_excluded(result, excluded)
                 _note_equivalence(result, element_type, el)
                 _note_deepened(result, deepened, shallow_depth)
                 if sweep.get("attempted"):
@@ -5541,6 +5602,7 @@ class DeviceControllerUI:
                         },
                     }
                     _note_collapsed(result, folded)
+                    _note_excluded(result, excluded)
                     return result
 
             cx, cy = get_tap_point(el)
@@ -5624,6 +5686,9 @@ class DeviceControllerUI:
                 # Folded as the first read was, or a part listed before its
                 # control is taken for the target (#490 review, CodeRabbit).
                 matches_check, _ = _fold_nested_matches(matches_check)
+                # The copies a tap could not reach stay dropped: the first match
+                # of a fresh read would otherwise be the covered one again.
+                matches_check = _without(matches_check, excluded)
                 def gone_again() -> dict:
                     """The fast path saw the target vanish, and a re-check finds
                     it gone too: pressing where an earlier read put it would
@@ -5674,6 +5739,7 @@ class DeviceControllerUI:
                             element_type=element_type,
                         )
                         matches_final, _ = _fold_nested_matches(matches_final)
+                        matches_final = _without(matches_final, excluded)
                         if not matches_final and vanished:
                             return gone_again()
                         if matches_final:
@@ -5717,6 +5783,7 @@ class DeviceControllerUI:
                         **obstruction,
                     }
                     _note_collapsed(result, folded)
+                    _note_excluded(result, excluded)
                     if settled_ms is not None:
                         result["waited_for_settle_ms"] = settled_ms
                     if unsettled_ms is not None:
@@ -5794,6 +5861,7 @@ class DeviceControllerUI:
                 await self._note_shared_point(resolved, result, el, cx, cy, shared,
                                               shared_before)
             _note_collapsed(result, folded)
+            _note_excluded(result, excluded)
             _note_equivalence(result, element_type, el)
             _note_merged_label(result, label, el, pushed)
             _note_deepened(result, deepened, shallow_depth)
@@ -5808,7 +5876,7 @@ class DeviceControllerUI:
 
         # Multiple matches — return ambiguous
         match_list = []
-        for el in matches:
+        for i, el in enumerate(matches):
             entry: dict = {
                 "label": el.label,
                 "type": el.type,
@@ -5818,6 +5886,12 @@ class DeviceControllerUI:
                 cx, cy = get_center(el)
                 entry["center_x"] = cx
                 entry["center_y"] = cy
+            if marked is not None and i < len(marked) and marked[i].occluded is not None:
+                # Checked: which of them a tap would reach (#816). Unset is
+                # could-not-tell, as on get_ui_tree occlusion=true.
+                entry["occluded"] = marked[i].occluded
+                if marked[i].occluded_by is not None:
+                    entry["occluded_by"] = marked[i].occluded_by
             match_list.append(entry)
 
         result = {
