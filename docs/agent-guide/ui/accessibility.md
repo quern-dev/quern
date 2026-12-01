@@ -2,7 +2,7 @@
 
 *`quern://guide/ui/accessibility` -- part of `quern://guide/ui` in the Quern agent guide. Start from `quern://guide`.*
 
-`get_screen_summary` checks each whole screen it reads for two problems, from the tree it already has, so it doesn't read the tree again. On Android it also reads the screen's density: a reading is kept for up to a minute (less if the density is changed through quern or the phone reconnects), and one that fails is tried again on the next read:
+`get_screen_summary` checks each whole screen it reads for two problems, from the tree it already has, so it doesn't read the tree again. On Android it also reads the screen's density: a reading is kept for up to a minute (less if the density is changed through quern or the phone reconnects), and one that fails isn't kept, so it may be tried again at once:
 
 - **Controls with no name:** a tappable element with no label of its own and no labelled element inside it, so VoiceOver or TalkBack has nothing to say for it. A text field named only by its placeholder counts as named, and a control covering most of the screen (a background tap area) is not asked for one.
 - **Small touch targets:** under 44 pt on iOS (Apple's guideline) or 48 dp on Android (Material's). On Android, quern reads the screen's density to turn pixels into dp; when it can't, the answer says sizes were not checked, rather than saying nothing.
