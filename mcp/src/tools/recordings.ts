@@ -112,6 +112,24 @@ detail="summary" (the default here) gives one line per event: a flow's method, U
     }
   });
 
+  server.registerTool("get_recording_path", {
+    description: `A recording's steps as one path that can be run again without an agent (#813): each action that changed the device, kept by what was asked for and what answered -- a tap_element by its selector and the element that matched, with the point and screen size as evidence -- not by where the finger went. Typed text, a URL with a secret in its query and a launch's environment are named (TEXT_1, URL_1, ENV_1), never given: the values stay in the recording's params.json on the server, readable only by its owner and never downloaded with the recording.
+
+The path says what it lacks: "gaps" lists actions with no replay step (a gesture, a location, a permission) and spans the recording does not cover; "missing_values" lists steps whose value was not kept; "complete" is true only with neither, on a recording that stopped cleanly. Steps are recorded only while a recording with actions is running, so start_recording before the path you want to keep. Read quern://guide/logs/replay-paths for the format.`,
+    inputSchema: strictParams({
+      recording_id: z.string().describe("The recording's id, from start_recording or list_recordings"),
+    }),
+  }, async ({ recording_id }) => {
+    try {
+      if (!/^rec_[0-9a-f]{12}$/.test(recording_id)) {
+        throw new Error(`${JSON.stringify(recording_id)} is not a recording id (rec_ and 12 hex digits, from start_recording or list_recordings)`);
+      }
+      return answer(await apiRequest("GET", `/api/v1/recordings/${encodeURIComponent(recording_id)}/path`));
+    } catch (e) {
+      return failure(e);
+    }
+  });
+
   server.registerTool("list_recordings", {
     description: "The recordings this server is making or has made since it started: device, who asked (requested_by), directory, state, counts, drops and gaps.",
     inputSchema: strictParams({

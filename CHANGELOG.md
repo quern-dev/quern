@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A recording keeps its path, to run again without an agent: `get_recording_path`** (#813, first part). An agent that finds a bug takes a path no script would have written; this keeps it.
+  - **Each action that changed the device carries a step** on its action entry, stored by what was asked for and what answered rather than by where the finger went: a `tap_element` keeps its selector and the element that matched, a coordinate tap its point and, when quern has read one, the screen size (not yet on Android).
+  - **Typed text is never in a step.** It is named (`TEXT_1`, ...) and kept in the recording's `params.json`, owner-only and never downloaded with the recording; a URL a #742 rule redacts and a launch's environment are kept the same way.
+  - **The path says what it lacks**: actions with no step yet (a gesture, a location, a permission) and spans the recording does not cover are `gaps`, and `complete` is true only with none. The replayer is the next part.
 - **A memory profile on iOS: `start_profile` with `preset: "memory"`** (#616). `get_performance` gives one memory figure; this answers "is it leaking, and what keeps growing". It records Instruments' Leaks template, which carries Allocations too.
   - **The summary** has `leaks`, what leaked by type and largest first, and `allocations`: the app's heap kept at the stop (`persistent_bytes`, with the categories that persist most) and allocated and freed (`transient_bytes`, with the categories that churn most). Measured with the probe app's new Diag buttons: 200 leaked retain cycles were found on an iPhone 11 (160 to 398 of 200 to 400 on a simulator), and 10 MB kept but not leaked showed in `persistent` and not in `leaks`.
   - **Reference counts are off.** The template as shipped records every retain and release: 1.2 GB for 60 s on a simulator, against 144 MB without, with the same leaks and the same bytes kept. quern reads the template's options from the installed Xcode and turns that one off, and refuses the start (502) if it cannot.

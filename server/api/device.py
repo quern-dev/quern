@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -56,6 +57,7 @@ from server.models import (
     WdaInvalidSessionError,
     WdaKeyboardNotPresentError,
 )
+from server.recording import steps
 
 #: How stale the tool block in a device listing may be.
 #:
@@ -801,6 +803,13 @@ async def launch_app(request: Request, body: LaunchAppRequest):
         )
         result: dict = {"status": "launched", "udid": udid, "bundle_id": body.bundle_id,
                         **info}
+        # The environment goes by name, kept like typed text: a token passed
+        # to a launch is the commonest secret in one (#813).
+        current_action().step = steps.step(
+            "launch_app", bundle_id=body.bundle_id,
+            env_keys=sorted(body.env) if body.env else None,
+            env_ref=(steps.keep(request, udid, "ENV", json.dumps(body.env))
+                     if body.env else None))
         if body.capture_screenshots:
             await asyncio.sleep(body.settle_delay)
             after = await _capture_action_screenshot(controller, udid, "launch_after")
@@ -828,6 +837,7 @@ async def terminate_app(request: Request, body: TerminateAppRequest):
                 bundle_id=body.bundle_id, udid=body.udid,
             )
             act.udid = udid
+            act.step = steps.step("terminate_app", bundle_id=body.bundle_id)
             return {
                 "status": "not_running" if was_running is False else "terminated",
                 "was_running": was_running,
@@ -1104,6 +1114,9 @@ async def open_url(request: Request, body: OpenUrlRequest):
         # went -- with `warning` saying so -- is the answer a deep-link test is
         # asking for.
         result: dict = {"status": "ok", "udid": udid, "url": body.url, **outcome}
+        current_action().step = steps.step(
+            "open_url", **steps.url_fields(request, udid, body.url),
+            bundle_id=body.bundle_id, direct=body.direct or None)
         if body.capture_screenshots:
             await asyncio.sleep(body.settle_delay)
             after = await _capture_action_screenshot(controller, udid, "open_url_after")

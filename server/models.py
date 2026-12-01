@@ -187,6 +187,25 @@ class LogEntry(BaseModel):
         description="Number of occurrences this entry represents. "
         "Values > 1 are emitted by the deduplicator for suppressed repeats.",
     )
+    step: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "On an action that changed the device, what it did in a form that "
+            "can be run again without an agent (#813): the selector asked for "
+            "and the element that matched, the point and the screen size, a "
+            "typed value by name only. Absent from every other entry. See "
+            "server/recording/steps.py."
+        ),
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_no_step(self, handler):
+        # Absent rather than null: nearly every entry has none, and a `step:
+        # null` on each log line is noise in every answer that lists them.
+        data = handler(self)
+        if isinstance(data, dict) and data.get("step", ...) is None:
+            data.pop("step")
+        return data
 
 
 class LogQueryParams(BaseModel):

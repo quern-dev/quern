@@ -442,6 +442,26 @@ async def recording_file(request: Request, recording_id: str, name: str):
         "Content-Length": str(size), "Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@router.get("/{recording_id}/path")
+async def recording_path(request: Request, recording_id: str) -> dict:
+    """The recording's steps as one path a replay can run (#813): what each
+    action did, with typed text and secret-bearing URLs named, never given."""
+    from server.recording import path as path_mod
+
+    rec = _own_recording(request, recording_id)
+    manager = getattr(request.app.state, "recordings", None)
+    live = bool(manager and manager.is_live(rec.dir))
+    try:
+        body = await asyncio.to_thread(path_mod.export, rec.dir, live=live)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404,
+                            detail=f"recording {rec.id} has no events file") from None
+    except (OSError, ValueError) as e:
+        raise HTTPException(status_code=500,
+                            detail=f"recording {rec.id} could not be read: {e}") from e
+    return {"recording_id": rec.id, **body}
+
+
 @router.get("")
 async def list_recordings(
     request: Request,
