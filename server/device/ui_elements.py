@@ -424,12 +424,15 @@ def _prioritize_element(el: UIElement) -> int:
     return 5
 
 
-def generate_screen_summary(elements: list[UIElement], max_elements: int = 20) -> dict:
+def generate_screen_summary(elements: list[UIElement], max_elements: int = 20,
+                            origins: dict[int, str] | None = None) -> dict:
     """Generate a template-based LLM-optimized screen description with smart truncation.
 
     Args:
         elements: List of UI elements to summarize
         max_elements: Maximum interactive elements to include (0 = unlimited)
+        origins: `system_ui.origins` for these elements: an entry for one of
+            them carries `from` ("keyboard" or "system"), the app's none (#815)
 
     Returns a dict with:
     - summary: human-readable prose
@@ -444,7 +447,8 @@ def generate_screen_summary(elements: list[UIElement], max_elements: int = 20) -
     all_interactive: list[tuple[UIElement, dict, int]] = []  # (element, dict, priority)
     navigation_chrome: list[dict] = []
 
-    for el in elements:
+    origins = origins or {}
+    for i, el in enumerate(elements):
         type_counts[el.type] += 1
 
         # Check if this is navigation chrome
@@ -454,6 +458,8 @@ def generate_screen_summary(elements: list[UIElement], max_elements: int = 20) -
                 entry["identifier"] = el.identifier
             if el.value:
                 entry["value"] = el.value
+            if i in origins:
+                entry["from"] = origins[i]
             navigation_chrome.append(entry)
             continue
 
@@ -464,7 +470,13 @@ def generate_screen_summary(elements: list[UIElement], max_elements: int = 20) -
                 entry["identifier"] = el.identifier
             if el.value:
                 entry["value"] = el.value
-            priority = _prioritize_element(el)
+            if i in origins:
+                entry["from"] = origins[i]
+            # The keyboard's keys go last: `shift` and `delete` carry
+            # identifiers and would outrank the app's own controls, and a
+            # keyboard up is said once on the summary instead (#815). A
+            # system alert's buttons keep their rank: they are what to answer.
+            priority = 1 if origins.get(i) == "keyboard" else _prioritize_element(el)
             all_interactive.append((el, entry, priority))
 
     # Track counts before truncation
