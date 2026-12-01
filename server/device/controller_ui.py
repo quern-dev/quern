@@ -739,6 +739,99 @@ def _encloses(e: UIElement, frame: dict[str, float]) -> bool:
     return _contains(ef, frame)
 
 
+#: How old a cached read may be and still say whose a hit is (#816). The read
+#: the target was found in is normally the newest, written moments before the
+#: hit-test. A read that skipped containers is not cached, so the entry can be
+#: an earlier one; this bound, and the target having to be in it at the same
+#: frame, are what keep an earlier screen from deciding.
+_TREE_FRESH_S = 10.0
+
+
+def _is_the_hit(e: UIElement, frame: dict[str, float], hit: dict | None,
+                slack: float = 0.5) -> bool:
+    """`e` is the element the hit-test answered with: at its frame, to within
+    `slack` points on each edge, and saying what it says -- type, label and,
+    where both have one, identifier. A frame alone cannot tell an overlay
+    from a part of the target that has moved to where the overlay was."""
+    try:
+        if not all(abs(float(e.frame[k]) - frame[k]) <= slack
+                   for k in ("x", "y", "width", "height")):
+            return False
+    except (KeyError, TypeError, ValueError):
+        return False
+    if hit is None:
+        return True
+    if (hit.get("type") or "") != (e.type or ""):
+        return False
+    if str(hit.get("AXLabel") or "").strip() != (e.label or "").strip():
+        return False
+    ident = hit.get("AXUniqueId")
+    return not (ident and e.identifier and ident != e.identifier)
+
+
+def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
+                        tree: list[UIElement], hit: dict | None = None) -> bool | None:
+    """Whether a hit inside the target's frame is the target or one of its
+    own parts, judged by where the hit sits in the tree it was read from.
+
+    `tree` is a read flattened in tree order with each element's depth, as
+    sim-bridge's is, so the target's own parts are the run of elements after
+    it that sit deeper. The hit belongs to the smallest element whose frame
+    holds the hit's. True when that is the target or one of its parts, False
+    when it is some other element -- an overlay that happens to fit inside the
+    target, such as Settings' floating search field (28,808 346x28) inside the
+    StandBy row (16,796 370x52), which took the tap while tap_element answered
+    ok (#816). None when the tree cannot say: the target is not in it, it
+    carries no depths, the owner holds the target too (a wrapper the same
+    size as it, which is a container and not something on top), the owner
+    was placed by probing, which gives no depth, or no element in the tree
+    is the hit itself: at its frame and, given `hit`, saying what it says. A
+    refusal needs the hit in the tree, or the tree is not the screen the hit
+    came from.
+    """
+    index = next((i for i, e in enumerate(tree) if _same_element(e, target)), None)
+    if index is None or tree[index].depth is None or not target.frame:
+        return None
+    depth = tree[index].depth
+    own = [tree[index]]
+    for e in tree[index + 1:]:
+        if e.depth is None:
+            continue
+        if e.depth <= depth:
+            break
+        own.append(e)
+    # The hit is the element in the tree that says what it says, where there
+    # is one. Smallest-holding alone breaks a tie by tree order, and a part of
+    # the target listed before an overlay of the same frame would win it, so
+    # the overlay's tap would answer ok (CodeRabbit on #824).
+    exact = [e for e in tree if e.type != "Application" and e.frame
+             and _is_the_hit(e, frame, hit)] if hit is not None else []
+    if exact:
+        mine = [any(e is o for o in own) for e in exact]
+        if all(mine):
+            return True
+        if any(mine):
+            return None  # the target's part and something else, alike: cannot say
+        owner = exact[0]
+    else:
+        owner = _hit_owner(tree, frame)
+        if owner is None:
+            return None
+        if any(owner is e for e in own):
+            return True
+    tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
+    if owner.depth is None or _encloses(owner, tframe):
+        return None
+    if not _is_the_hit(owner, frame, hit):
+        # The tree does not show the hit as the hit-test found it, so it is
+        # not the screen the hit came from: a part of the target that has
+        # moved since the read, even to where the overlay was, would be
+        # placed in an overlay that has since gone, and its tap refused
+        # (CodeRabbit on #824).
+        return None
+    return False
+
+
 def _sharing_the_point(target: UIElement, x: float, y: float,
                        screen: list[UIElement] | None) -> list[UIElement]:
     """The other controls on a pushed screen that also hold the tap point,
@@ -818,7 +911,8 @@ def _hit_at(hit: dict | None, x: float, y: float) -> dict | None:
 
 def _covering_element(target: UIElement, hit: dict | None, *,
                       leaf: bool = False,
-                      screen: list[UIElement] | None = None) -> dict | None:
+                      screen: list[UIElement] | None = None,
+                      tree: list[UIElement] | None = None) -> dict | None:
     """What a tap at the target's point would land on instead, or None.
 
     `hit` is the hit-test at that point. It is the target when its frame lies
@@ -832,7 +926,12 @@ def _covering_element(target: UIElement, hit: dict | None, *,
     a failed ask alike, and a check that could not run must not refuse a tap.
 
     A pass is not proof. Something on top that fits entirely inside a large
-    target -- a floating button over the middle of a card -- reads as a child.
+    target -- a floating button over the middle of a card -- reads as a child,
+    unless `tree` says otherwise. `tree` is the read the target was found in,
+    with depths (a simulator's): there a hit inside the target is the
+    target's only if it sits in the target's own subtree, so Settings'
+    floating search field inside the StandBy row covers it (#816). Without a
+    tree, or where it cannot say, the frames decide as before.
 
     `leaf` is a hit-test that answers with the deepest element there: the
     phone's own (#664), which answered with a button's title text, not the
@@ -868,7 +967,11 @@ def _covering_element(target: UIElement, hit: dict | None, *,
         # so neither frame held the other and it was refused as covered by
         # itself (#709, iPhone 11). Unless the screen says the hit is some
         # other element's, smaller than the target: an overlay with the same
-        # label, its title inside the target (CodeRabbit on #712).
+        # label, its title inside the target (CodeRabbit on #712). On a
+        # simulator the tree says the same of an overlay inside the target
+        # (CodeRabbit on #824).
+        if not leaf and inside and tree and _hit_is_the_targets(target, frame, tree, hit) is False:
+            return covering
         owner = _hit_owner(screen, frame) if leaf and screen else None
         if owner is None or _same_element(owner, target) or _encloses(owner, tframe):
             return None
@@ -880,6 +983,11 @@ def _covering_element(target: UIElement, hit: dict | None, *,
         if owner is not None:
             return None if _same_element(owner, target) else covering
         if label.strip() and label.strip().lower() not in (target.label or "").lower():
+            return covering
+        return None
+    if inside and tree:
+        placed = _hit_is_the_targets(target, frame, tree, hit)
+        if placed is False:
             return covering
         return None
     if inside or around:
@@ -2007,11 +2115,29 @@ class DeviceControllerUI:
             logger.debug("hit-test before tap failed", exc_info=True)
             return None
         try:
-            # The pushed screen the lookup cached, to tell whose the hit is.
-            cached = self._ui_cache.get(udid) if pushed else None
-            screen = (cached[0] if cached and self._ui_cache_backend.get(udid)
-                      == self.coredevice_ax.TOOL_NAME else None)
-            covering = _covering_element(target, hit, leaf=pushed, screen=screen)
+            # The screen the lookup cached, to tell whose the hit is: the
+            # phone's flat push (`screen`), or any other read in tree order
+            # with depths (`tree`, #816). The tree only while it is fresh: an
+            # entry outlives its screen, and a target still at the same frame
+            # on an old read would be judged by what was there then.
+            cached = self._ui_cache.get(udid)
+            pushed_cache = self._ui_cache_backend.get(udid) == self.coredevice_ax.TOOL_NAME
+            screen = cached[0] if cached and pushed and pushed_cache else None
+            tree = (cached[0] if cached and not pushed and not pushed_cache
+                    and time.time() - cached[1] <= _TREE_FRESH_S else None)
+            covering = _covering_element(target, hit, leaf=pushed, screen=screen, tree=tree)
+            # The cached read predates the hit-test, and nothing in it can
+            # show it is still the screen: a part of the target that has moved
+            # to where an overlay was, saying what the overlay said, matches
+            # the overlay in every field. So a refusal only the tree makes is
+            # confirmed on a read taken now, after the hit-test, and a read
+            # that cannot be had does not refuse (CodeRabbit on #824). Paid
+            # only on that path, which is rare.
+            if (covering is not None and tree is not None
+                    and _covering_element(target, hit, leaf=pushed, screen=screen) is None):
+                current = await self._current_tree(udid)
+                covering = (_covering_element(target, hit, leaf=pushed, tree=current)
+                            if current else None)
         except Exception:
             # A shape the comparison did not expect is a check that could not
             # run, and that must not refuse a tap any more than a failed ask.
@@ -2028,6 +2154,19 @@ class DeviceControllerUI:
                        "sheet or keyboard: scroll it into view (scroll_to_element) or "
                        "dismiss what is on top, then tap again."),
         }
+
+    async def _current_tree(self, udid: str) -> list[UIElement] | None:
+        """A read of the screen taken now, in tree order with depths, or None
+        when one cannot be had -- the read failed, or came from the phone's
+        push, which has no depths (#816)."""
+        try:
+            elements, _ = await self.get_ui_elements(udid, use_cache=False)
+        except Exception:
+            logger.debug("could not re-read the screen before refusing a tap", exc_info=True)
+            return None
+        if self._ui_cache_backend.get(udid) == self.coredevice_ax.TOOL_NAME:
+            return None
+        return elements or None
 
     def _remember_screen(self, udid: str, raw) -> None:
         """Keep the screen's size from a raw tree, for reads that filter it out."""
