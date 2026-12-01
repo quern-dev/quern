@@ -339,3 +339,26 @@ class TestThePath:
         (tmp_path / recording_mod.PARAMS).write_text("[1, 2]")
         with pytest.raises(ValueError):
             path_mod.export(tmp_path)
+
+
+class TestALaunchEnvironment:
+    async def test_its_names_are_kept_and_its_values_never(self, monkeypatch, tmp_path):
+        """A token passed to a launch is the commonest secret in one."""
+        from server.api import device as device_api
+        from server.models import LaunchAppRequest
+
+        controller = _controller(launch_app=AsyncMock(return_value=(UDID, {})))
+        monkeypatch.setattr(device_api, "_get_controller", lambda request: controller)
+        rec = _recording(tmp_path)
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+            recordings=_manager(rec))))
+
+        entry = (await _capture(lambda: device_api.launch_app(
+            request=request, body=LaunchAppRequest(
+                bundle_id="com.x", env={"API_TOKEN": "sekrit-123"}))))[0]
+
+        assert "sekrit" not in json.dumps(entry.step)
+        assert entry.step["env_keys"] == ["API_TOKEN"]
+        params = recording_mod.read_params(rec.dir)
+        assert params["ENV_1"]["ref"] == entry.step["env_ref"]
+        assert json.loads(params["ENV_1"]["value"]) == {"API_TOKEN": "sekrit-123"}
