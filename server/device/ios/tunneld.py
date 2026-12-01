@@ -307,7 +307,12 @@ async def tunneld_listing(timeout: float = 2.0) -> tuple[dict[str, list[dict]] |
         tunnels = resp.json()
     except ValueError:
         return None, "tunneld answered something that is not JSON"
-    if not isinstance(tunnels, dict):
+    if not isinstance(tunnels, dict) or not all(
+            isinstance(entries, list) and all(isinstance(e, dict) for e in entries)
+            for entries in tunnels.values()):
+        # A shape the route reader would trip on fails the whole listing,
+        # simulators and Android with it, so it is a read that did not work
+        # (CodeRabbit on #827).
         return None, "tunneld answered something that is not a list of tunnels"
     return tunnels, ""
 

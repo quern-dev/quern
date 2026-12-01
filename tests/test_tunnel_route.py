@@ -98,6 +98,10 @@ class TestReadingTunneld:
         _transport(monkeypatch, lambda r: httpx.Response(200, json={HW_UDID: [ENTRY]}))
         assert await REAL_LISTING() == ({HW_UDID: [ENTRY]}, "")
 
+    async def test_no_tunnels_is_an_answer(self, monkeypatch):
+        _transport(monkeypatch, lambda r: httpx.Response(200, json={}))
+        assert await REAL_LISTING() == ({}, "")
+
     async def test_nothing_listening_is_no_tunnels_with_the_reason(self, monkeypatch):
         def refused(request):
             raise httpx.ConnectError("refused", request=request)
@@ -109,6 +113,8 @@ class TestReadingTunneld:
         (lambda r: httpx.Response(500), "HTTP 500"),
         (lambda r: httpx.Response(200, content=b"<html>"), "not JSON"),
         (lambda r: httpx.Response(200, json=["a list"]), "not a list of tunnels"),
+        (lambda r: httpx.Response(200, json={"UDID": 1}), "not a list of tunnels"),
+        (lambda r: httpx.Response(200, json={"UDID": ["junk"]}), "not a list of tunnels"),
     ])
     async def test_anything_else_is_could_not_ask(self, monkeypatch, handler, why):
         _transport(monkeypatch, handler)
