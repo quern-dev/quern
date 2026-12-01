@@ -113,6 +113,27 @@ class TestIOSSimulator:
         said = system_ui.describe(els, "ios", system_ui.origins(els, "ios"))
         assert said["alert"]["title"] == "Allow “Maps” to access your contacts?"
 
+    def test_a_box_as_wide_as_the_screen_is_no_alert(self):
+        """Two large buttons spanning the screen, centred: a panel, not an alert."""
+        els = [root(springboard=True), ios("StaticText", "Now Playing", 150, 100, 100, 30),
+               ios("Button", "Previous", 16, 140, 180, 48),
+               ios("Button", "Next", 206, 140, 180, 48)]
+        said = system_ui.describe(els, "ios", system_ui.origins(els, "ios"))
+        assert "alert" not in said
+
+    def test_a_home_screen_widget_is_no_alert(self):
+        """A centred widget is an alert-sized button, named by its identifier."""
+        els = [root(springboard=True), ios("StaticText", "Monday", 140, 100, 120, 30),
+               ios("Button", "Calendar", 117, 88, 168, 191, identifier="Calendar")]
+        said = system_ui.describe(els, "ios", system_ui.origins(els, "ios"))
+        assert "alert" not in said
+
+    def test_an_alert_may_have_many_buttons(self):
+        els = [root(springboard=True), ios("StaticText", "Choose", 71, 200, 260, 42),
+               *[ios("Button", f"Option {n}", 57, 260 + 56 * n, 288, 48) for n in range(6)]]
+        said = system_ui.describe(els, "ios", system_ui.origins(els, "ios"))
+        assert len(said["alert"]["buttons"]) == 6
+
     def test_an_off_centre_box_is_no_alert(self):
         els = [root(springboard=True), ios("StaticText", "Now Playing", 200, 100, 180, 30),
                ios("Button", "Play", 200, 140, 180, 48)]

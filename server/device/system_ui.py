@@ -60,15 +60,14 @@ SYSTEM_DIALOG_PACKAGES = frozenset({
     "com.google.android.permissioncontroller",
 })
 
-#: An alert's shape, measured on an iOS 27.2 simulator: a title, then at
-#: most four buttons at least 40 pt tall and 100 pt wide (48 pt tall, 140 or
+#: An alert's shape, measured on an iOS 27.2 simulator: a title, then
+#: buttons at least 40 pt tall and 100 pt wide (48 pt tall, 140 or
 #: 288 pt wide in the permission and widget alerts), all in a box centred on
 #: the screen and narrower than it (288 pt of 402). The home screen's icons
 #: carry their names as identifiers (a permission alert's buttons carry
 #: others: `kTCCServiceAddressBook-deny-button`). Control Center's two
 #: buttons are 29 pt icons in its corners, under 64 other elements -- read as
 #: an alert titled "Carrier" until the size and centring rules were added.
-_ALERT_MAX_BUTTONS = 4
 _ALERT_MAX_WIDTH = 0.85
 _ALERT_MIN_BUTTON = (100.0, 40.0)
 _ALERT_CENTRE_SLACK = 0.1
@@ -196,7 +195,7 @@ def _alert(elements: list[UIElement], indices: list[int], screen: Box | None) ->
     buttons = [elements[i] for i in indices if elements[i].type == "Button"]
     texts = [elements[i] for i in indices
              if elements[i].type in ("StaticText", "Heading") and elements[i].label.strip()]
-    if not buttons or not texts or len(buttons) > _ALERT_MAX_BUTTONS:
+    if not buttons or not texts:
         return None
     if any(b.identifier and b.identifier == b.label for b in buttons):
         return None     # the home screen's icons carry their names as identifiers
