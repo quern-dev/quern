@@ -125,7 +125,7 @@ async def start_profile(request: Request, body: StartProfileRequest) -> dict:
         profile, room = await manager.start(
             udid=udid, platform=platform, device=device, bundle_id=body.bundle_id,
             preset=body.preset, time_limit_s=body.time_limit_s, principal=caller.principal,
-            window_s=body.window_s, warm_up=warm_up, attach=body.attach,
+            window_s=body.window_s, env=body.env, warm_up=warm_up, attach=body.attach,
             find_pid=controller.simctl.running_pid)
     except ProfileError as e:
         raise _error(e) from e

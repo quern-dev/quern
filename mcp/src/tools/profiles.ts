@@ -51,7 +51,8 @@ One profile per device at a time; the device must be reserved by this session wh
       preset: z.enum(["hangs", "cpu", "hitches", "launch", "memory", "swiftui", "concurrency", "signposts", "files", "coredata", "power", "frames"]).optional().describe("What to record (default hangs). frames is Android only; the rest but hangs and cpu are iOS only, and hitches, swiftui and power physical devices only"),
       time_limit_s: z.number().int().min(1).max(1800).optional().describe("Stop by itself after this many seconds (default 30; up to 300, or 1800 with window_s; up to 120 with the memory preset, 60 with swiftui)"),
       window_s: z.number().int().min(5).max(60).optional().describe("iOS only. A flight recorder: keep only the last window_s to 2 x window_s seconds before the stop, so the profile can run up to 30 minutes waiting for a rare hang, and stop_profile right after it. Times in the summary then count from the start of what was kept. Must be shorter than time_limit_s; not with the launch preset, whose launch falls before what is kept, nor memory or swiftui, which it does not shorten"),
-      attach: z.boolean().optional().describe("iOS simulators only. Record the app as it is running, without relaunching it, and leave it running at the stop (xctrace --attach). It must be running already (launch_app). Not on a physical iPhone, where xctrace cannot find a running app's process (measured), and not with the launch preset"),
+      attach: z.boolean().optional().describe("iOS simulators only. Record the app as it is running, without relaunching it, and leave it running at the stop (xctrace --attach). It must be running already (launch_app). Not on a physical iPhone, where xctrace cannot find a running app's process (measured), and not with the launch preset or env"),
+      env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(4096)).optional().describe("iOS only. Environment variables for the launched app, such as a feature flag: {\"NAME\": \"value\"}, up to 32. The profile shows their names (env_names), never their values, but xctrace takes them as process arguments, which anyone on the server's Mac can list while it records: don't pass secrets here. The memory preset needs none: Allocations records each allocation's stack itself"),
     }),
   }, async (args) => {
     try {
@@ -99,10 +100,12 @@ summary.hangs lists main-thread hangs: start_s (seconds into the recording), dur
 
 A whole call tree is large: one 5 s simulator recording's was 1.8 MB, 17,000 rows, of which 84 carried 5% of the weight or more. Narrow it before reading: min_weight_percent (5 keeps the heavy rows), max_depth, a time window (time_start_s, duration_s; for a hang in get_profile's summary, time_start_s is its start_s and duration_s is its duration_ms / 1000), or functions such as hide-system-libraries or invert-calltree. Rows are marked with the heaviest stack and carry node ids that focus and xctrace's functions take. The answer is cut at max_chars (default 20,000) and says so in truncated and note. A summary prints as text, a call tree or list as markdown.
 
+**Where did each leak come from?** For a memory profile, what="leak_stacks" gives each type that leaked with the stacks it was allocated from, starting at the first frame in the app's own binary (the summary's responsible_frame is the allocator for a Swift object). It reads every live allocation once, which is slow -- about a minute per 40 s recorded on a simulator -- and keeps the answer, so asking again is instant. It takes only max_chars.
+
 When xctrace refuses (a track or detail that is not there), the error is xctrace's own words, which name what is there. iOS only: an Android profile is a perfetto trace, for download_profile and ui.perfetto.dev. A client key queries only its own profiles.`,
     inputSchema: strictParams({
       profile_id: z.string().describe("The profile's id, from start_profile or get_profile"),
-      what: z.enum(["toc", "tracks", "show"]).optional().describe("toc (default): tracks and their details. tracks: the tracks of one dynamic type. show: one detail"),
+      what: z.enum(["toc", "tracks", "show", "leak_stacks"]).optional().describe("toc (default): tracks and their details. tracks: the tracks of one dynamic type. show: one detail. leak_stacks: a memory profile's leaks, each with where it was allocated"),
       type: z.string().optional().describe('For what="tracks": a dynamic track shape from toc, e.g. "Process/Thread"'),
       track: z.string().optional().describe('For what="show": a track path from toc or tracks, e.g. "Time Profiler" or "Hangs"'),
       calltree: z.string().optional().describe('For what="show": a [calltree] detail name, e.g. "Profile"'),
@@ -124,8 +127,11 @@ When xctrace refuses (a track or detail that is not there), the error is xctrace
   }, async ({ profile_id, ...question }) => {
     try {
       const id = checkId(profile_id);
+      // leak_stacks may export a whole Allocations List: the server gives it
+      // 600 s, so the wait here is longer than that.
+      const timeout = question.what === "leak_stacks" ? 660_000 : 150_000;
       const result = await apiRequest("GET", `/api/v1/profiles/${id}/query`, question, undefined,
-        150_000) as { output: string } & Record<string, unknown>;
+        timeout) as { output: string } & Record<string, unknown>;
       const { output, ...meta } = result;
       return { content: [
         { type: "text" as const, text: JSON.stringify(meta, null, 2) },

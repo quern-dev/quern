@@ -83,6 +83,7 @@ class TestTheManager:
         ({"udid": PHONE, "platform": "device"}, 422, "Cannot find process"),
         ({"udid": "emulator-5554", "platform": "android"}, 422, "never relaunches"),
         ({"preset": "launch"}, 400, "launch preset"),
+        ({"env": {"FLAG": "1"}}, 400, "env does not go with attach"),
     ])
     async def test_what_it_cannot_do_is_refused_before_asking(self, state, kw, status, words):
         m = _manager()

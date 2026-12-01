@@ -2202,6 +2202,13 @@ class SetDeviceConditionRequest(BaseModel):
     allow_performance: bool = False
 
 
+#: What `start_profile`'s env takes: a name a shell could export, a bounded
+#: count, and values that fit an argument.
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+PROFILE_ENV_MAX = 32
+PROFILE_ENV_VALUE_MAX = 4096
+
+
 class StartProfileRequest(BaseModel):
     """Request body for POST /api/v1/profiles (#245)."""
 
@@ -2219,6 +2226,21 @@ class StartProfileRequest(BaseModel):
     #: iOS simulators only (#616): record the app as it is running, without
     #: relaunching it (`xctrace record --attach`), and leave it running.
     attach: bool = False
+    #: iOS only (#616): environment variables for the launched app
+    #: (`xctrace record --env`), such as a feature flag.
+    env: dict[str, str] | None = Field(default=None, max_length=PROFILE_ENV_MAX)
+
+    @field_validator("env")
+    @classmethod
+    def _env_names(cls, env: dict[str, str] | None) -> dict[str, str] | None:
+        for name, value in (env or {}).items():
+            if not ENV_NAME.fullmatch(name):
+                raise ValueError(f"env name {name!r} must be letters, digits and _, "
+                                 "not starting with a digit")
+            if "\0" in value or len(value) > PROFILE_ENV_VALUE_MAX:
+                raise ValueError(f"env {name}'s value must be at most "
+                                 f"{PROFILE_ENV_VALUE_MAX} characters, with no NUL")
+        return env
 
     @model_validator(mode="after")
     def _long_needs_window(self) -> StartProfileRequest:
@@ -2237,7 +2259,8 @@ class QueryProfileRequest(BaseModel):
 
     #: toc: the trace's tracks and the details each offers. tracks: the tracks
     #: of one dynamic type (`type`, e.g. "Process/Thread"). show: one detail.
-    what: Literal["toc", "tracks", "show"] = "toc"
+    #: leak_stacks: a memory profile's leaks, each with where it was allocated.
+    what: Literal["toc", "tracks", "show", "leak_stacks"] = "toc"
     type: str | None = Field(default=None, min_length=1)
     #: For show: a track path from toc or tracks, and exactly one detail name.
     track: str | None = Field(default=None, min_length=1)
@@ -2277,6 +2300,16 @@ class QueryProfileRequest(BaseModel):
                 raise ValueError('what="show" needs exactly one of calltree, summary or list')
         elif details or self.track:
             raise ValueError(f'track and a detail name go with what="show", not "{self.what}"')
+        if self.what == "leak_stacks":
+            # quern reads these itself, from two whole details: xctrace is
+            # asked nothing a show's options would narrow.
+            given = [n.rstrip("_") for n in ("type", "time_start_s", "duration_s", "sort",
+                                             "focus", "title")
+                     if getattr(self, n) is not None]
+            given += [n for n in ("functions", "filters", "minimum_values") if getattr(self, n)]
+            if given:
+                raise ValueError(f'what="leak_stacks" takes only max_chars, not '
+                                 f'{", ".join(given)}')
         calltree_only = [n for n in ("max_depth", "min_weight_percent") if getattr(self, n)]
         if calltree_only and not self.calltree:
             raise ValueError(f"{' and '.join(calltree_only)} cut a call tree: give calltree")

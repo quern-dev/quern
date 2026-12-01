@@ -195,7 +195,9 @@ TABLES = ("potential-hangs", "hitches", "time-profile", "life-cycle-period")
 
 def record_command(xctrace: tuple[str, ...], device: str, preset: Preset, time_limit_s: int,
                    output: Path, bundle_id: str, window_s: int | None = None,
-                   options: Path | None = None, attach_pid: int | None = None) -> list[str]:
+                   options: Path | None = None,
+                   env: dict[str, str] | None = None,
+                   attach_pid: int | None = None) -> list[str]:
     cmd = [*xctrace, "record", "--device", device, "--template", preset.template]
     for instrument in preset.instruments:
         cmd += ["--instrument", instrument]
@@ -205,6 +207,10 @@ def record_command(xctrace: tuple[str, ...], device: str, preset: Preset, time_l
         # A flight recorder (#616): xctrace keeps only the end of the
         # recording, and the trace stays small however long it runs.
         cmd += ["--window", f"{window_s}s"]
+    for name, value in (env or {}).items():
+        # Set for the launched app only (`--env` needs `--launch`), one
+        # variable an argument: the value may hold spaces or `=`.
+        cmd += ["--env", f"{name}={value}"]
     cmd += ["--time-limit", f"{time_limit_s}s", "--no-prompt", "--output", str(output)]
     if attach_pid is not None:
         # The app as it is, not relaunched, and left running at the stop
@@ -934,3 +940,114 @@ def read_detail(read: DetailRead, text: str) -> dict:
              ("list" if read.kind == "list" else "summary"): read.name}
     return {"about": read.about, "rows": rows[:DETAIL_ROWS], "rows_count": len(rows),
             "query": query}
+
+
+#: Frames shown of each leak's stack, from the first in the app's own binary.
+LEAK_STACK_FRAMES = 10
+#: Distinct stacks shown for each type that leaked, most leaks first.
+LEAK_STACKS_PER_TYPE = 3
+
+
+def leak_addresses(text: str) -> dict[str, str]:
+    """The Leaks detail's leaked addresses, each with what leaked there."""
+    return {row["address"]: row.get("leaked-object") or "?"
+            for row in _detail_rows(text) if row.get("address")}
+
+
+class AllocationBacktraces:
+    """Reads Allocations List as it streams out of `xctrace export`, keeping
+    only the backtraces of the addresses asked for. The export is large --
+    measured 206 MB for 40 s on a simulator, 166,377 allocations -- so it is
+    parsed in pieces and each row dropped once read (42 MB at most, 4.4 s).
+
+    Frames and binaries are written once with an `id` and then by `ref`, in
+    the order they first appear, so every one is kept: a row's frames may be
+    defined by any row before it."""
+
+    def __init__(self, addresses: set[str]) -> None:
+        self._wanted = addresses
+        self._parser = ET.XMLPullParser(events=("end",))
+        self._frames: dict[str, tuple[str, str | None]] = {}
+        self._binaries: dict[str, str] = {}
+        self.rows = 0
+        self.saw_node = False
+        #: address -> frames, innermost first: (function, binary name)
+        self.stacks: dict[str, list[tuple[str, str | None]]] = {}
+
+    def feed(self, data: bytes) -> None:
+        self._parser.feed(data)
+        self._drain()
+
+    def close(self) -> None:
+        self._parser.close()
+        self._drain()
+
+    def _drain(self) -> None:
+        for _event, el in self._parser.read_events():
+            tag = el.tag
+            if tag == "binary":
+                if el.get("id") is not None:
+                    self._binaries[el.get("id")] = el.get("name") or "?"
+            elif tag == "frame":
+                if el.get("id") is not None:
+                    binary = el.find("binary")
+                    ref = None if binary is None else (binary.get("id") or binary.get("ref"))
+                    self._frames[el.get("id")] = (el.get("name") or "?", ref)
+            elif tag == "row":
+                self.rows += 1
+                address = el.get("address")
+                if address in self._wanted:
+                    backtrace = el.find("backtrace")
+                    self.stacks[address] = [
+                        self._frame(f.get("id") or f.get("ref"))
+                        for f in (backtrace if backtrace is not None else ())]
+                el.clear()
+            elif tag == "node":
+                self.saw_node = True
+                el.clear()
+
+    def _frame(self, key: str | None) -> tuple[str, str | None]:
+        name, binary = self._frames.get(key or "", ("?", None))
+        return name, self._binaries.get(binary or "")
+
+
+def leak_stacks(leaks: dict[str, str], stacks: dict[str, list[tuple[str, str | None]]],
+                app_binary: str | None) -> dict:
+    """Each type that leaked, with where it was allocated: the stack from the
+    first frame in the app's own binary, since the frames above it are the
+    allocator's (`swift_slowAlloc` for a Swift object, measured), and the
+    distinct stacks of one type, most leaks first."""
+    by_type: dict[str, Counter] = {}
+    unmatched = 0
+    for address, kind in leaks.items():
+        frames = stacks.get(address)
+        if frames is None:
+            unmatched += 1
+            continue
+        start = next((i for i, (_n, b) in enumerate(frames) if app_binary and b == app_binary),
+                     None)
+        shown = tuple(frames[start or 0:][:LEAK_STACK_FRAMES])
+        by_type.setdefault(kind, Counter())[(start is not None, shown)] += 1
+    types = []
+    for kind, counter in by_type.items():
+        types.append({
+            "type": kind, "count": sum(counter.values()), "stacks_count": len(counter),
+            "stacks": [{"count": n, "in_app": in_app,
+                        "frames": [{"function": f, "binary": b} for f, b in frames]}
+                       for (in_app, frames), n in counter.most_common(LEAK_STACKS_PER_TYPE)]})
+    types.sort(key=lambda t: (-t["count"], t["type"]))
+    return {"app_binary": app_binary, "leaks": len(leaks), "matched": len(leaks) - unmatched,
+            "unmatched": unmatched, "types": types}
+
+
+def render_leak_stacks(result: dict) -> str:
+    """The leak stacks as text to read: a type, then each stack under it."""
+    lines = []
+    for t in result["types"]:
+        lines.append(f"{t['type']}: {t['count']} leaked, {t['stacks_count']} distinct "
+                     f"stack{'s' if t['stacks_count'] != 1 else ''}")
+        for s in t["stacks"]:
+            where = "" if s["in_app"] else " (no frame in the app's binary; from the top)"
+            lines.append(f"  {s['count']}x{where}")
+            lines += [f"    {f['function']}  [{f['binary'] or '?'}]" for f in s["frames"]]
+    return "\n".join(lines)
