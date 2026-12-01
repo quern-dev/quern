@@ -1,0 +1,108 @@
+"""Environment variables for the app a profile launches: `xctrace record --env` (#616).
+
+Measured on Xcode 27.2 with the Leaks template: `--env MallocStackLogging=1`
+reached the probe (each leaked ProbeLeakNode grew from 32 to 48 bytes) and
+added nothing to read, since Allocations records every allocation's stack
+itself. So env is for the app's own switches, and its values are kept out of
+the profile's record: a value may be a token, and the record is shown.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from server.profiling import xctrace as xt
+from server.profiling.manager import ProfileError
+from tests.test_profiles import SIM, _client, _finished, _manager, _start
+from tests.test_profiles import app as app  # noqa: F401 -- the route fixture
+from tests.test_profiles import state as state  # noqa: F401 -- the manager fixture
+
+
+def _argv(profile) -> list[str]:
+    return (profile.dir / "record-argv").read_text().split("\n")
+
+
+def _envs(argv: list[str]) -> list[str]:
+    return [argv[i + 1] for i, a in enumerate(argv) if a == "--env"]
+
+
+class TestTheCommand:
+    def test_each_variable_is_its_own_argument_before_the_launch(self):
+        cmd = xt.record_command(("xcrun", "xctrace"), "S", xt.PRESETS["hangs"], 30,
+                                Path("/p/profile.trace"), "com.x",
+                                env={"FLAG": "on", "QUERY": "a=b c"})
+        assert _envs(cmd) == ["FLAG=on", "QUERY=a=b c"]   # a value keeps its = and spaces
+        assert max(i for i, a in enumerate(cmd) if a == "--env") < cmd.index("--launch")
+
+    @pytest.mark.parametrize("env", [None, {}])
+    def test_none_sets_nothing(self, env):
+        cmd = xt.record_command(("xcrun", "xctrace"), "S", xt.PRESETS["hangs"], 30,
+                                Path("/p/profile.trace"), "com.x", env=env)
+        assert "--env" not in cmd
+
+
+class TestTheManager:
+    async def test_the_names_are_kept_and_the_values_are_not(self, state):
+        m = _manager()
+        profile, _ = await _start(m, env={"TOKEN": "s3cret", "FLAG": "1"})
+        done = await _finished(profile)
+        assert done.state == "finished"
+        assert sorted(_envs(_argv(done))) == ["FLAG=1", "TOKEN=s3cret"]
+        assert done.record()["env_names"] == ["FLAG", "TOKEN"]
+        assert done.view()["env_names"] == ["FLAG", "TOKEN"]
+        assert "s3cret" not in json.dumps(done.view())
+        stored = list(state.rglob("*.json"))
+        assert any("env_names" in p.read_text() for p in stored)  # the record was written
+        for path in stored:
+            assert "s3cret" not in path.read_text(), path
+
+    async def test_the_names_survive_a_restart(self, state):
+        first = _manager()
+        profile, _ = await _start(first, env={"FLAG": "1"})
+        await _finished(profile)
+        second = _manager()
+        await second.resume()
+        again = second.get(profile.id)
+        assert again.env_names == ["FLAG"] and again.env is None
+
+    async def test_without_env_there_are_no_names(self, state):
+        m = _manager()
+        done = await _finished((await _start(m))[0])
+        assert done.env_names is None and "--env" not in _argv(done)
+
+    async def test_android_is_refused_before_anything_runs(self, state):
+        m = _manager()
+        m.adb = "adb"           # past "no adb": the env is what is refused
+        with pytest.raises(ProfileError, match="env is iOS only") as e:
+            await _start(m, udid="emulator-5554", platform="android", env={"FLAG": "1"})
+        assert e.value.status == 422 and m.list() == []
+        assert not (state / "profiles").exists() or not any((state / "profiles").iterdir())
+
+
+class TestTheRoute:
+    async def test_a_start_with_env_shows_its_names(self, app):  # noqa: F811
+        async with _client(app) as http:
+            r = await http.post("/api/v1/profiles", json={
+                "bundle_id": "com.x", "udid": SIM, "env": {"FLAG": "on"}})
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["env_names"] == ["FLAG"] and "on" not in json.dumps(body["env_names"])
+            done = await _finished(app.state.profiles.get(body["id"]))
+            assert _envs(_argv(done)) == ["FLAG=on"]
+
+    @pytest.mark.parametrize("env", [
+        {"1FLAG": "x"},             # starts with a digit
+        {"A-B": "x"},               # not a shell name
+        {"A=B": "x"},               # would split into another name and value
+        {"": "x"},
+        {"FLAG": "x\0y"},           # cannot be an argument
+        {"FLAG": "x" * 4097},
+        {f"V{i}": "x" for i in range(33)},
+    ])
+    async def test_what_cannot_be_set_is_refused(self, app, env):  # noqa: F811
+        async with _client(app) as http:
+            r = await http.post("/api/v1/profiles", json={
+                "bundle_id": "com.x", "udid": SIM, "env": env})
+        assert r.status_code == 422, r.text
+        assert app.state.profiles.list() == []

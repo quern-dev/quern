@@ -169,6 +169,11 @@ class Profile:
     #: Set for a flight-recorder profile (`xctrace record --window`): only the
     #: end of the recording is kept. None in records written before #616.
     window_s: int | None = None
+    #: The names of the variables set for the launched app (`--env`). Their
+    #: values are not kept: one may be a token, and the record is shown.
+    env_names: list[str] | None = None
+    #: The values, for the launch only: never written to the record.
+    env: dict[str, str] | None = field(default=None, repr=False)
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     done: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     task: asyncio.Task | None = field(default=None, repr=False)
@@ -206,7 +211,7 @@ class Profile:
         return {k: getattr(self, k) for k in (
             "id", "udid", "device", "platform", "bundle_id", "preset", "time_limit_s",
             "started_at", "principal", "state", "pid", "ended_at", "stop_reason", "error",
-            "window_s")}
+            "window_s", "env_names")}
 
     def log_text(self) -> str:
         try:
@@ -357,7 +362,7 @@ class ProfileManager:
 
     async def start(self, *, udid: str, platform: str, device: str, bundle_id: str,
                     preset: str, time_limit_s: int, principal: str = "owner",
-                    window_s: int | None = None,
+                    window_s: int | None = None, env: dict[str, str] | None = None,
                     warm_up: Callable[[str], Awaitable[None]] | None = None,
                     ) -> tuple[Profile, dict]:
         """Start recording; returns the profile and what was done to make room."""
@@ -379,6 +384,10 @@ class ProfileManager:
             raise ProfileError(
                 f"the {preset} preset ({chosen.template}) does not run on simulators: "
                 "xctrace refuses it there. Use a physical device, or hangs or cpu.")
+        if env and platform == "android":
+            raise ProfileError(
+                "env is iOS only: perfetto does not launch the app, so there is no launch to "
+                "set variables for. Leave env out, or profile an iOS app.", 422)
         if window_s is not None:
             if platform == "android":
                 raise ProfileError(
@@ -420,7 +429,8 @@ class ProfileManager:
         profile = Profile(id=f"prof_{uuid.uuid4().hex[:12]}", udid=udid, device=device,
                           platform=platform, bundle_id=bundle_id, preset=preset,
                           time_limit_s=time_limit_s, started_at=_now(), principal=principal,
-                          window_s=window_s)
+                          window_s=window_s, env_names=sorted(env) if env else None,
+                          env=dict(env) if env else None)
         self._active[udid] = profile.id
         try:
             room = await self._make_room()
@@ -540,7 +550,8 @@ class ProfileManager:
     async def _spawn(self, profile: Profile, preset: xt.Preset) -> None:
         options = await self._recording_options(profile, preset)
         cmd = xt.record_command(self.xctrace, profile.device, preset, profile.time_limit_s,
-                                profile.trace, profile.bundle_id, profile.window_s, options)
+                                profile.trace, profile.bundle_id, profile.window_s, options,
+                                profile.env)
         # Output to a file, never a pipe: a pipe would tie xctrace's life to
         # this process's, and it must outlive a server restart.
         try:
