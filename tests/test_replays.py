@@ -268,12 +268,15 @@ class TestADivergence:
         assert result["outcome"] == "diverged"
         assert result["divergence"]["answer"]["matches"] == [1, 2]
 
-    async def test_a_coordinate_step_on_another_screen_size_is_not_tapped(self, calls):
+    @pytest.mark.parametrize("width, height", [(375.0, 667.0), (375.0, 852.0),
+                                               (393.0, 932.0)])
+    async def test_a_coordinate_step_on_another_screen_size_is_not_tapped(
+            self, calls, width, height):
         path = _path({"kind": "tap", "x": 10, "y": 20,
-                      "screen": {"width": 375.0, "height": 667.0}})
+                      "screen": {"width": width, "height": height}})
         result, _ = await _replay(_controller(), path=path)
         assert result["outcome"] == "diverged"
-        assert "375.0x667.0" in result["divergence"]["reason"]
+        assert f"{width}x{height}" in result["divergence"]["reason"]
         assert [n for n, _ in calls] == []
 
     async def test_a_screen_size_that_cannot_be_read_is_not_a_match(self, calls):
