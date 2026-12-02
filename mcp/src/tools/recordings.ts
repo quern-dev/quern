@@ -145,14 +145,16 @@ The answer: outcome "passed" or "diverged", results per step, and divergence at 
       allow_gaps: z.boolean().optional().describe("Run a path that is not complete, reporting each gap where it was passed"),
       wait_s: z.number().min(0).max(60).optional().describe("How long each step waits for its element to appear (default 10)"),
     }),
-  }, async (args) => {
+  }, async (args, extra) => {
     try {
       if (args.recording_id !== undefined && !/^rec_[0-9a-f]{12}$/.test(args.recording_id)) {
         throw new Error(`${JSON.stringify(args.recording_id)} is not a recording id (rec_ and 12 hex digits, from start_recording or list_recordings)`);
       }
-      // No client-side limit: a long path takes as long as its steps do, and
-      // the server stops when this call is abandoned.
-      const result = await apiRequest("POST", "/api/v1/replays", undefined, args, "none") as {
+      // No client-side limit: a long path takes as long as its steps do.
+      // Cancelling the call closes the request, and the server stops the
+      // replay when it sees its caller leave (CodeRabbit, #845).
+      const result = await apiRequest("POST", "/api/v1/replays", undefined, args, "none",
+                                      undefined, extra.signal) as {
         replay_id?: string; screenshot_url?: string | null;
       };
       const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
