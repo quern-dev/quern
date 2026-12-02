@@ -1,0 +1,5 @@
+ID    Swift Actor Class / Swift Actor             Count  Avg Duration  Max Duration  Min Duration
+36:0  * All *                                         2      63.00 ms      67.31 ms      58.70 ms
+36:1  └─ QuernProbeHosted.ProbeCounter                2      63.00 ms      67.31 ms      58.70 ms
+0:2      ├─ <SwiftActorClass # 61> (0x111050e80)      1      67.31 ms      67.31 ms      67.31 ms
+36:2     └─ <SwiftActorClass # 61> (0x111053b80)      1      58.70 ms      58.70 ms      58.70 ms

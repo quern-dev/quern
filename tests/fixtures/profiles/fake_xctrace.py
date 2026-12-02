@@ -40,7 +40,10 @@ hang twice at sim-hangs-potential-hangs' two starts); without triage= it fails, 
 older than 27.2 has no triage (the message is not a measured one). show
 prints the call tree it is asked for -- sim-syscall-calltree.md for "Profile:
 System Calls", device-busy-calltree.md for "Profile" -- and notes the name in
-<trace's parent>/shows; show-fail fails it, show-empty prints nothing.
+<trace's parent>/shows; show-fail fails it, show-empty prints nothing. A summary
+or list a preset reads (SHOWN) prints its show-*.out; show-fail=<name> fails
+that one, as xctrace does for a track the trace lacks, show-garbled=<name>
+prints what is not a table.
 """
 
 import os
@@ -188,10 +191,38 @@ def triage():
     return 0
 
 
+#: A summary or list a preset reads (#616), by track and name: real `show`
+#: output of the probe app, a list cut to its first rows and the probe's own.
+SHOWN = {
+    ("SwiftUI", "Long Updates"): "show-swiftui-long_updates",
+    ("Swift Tasks", "Summary: Task States"): "show-concurrency-task_states",
+    ("Swift Actors", "Summary: Actor Lifetime"): "show-concurrency-actors",
+    ("os_signpost", "List: Intervals"): "show-signposts-intervals",
+    ("Filesystem Suggestions", "Filesystem Suggestions"): "show-files-suggestions",
+    ("Filesystem Activity", "Filesystem Statistics"): "show-files-syscalls",
+    ("Data Fetches", "Fetches"): "show-coredata-fetches",
+    ("Data Saves", "Saves"): "show-coredata-saves",
+    ("Data Faults", "Faults"): "show-coredata-faults",
+    ("Power Profiler", "Summary: Process Power Impact"): "show-power-power",
+    ("Thermal State", "Thermal States"): "show-power-thermal",
+}
+
+
 def show():
     calltree = arg("--calltree")
+    named = arg("--summary") or arg("--list")
     with (Path(arg("--input")).parent / "shows").open("a") as f:
-        f.write(f"{calltree}\n")
+        f.write(f"{calltree or named}\n")
+    if named is not None:
+        if named in _modes("show-fail"):
+            print(f'Error: no track "{arg("--track")}" in this trace; tracks: Time Profiler',
+                  file=sys.stderr)
+            return 5
+        if named in _modes("show-garbled"):
+            print("ID only, no columns")
+            return 0
+        sys.stdout.write((HERE / f"{SHOWN[(arg('--track'), named)]}.out").read_text())
+        return 0
     if "show-fail" in MODE:
         print("Error: no such track", file=sys.stderr)
         return 5

@@ -1,0 +1,34 @@
+|Start|Duration|Start Process|Subsystem|Category|Name|Identifier|Start Thread|Start Message|End Process|End Thread|End Message|
+|---|---|---|---|---|---|---|---|---|---|---|---|
+|00:02.739.647|22.80 s|QuernProbeHosted (92015)|com.apple.TextInputUI|keyboardPerf.UI|keyboard.complete|OS_SIGNPOST_ID_EXCLUSIVE|Main Thread (0x3ff411)|n/a|n/a|n/a|n/a|
+|00:02.740.000|22.80 s|QuernProbeHosted (92015)|com.apple.TextInputUI|keyboardPerf.UI|keyboard.complete|OS_SIGNPOST_ID_EXCLUSIVE|Main Thread (0x3ff411)|n/a|n/a|n/a|n/a|
+|00:02.847.200|22.69 s|QuernProbeHosted (92015)|com.apple.TextInputUI|keyboardPerf.UI|keyboard.complete|OS_SIGNPOST_ID_EXCLUSIVE|Main Thread (0x3ff411)|n/a|n/a|n/a|n/a|
+|00:07.851.898|17.69 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,429,971,456 id:4] attr:2,004|n/a|n/a|n/a|
+|00:07.853.781|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,429,971,456 id:4] attr:5,020|n/a|n/a|n/a|
+|00:07.854.964|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,439,713,792 id:5] attr:2,004|n/a|n/a|n/a|
+|00:07.856.060|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,439,713,792 id:5] attr:5,020|n/a|n/a|n/a|
+|00:07.856.990|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,439,715,072 id:6] attr:2,004|n/a|n/a|n/a|
+|00:07.857.110|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,439,715,072 id:6] attr:5,020|n/a|n/a|n/a|
+|00:07.857.740|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,439,716,352 id:7] attr:2,004|n/a|n/a|n/a|
+|00:07.857.846|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,439,716,352 id:7] attr:5,020|n/a|n/a|n/a|
+|00:07.858.403|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,439,717,632 id:8] attr:2,004|n/a|n/a|n/a|
+|00:07.858.500|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,439,717,632 id:8] attr:5,020|n/a|n/a|n/a|
+|00:07.859.086|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,571,922,432 id:9] attr:2,004|n/a|n/a|n/a|
+|00:07.859.184|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,571,922,432 id:9] attr:5,020|n/a|n/a|n/a|
+|00:07.859.735|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,386,649,088 id:10] attr:2,004|n/a|n/a|n/a|
+|00:07.859.835|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,386,649,088 id:10] attr:5,020|n/a|n/a|n/a|
+|00:07.860.392|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,432,281,600 id:11] attr:2,004|n/a|n/a|n/a|
+|00:07.860.563|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,432,281,600 id:11] attr:5,020|n/a|n/a|n/a|
+|00:07.860.586|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,432,281,600 id:11] attr:2,027|n/a|n/a|n/a|
+|00:07.862.526|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,429,749,760 id:12] attr:2,004|n/a|n/a|n/a|
+|00:07.862.655|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,429,749,760 id:12] attr:5,020|n/a|n/a|n/a|
+|00:07.862.704|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,429,749,760 id:12] attr:5,056|n/a|n/a|n/a|
+|00:07.862.741|17.68 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:4,429,749,760 id:12] attr:2,187|n/a|n/a|n/a|
+|00:07.863.837|17.67 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:0 id:1] attr:2,003|n/a|n/a|n/a|
+|00:07.864.156|17.67 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:0 id:1] attr:2,003|n/a|n/a|n/a|
+|00:07.864.370|17.67 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:0 id:1] attr:2,001|n/a|n/a|n/a|
+|00:07.864.634|17.67 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:0 id:1] attr:2,004|n/a|n/a|n/a|
+|00:07.864.711|17.67 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:0 id:1] attr:2,048|n/a|n/a|n/a|
+|00:07.864.884|17.67 s|QuernProbeHosted (92015)|com.apple.Accessibility|AXAppAccessibility|CopyAttribute|0x86ab309c8fe42730|Main Thread (0x3ff411)|UID:[hash:0 id:1] attr:2,006|n/a|n/a|n/a|
+|00:16.477.168|200.04 ms|QuernProbeHosted (92015)|com.quern.probe|workload|probe work|0x1|Main Thread (0x3ff411)|tap|QuernProbeHosted (92015)|Main Thread (0x3ff411)|spun 9,253,531|
+|00:19.816.512|200.02 ms|QuernProbeHosted (92015)|com.quern.probe|workload|probe work|0x2|Main Thread (0x3ff411)|tap|QuernProbeHosted (92015)|Main Thread (0x3ff411)|spun 9,243,965|

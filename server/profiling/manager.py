@@ -175,6 +175,9 @@ class Profile:
     #: "server_restart" (finished while no server watched), or "killed".
     stop_reason: str | None = None
     error: str | None = None
+    #: The pid xctrace attached to, for a profile of an app already running
+    #: (`--attach`, simulators only); None when xctrace launched it.
+    attached_pid: int | None = None
     #: Set for a flight-recorder profile (`xctrace record --window`): only the
     #: end of the recording is kept. None in records written before #616.
     window_s: int | None = None
@@ -220,7 +223,7 @@ class Profile:
         return {k: getattr(self, k) for k in (
             "id", "udid", "device", "platform", "bundle_id", "preset", "time_limit_s",
             "started_at", "principal", "state", "pid", "ended_at", "stop_reason", "error",
-            "window_s", "env_names")}
+            "window_s", "env_names", "attached_pid")}
 
     def log_text(self) -> str:
         try:
@@ -376,6 +379,8 @@ class ProfileManager:
                     preset: str, time_limit_s: int, principal: str = "owner",
                     window_s: int | None = None, env: dict[str, str] | None = None,
                     warm_up: Callable[[str], Awaitable[None]] | None = None,
+                    attach: bool = False,
+                    find_pid: Callable[[str, str], Awaitable[int | None]] | None = None,
                     ) -> tuple[Profile, dict]:
         """Start recording; returns the profile and what was done to make room."""
         presets = ad.PRESETS if platform == "android" else xt.PRESETS
@@ -400,6 +405,25 @@ class ProfileManager:
             raise ProfileError(
                 "env is iOS only: perfetto does not launch the app, so there is no launch to "
                 "set variables for. Leave env out, or profile an iOS app.", 422)
+        if attach:
+            if platform == "android":
+                raise ProfileError(
+                    "attach is for iOS simulators: an Android profile never relaunches the app, "
+                    "so leave attach out.", 422)
+            if platform == "device":
+                raise ProfileError(
+                    "attach works on iOS simulators only: on an iPhone xctrace answers \"Cannot "
+                    "find process\" for a running app, by pid and by name alike (measured on "
+                    "iOS 27.2). Leave attach out, and xctrace launches the app.", 422)
+            if preset == "launch":
+                raise ProfileError(
+                    "attach does not go with the launch preset: an app already running has "
+                    "launched. Leave attach out to record its launch.")
+            if env:
+                # xctrace takes --env only with --launch (its own help says so).
+                raise ProfileError(
+                    "env does not go with attach: the variables are set for a launch, and an "
+                    "attached app was launched already. Leave one out.")
         if window_s is not None:
             if platform == "android":
                 raise ProfileError(
@@ -410,8 +434,8 @@ class ProfileManager:
             if not getattr(chosen, "windowable", True):
                 raise ProfileError(
                     f"window_s does not go with the {preset} preset: --window does not shorten "
-                    f"a {chosen.template} recording (measured: 1.3 GB kept of 60 s windowed, "
-                    "1.2 GB without). Leave window_s out, and keep time_limit_s short.")
+                    f"a {chosen.template} recording (measured: {chosen.window_why}). Leave "
+                    "window_s out, and keep time_limit_s short.")
             if preset == "launch":
                 # The launch happens at the start of the recording, and a
                 # window keeps only its end: the summary would say the app
@@ -427,7 +451,7 @@ class ProfileManager:
         if preset_limit is not None and not 1 <= time_limit_s <= preset_limit:
             raise ProfileError(
                 f"time_limit_s must be 1 to {preset_limit} for the {preset} preset: its trace "
-                "grows fast (a memory profile measured ~150 MB in 40 s on a simulator)")
+                f"grows fast (measured: {chosen.limit_why})")
         limit = TIME_LIMIT_MAX_S if window_s is None else WINDOWED_TIME_LIMIT_MAX_S
         if not 1 <= time_limit_s <= limit:
             raise ProfileError(
@@ -438,11 +462,33 @@ class ProfileManager:
         if udid in self._active:
             raise ProfileError(
                 f"{udid} is already being profiled ({self._active[udid]}); stop that first", 409)
-        profile = Profile(id=f"prof_{uuid.uuid4().hex[:12]}", udid=udid, device=device,
+        profile_id = f"prof_{uuid.uuid4().hex[:12]}"
+        attached_pid = None
+        if attach:
+            if find_pid is None:
+                raise ProfileError("attach is not available on this server", 503)
+            # Claimed before the lookup awaits, so two attaches to one
+            # simulator cannot both pass the check above (review).
+            self._active[udid] = profile_id
+            try:
+                attached_pid = await find_pid(udid, bundle_id)
+            except BaseException as e:
+                self._active.pop(udid, None)
+                if not isinstance(e, Exception):
+                    raise
+                raise ProfileError(f"could not tell whether {bundle_id} is running on "
+                                   f"{udid}: {_why(e)}", 502) from e
+            if attached_pid is None:
+                self._active.pop(udid, None)
+                raise ProfileError(
+                    f"{bundle_id} is not running on {udid}, so there is nothing to attach to. "
+                    "Launch it first (launch_app), or leave attach out and xctrace launches it.",
+                    409)
+        profile = Profile(id=profile_id, udid=udid, device=device,
                           platform=platform, bundle_id=bundle_id, preset=preset,
                           time_limit_s=time_limit_s, started_at=_now(), principal=principal,
                           window_s=window_s, env_names=sorted(env) if env else None,
-                          env=dict(env) if env else None)
+                          env=dict(env) if env else None, attached_pid=attached_pid)
         self._active[udid] = profile.id
         try:
             room = await self._make_room()
@@ -474,7 +520,8 @@ class ProfileManager:
                     await asyncio.shield(device.stop(profile.id))
                 with contextlib.suppress(Exception):
                     await asyncio.shield(device.remove(profile.id))
-            self._active.pop(udid, None)
+            if self._active.get(udid) == profile.id:  # not another profile's claim
+                del self._active[udid]
             self._profiles.pop(profile.id, None)
             if profile.dir.exists():
                 await asyncio.shield(asyncio.to_thread(shutil.rmtree, profile.dir, True))
@@ -563,7 +610,7 @@ class ProfileManager:
         options = await self._recording_options(profile, preset)
         cmd = xt.record_command(self.xctrace, profile.device, preset, profile.time_limit_s,
                                 profile.trace, profile.bundle_id, profile.window_s, options,
-                                profile.env)
+                                profile.env, attach_pid=profile.attached_pid)
         # Output to a file, never a pipe: a pipe would tie xctrace's life to
         # this process's, and it must outlive a server restart.
         try:
@@ -816,7 +863,8 @@ class ProfileManager:
         profile.ended_at = profile.ended_at or _now()
         profile.proc = None
         self._devices.pop(profile.id, None)
-        self._active.pop(profile.udid, None)
+        if self._active.get(profile.udid) == profile.id:  # not another profile's claim
+            del self._active[profile.udid]
         profile.done.set()
         await self._save()
 
@@ -866,6 +914,9 @@ class ProfileManager:
             for key in ("hangs", "hitches", "time_profile"):
                 del summary[key]
             summary.update(allocations=None, leaks=None)
+        shown = preset.details if preset else ()
+        for read in shown:
+            summary[read.section] = None
         try:
             toc = xt.parse_toc(await self._export(profile.trace, None))
         except asyncio.CancelledError:
@@ -890,6 +941,17 @@ class ProfileManager:
         if memory:
             await self._memory(profile, toc, summary)
             readers = {}
+        if shown:
+            # A template quern has no table reader for: its summary is what
+            # `show` prints, plus the usual sections its template was measured
+            # to record (Swift Concurrency carries Hangs and Time Profiler;
+            # Logging neither, and three "not recorded" would be noise). One
+            # it records but this trace lacks stays, said as not recorded.
+            for schema, (section, _parse) in list(readers.items()):
+                if section not in preset.records:
+                    del readers[schema]
+                    summary.pop(section, None)
+            await self._details(profile, shown, summary)
         for schema, (section, parse) in readers.items():
             if schema not in toc["tables"]:
                 summary["unavailable"][section] = (
@@ -930,6 +992,28 @@ class ProfileManager:
                 kept.add(i)
             summary["hangs"] = [h for i, h in enumerate(hangs) if i in kept]
         return summary
+
+    async def _details(self, profile: Profile, reads: tuple[xt.DetailRead, ...],
+                       summary: dict) -> None:
+        """Each detail a preset reads with `xctrace show`, on its own: one that
+        cannot be read is null with xctrace's reason, which names the tracks
+        there are when it is not recorded."""
+        for read in reads:
+            try:
+                text = await self._run_xctrace(xt.show_command(
+                    self.xctrace, profile.trace, track=read.track, detail=read.kind,
+                    name=read.name))
+                summary[read.section] = await asyncio.to_thread(xt.read_detail, read, text)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 -- one detail never sinks the others
+                summary["unavailable"][read.section] = (
+                    f"the {read.track} {read.name} could not be read: {_why(e)}")
+        summary["details_note"] = (
+            f"Each section is the first {xt.DETAIL_ROWS} rows of one detail, values cut at "
+            f"{xt.DETAIL_VALUE_CHARS} characters; rows_count is how many there were. Its "
+            "query is the query_profile call for all of it, with xctrace's filters and time "
+            "window; what=toc lists every detail this trace has.")
 
     async def _memory(self, profile: Profile, toc: dict, summary: dict) -> None:
         """Allocations' Statistics and the Leaks list, each read on its own:

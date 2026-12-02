@@ -15,15 +15,22 @@ final class DiagViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        // Scrolls, so the lower buttons can be reached in landscape, where a
+        // phone is under 430 points tall (review). No inset adjustment: the
+        // portrait positions stay what they were.
+        let scroll = UIScrollView(frame: view.bounds)
+        scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scroll.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scroll)
         let width = view.bounds.width - 40
         var y: CGFloat = 120
 
         let caption = UILabel(frame: CGRect(x: 20, y: y, width: width, height: 40))
-        caption.text = "These terminate or freeze the app on purpose."
+        caption.text = "These terminate, freeze or load the app on purpose."
         caption.numberOfLines = 2
         caption.font = .systemFont(ofSize: 14)
         caption.textColor = .secondaryLabel
-        view.addSubview(caption)
+        scroll.addSubview(caption)
         y += 56
 
         for (title, identifier, action) in [
@@ -32,6 +39,10 @@ final class DiagViewController: UIViewController {
             ("Hang main thread", "diag_hang", #selector(hang)),
             ("Leak memory", "diag_leak", #selector(leak)),
             ("Grow memory", "diag_grow", #selector(grow)),
+            ("Run tasks", "diag_tasks", #selector(runTasks)),
+            ("Signpost", "diag_signpost", #selector(signpost)),
+            ("Write files", "diag_files", #selector(writeFiles)),
+            ("Core Data", "diag_coredata", #selector(coreData)),
         ] {
             let button = UIButton(type: .system)
             button.frame = CGRect(x: 20, y: y, width: width, height: 40)
@@ -39,9 +50,10 @@ final class DiagViewController: UIViewController {
             button.accessibilityIdentifier = identifier
             button.setTitleColor(.systemRed, for: .normal)
             button.addTarget(self, action: action, for: .touchUpInside)
-            view.addSubview(button)
+            scroll.addSubview(button)
             y += 48
         }
+        scroll.contentSize = CGSize(width: view.bounds.width, height: y + 20)
     }
 
     @objc private func crashUncaught() {
@@ -77,6 +89,12 @@ final class DiagViewController: UIViewController {
             ProbeGrowth.kept.append([UInt8](repeating: 1, count: 1_048_576))
         }
     }
+
+    // The profile presets' workloads (#616): ProbeWorkloads.swift.
+    @objc private func runTasks() { ProbeWorkloads.runTasks() }
+    @objc private func signpost() { ProbeWorkloads.signpost() }
+    @objc private func writeFiles() { ProbeWorkloads.writeFiles() }
+    @objc private func coreData() { ProbeWorkloads.coreData() }
 }
 
 final class ProbeLeakNode {

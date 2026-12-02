@@ -2328,14 +2328,18 @@ class StartProfileRequest(BaseModel):
 
     bundle_id: str = Field(min_length=1, pattern=r"^[A-Za-z0-9_.-]+$")
     udid: str | None = None
-    #: hitches, launch and memory are iOS's (Instruments templates), frames
-    #: Android's.
-    preset: Literal["hangs", "cpu", "hitches", "launch", "memory", "frames"] = "hangs"
+    #: hitches, launch, memory, swiftui, concurrency, signposts, files,
+    #: coredata and power are iOS's (Instruments templates), frames Android's.
+    preset: Literal["hangs", "cpu", "hitches", "launch", "memory", "swiftui", "concurrency",
+                    "signposts", "files", "coredata", "power", "frames"] = "hangs"
     #: Up to 300 s, or 1800 with window_s: a windowed trace stays small.
     time_limit_s: int = Field(default=30, ge=1, le=1800)
     #: iOS only (#616): keep just the last window_s to 2 x window_s seconds
     #: before the stop, as a flight recorder (`xctrace record --window`).
     window_s: int | None = Field(default=None, ge=5, le=60)
+    #: iOS simulators only (#616): record the app as it is running, without
+    #: relaunching it (`xctrace record --attach`), and leave it running.
+    attach: bool = False
     #: iOS only (#616): environment variables for the launched app
     #: (`xctrace record --env`), such as a feature flag.
     env: dict[str, str] | None = Field(default=None, max_length=PROFILE_ENV_MAX)

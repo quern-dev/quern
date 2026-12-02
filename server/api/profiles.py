@@ -30,6 +30,9 @@ router = APIRouter(prefix="/api/v1/profiles", tags=["profiles"])
 FILES = ("summary.json", "xctrace.log", "profile.trace.zip", "perfetto.log", "profile.pftrace")
 _ID = ID
 
+ATTACH_NOTE = (
+    "xctrace attached to {app} as it was running (pid {pid}): it was not relaunched, and keeps "
+    "running when the profile stops. Drive it now.")
 RELAUNCH_NOTE = (
     "xctrace launched {app} for this profile and terminates it when the profile stops: "
     "anything the agent had on screen in it is gone. Relaunch it to carry on.")
@@ -122,7 +125,8 @@ async def start_profile(request: Request, body: StartProfileRequest) -> dict:
         profile, room = await manager.start(
             udid=udid, platform=platform, device=device, bundle_id=body.bundle_id,
             preset=body.preset, time_limit_s=body.time_limit_s, principal=caller.principal,
-            window_s=body.window_s, env=body.env, warm_up=warm_up)
+            window_s=body.window_s, env=body.env, warm_up=warm_up, attach=body.attach,
+            find_pid=controller.simctl.running_pid)
     except ProfileError as e:
         raise _error(e) from e
     view = await asyncio.to_thread(profile.view)
@@ -134,8 +138,10 @@ async def start_profile(request: Request, body: StartProfileRequest) -> dict:
         notes.append(TP_NOTES.get(tp["state"], "").format(**tp))
         purpose = ad.PRESETS[body.preset].purpose
     else:
-        notes = [RELAUNCH_NOTE.format(app=body.bundle_id),
-                 LAUNCHING_NOTE.format(app=body.bundle_id)]
+        notes = ([ATTACH_NOTE.format(app=body.bundle_id, pid=profile.attached_pid)]
+                 if profile.attached_pid is not None else
+                 [RELAUNCH_NOTE.format(app=body.bundle_id),
+                  LAUNCHING_NOTE.format(app=body.bundle_id)])
         purpose = xt.PRESETS[body.preset].purpose
     # The budget is the server's, so a start can remove anyone's oldest. Only
     # the caller's own are named: another principal's ids are not its to see.
