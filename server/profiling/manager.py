@@ -131,6 +131,12 @@ class ProfileError(Exception):
         self.status = status
 
 
+def _bare_app_frames(result: dict) -> bool:
+    """Whether kept leak stacks have an app frame xctrace left unnamed."""
+    return any(f["binary"] == result.get("app_binary") and symbols.is_bare(f["function"])
+               for t in result.get("types", ()) for s in t["stacks"] for f in s["frames"])
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -1038,10 +1044,13 @@ class ProfileManager:
         image, ids = symbols.app_image(text)
         if image is None:
             return text
+        # Known now, so a hang stack's bare frames are named even when none
+        # of the CPU samples' were (review); the dSYM is looked for only once
+        # there is something to name.
+        naming.namer = naming.namer or self._namer(image, naming.dsym_path)
         bare = symbols.bare_in_xml(text, ids)
         if not bare:
             return text
-        naming.namer = naming.namer or self._namer(image, naming.dsym_path)
         naming.bare |= bare
         try:
             names = await naming.namer.names(bare)
@@ -1352,7 +1361,21 @@ class ProfileManager:
         summary = await asyncio.to_thread(profile.summary)
         image = symbols.AppImage.from_dict((summary or {}).get("symbols"))
         if image is None:
-            return out, None
+            if not symbols.has_bare_frames(out):
+                return out, None
+            # A summary from before quern named frames, or one whose CPU
+            # samples had none bare: the trace says where the app was loaded
+            # (review). Only for an answer with a bare frame in it.
+            try:
+                image, _ids = symbols.app_image(await self._export(profile.trace, "time-profile"))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 -- the answer stands, said in symbols
+                return out, {"named": 0, "note": (
+                    f"The answer has bare addresses, and where the app was loaded could not "
+                    f"be read from the trace's time profile to name them: {_why(e)}")}
+            if image is None:
+                return out, None
         bare = symbols.bare_in_text(out, image)
         if not bare:
             return out, None
@@ -1364,6 +1387,11 @@ class ProfileManager:
                                 dsym_path: str | None) -> tuple[dict, dict | None]:
         image = symbols.AppImage.from_dict(result.get("app_image"))
         if image is None:
+            if _bare_app_frames(result):
+                return result, {"named": 0, "note": (
+                    f"The app's frames are bare addresses, and this trace's Allocations List "
+                    f"records no installed app binary for {result['app_binary']}, so where it "
+                    f"was loaded is not known and they cannot be named.")}
             return result, None
         frames = [f for t in result["types"] for s in t["stacks"] for f in s["frames"]]
         bare = {int(f["function"], 16) for f in frames
@@ -1392,7 +1420,10 @@ class ProfileManager:
         try:
             async with lock:
                 result = await asyncio.to_thread(_read_json, cached)
-                if result is None or not LEAK_STACKS_KEYS <= result.keys():
+                if (result is None or not LEAK_STACKS_KEYS <= result.keys()
+                        # Kept before quern named frames: read once more, for
+                        # where the app was loaded (review).
+                        or ("app_image" not in result and _bare_app_frames(result))):
                     result = await self._read_leak_stacks(profile)
                     try:
                         await asyncio.to_thread(_write_json_atomic, cached, result)
@@ -1456,8 +1487,10 @@ class ProfileManager:
             stacks = parser.stacks
         app = (toc.get("process") or {}).get("name")
         result = xt.leak_stacks(leaks, stacks, app)
-        if leaks and parser.app_image is not None:
-            result["app_image"] = parser.app_image.as_dict()
+        # Null when the detail recorded no installed app binary: kept, so the
+        # slow detail is not read again for it.
+        result["app_image"] = (parser.app_image.as_dict()
+                               if leaks and parser.app_image is not None else None)
         return result
 
     async def _stream_xctrace(self, cmd: list[str], parser: xt.AllocationBacktraces,

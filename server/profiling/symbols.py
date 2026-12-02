@@ -48,6 +48,12 @@ _ATTR = re.compile(r'([\w-]+)="([^"]*)"')
 _FRAME = re.compile(r'(?P<head><frame id="\d+" name=")(?P<name>0x[0-9a-fA-F]+)'
                     r'(?P<tail>"[^>]*>\s*<binary (?:id|ref)=")(?P<binary>\d+)"')
 _HEX = re.compile(r"0x[0-9a-fA-F]+")
+#: Any binary's bare frame as `show` prints it, for a trace whose app image
+#: quern has not read yet.
+_ANY_BARE = re.compile(r"0x[0-9a-fA-F]+ \([^()]+ \+0x[0-9a-fA-F]+\)")
+#: An absolute path in a note, which the summary must not carry: a client key
+#: reads it, and the path names the server's account (review).
+_PATH = re.compile(r"(?<![\w.])/[^\s,;()]+")
 
 
 @dataclass(frozen=True)
@@ -119,6 +125,20 @@ def name_text(text: str, image: AppImage, names: dict[int, str]) -> str:
         name = names.get(int(m.group("addr"), 16))
         return m.group(0) if name is None else f"{name} ({image.name})"
     return _in_text(image).sub(named, text)
+
+
+def has_bare_frames(text: str) -> bool:
+    return _ANY_BARE.search(text) is not None
+
+
+def shown_name(path: Path | str) -> str:
+    """A dSYM's name, not where it is: `MyApp.app.dSYM`, or the file's name."""
+    path = Path(path)
+    return next((p for p in reversed(path.parts) if p.endswith(".dSYM")), path.name)
+
+
+def _no_paths(text: str) -> str:
+    return _PATH.sub(lambda m: shown_name(m.group(0)), text)
 
 
 def is_bare(name: str | None) -> bool:
@@ -230,15 +250,16 @@ class Namer:
         """The summary's `symbols`: how many of the app's frames were bare,
         how many quern named, from which dSYM, and what to do about the rest."""
         named = sum(1 for a in bare if a in self._names)
+        where = shown_name(self.dwarf) if self.dwarf else None
         out = {**self.image.as_dict(), "bare_frames": len(bare), "named": named,
-               "dsym": str(self.dwarf) if self.dwarf else None, "dsym_from": self.source}
+               "dsym": where, "dsym_from": self.source}
         stripped = (f"The app's binary has no symbols (a stripped build) and xctrace found no "
                     f"dSYM for it while recording, so {len(bare)} of its frames were bare "
                     f"addresses")
         if named == len(bare):
-            out["note"] = f"{stripped}: quern named them with atos, from {self.dwarf}."
+            out["note"] = f"{stripped}: quern named them with atos, from {where}."
         elif named:
-            out["note"] = (f"{stripped}: quern named {named} of them from {self.dwarf}; atos "
+            out["note"] = (f"{stripped}: quern named {named} of them from {where}; atos "
                            f"could not name the rest" + (f" ({self.note})" if self.note else "")
                            + ".")
         else:
@@ -249,4 +270,7 @@ class Namer:
                 f"answers, or put the dSYM (UUID {self.image.uuid}) where Spotlight indexes it "
                 "before the next recording: xctrace then names every frame itself (measured). "
                 "`xctrace symbolicate` on this trace names only some (measured: 18 of 48).")
+        # Names only, never where on the server's Mac: the summary is served
+        # to a client key that owns the profile (review).
+        out["note"] = _no_paths(out["note"])
         return out

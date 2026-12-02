@@ -205,6 +205,14 @@ class TestTheDsym:
         await namer.names(wanted)
         assert len(run.atos()) == 4                         # asked once
 
+    async def test_a_note_names_no_path(self, tmp_path):
+        missing = tmp_path / "secret-account" / "MyApp.dSYM"
+        namer, _ = await self._namer(tmp_path, str(missing))
+        await namer.names({0x10222b0e4})
+        note = namer.report({0x10222b0e4})["note"]
+        assert "dsym_path MyApp.dSYM does not exist" in note
+        assert str(tmp_path) not in note and "secret-account" not in note
+
     async def test_a_lookup_that_breaks_is_a_note(self, tmp_path, monkeypatch):
         def broken(*_):
             raise PermissionError("Operation not permitted")
@@ -234,6 +242,8 @@ class TestTheSummary:
         assert sym["uuid"] == UUID and sym["load_address"] == "0x10220c000"
         assert sym["named"] == sym["bare_frames"] == 38 and sym["dsym_from"] == "dsym_path"
         assert "quern named them with atos" in sym["note"]
+        # The dSYM's name, never where it is on the server's Mac (review).
+        assert sym["dsym"] == "QuernProbeScene.dSYM" and str(tmp_path) not in json.dumps(sym)
         assert len(run.atos()) == 1                  # the hang's frames were in the profile's
 
     async def test_with_no_dsym_the_frames_stay_bare_and_it_says_why(self, state, mode, tmp_path):
@@ -264,6 +274,19 @@ class TestTheSummary:
         summary = done.summary()
         assert done.state == "finished" and summary["time_profile"]["samples"] == 200
         assert "Naming them failed part way: atos fell over" in summary["symbols"]["note"]
+
+    async def test_a_hangs_frames_are_named_when_the_cpu_samples_were_not_bare(self, tmp_path):
+        from server.profiling.manager import _Naming
+        text = _text("sim-stripped-time-profile.xml")
+        image, ids = symbols.app_image(text)
+        every = {int(a, 16): line.split(" (in ")[0] for a, line in ATOS[hex(image.load)].items()}
+        named = symbols.name_xml(text, ids, every)       # as a build with symbols records it
+        m = _wired(_manager(), runner(), tmp_path)
+        naming = _Naming(str(dsym(tmp_path)))
+        assert await m._name_xml(naming, named) == named and naming.bare == set()
+        stack = xt.parse_heaviest(_text("sim-stripped-calltree.md"), "QuernProbeScene")
+        got = await m._name_strings(naming, stack)
+        assert got[:2] == ["main (QuernProbeScene)", "static AppDelegate.$main() (QuernProbeScene)"]
 
     async def test_a_named_build_asks_nothing(self, state, tmp_path):
         run = runner()
@@ -311,6 +334,51 @@ class TestQueries:
         assert "0x10222b0e4" not in named["output"]
         assert named["symbols"]["named"] == named["symbols"]["bare_frames"] == 3
 
+    async def test_a_summary_from_before_is_named_from_the_trace(self, state, mode, tmp_path):
+        mode(HANGS)
+        m = _wired(_manager(), runner(), tmp_path)
+        done = await _finished((await _start(m))[0])
+        summary = json.loads(done.summary_file.read_text())
+        del summary["symbols"]                                  # as written before #616 item 4
+        done.summary_file.write_text(json.dumps(summary))
+        named = await m.query(done, what="show", max_chars=200_000, track="t",
+                              detail="calltree", name="Profile", dsym_path=str(dsym(tmp_path)))
+        assert "|main (QuernProbeScene) <" in named["output"]
+        assert named["symbols"]["named"] == 3
+
+    async def test_leak_stacks_kept_before_are_read_again_once(self, state, mode, tmp_path):
+        mode(MEMORY)
+        m = _wired(_manager(), runner(), tmp_path)
+        done = await _finished((await _start(m, preset="memory"))[0])
+        await m.query(done, what="leak_stacks", max_chars=200_000)
+        kept = done.dir / "leak-stacks.json"
+        old = json.loads(kept.read_text())
+        del old["app_image"]                                    # as kept before #616 item 4
+        kept.write_text(json.dumps(old))
+        exports = done.dir / "exports"
+        before = exports.read_text().count("Allocations List")
+        named = await m.query(done, what="leak_stacks", max_chars=200_000,
+                              dsym_path=str(dsym(tmp_path)))
+        assert "DiagViewController.leak()  [QuernProbeScene]" in named["output"]
+        assert exports.read_text().count("Allocations List") == before + 1
+        await m.query(done, what="leak_stacks", max_chars=200_000)
+        assert exports.read_text().count("Allocations List") == before + 1
+
+    async def test_leak_stacks_with_no_app_binary_say_why(self, state, mode, tmp_path,
+                                                         monkeypatch):
+        mode(MEMORY)
+        monkeypatch.setattr(xt, "APP_CONTAINER", "/nowhere/")
+        m = _wired(_manager(), runner(), tmp_path)
+        done = await _finished((await _start(m, preset="memory"))[0])
+        answer = await m.query(done, what="leak_stacks", max_chars=200_000,
+                               dsym_path=str(dsym(tmp_path)))
+        assert "0x10014b820  [QuernProbeScene]" in answer["output"]
+        assert "records no installed app binary" in answer["symbols"]["note"]
+        assert json.loads((done.dir / "leak-stacks.json").read_text())["app_image"] is None
+        exports = (done.dir / "exports").read_text().count("Allocations List")
+        await m.query(done, what="leak_stacks", max_chars=200_000)
+        assert (done.dir / "exports").read_text().count("Allocations List") == exports
+
     async def test_a_named_profiles_answer_is_left_as_it_is(self, state, tmp_path):
         run = runner()
         m = _wired(_manager(), run, tmp_path)
@@ -348,9 +416,33 @@ class TestTheRoutes:
                 "bundle_id": "com.x", "udid": "C5D36699-A47F-4A03-8D1C-01503E10DD2F",
                 "dsym_path": str(tmp_path)})
             assert r.status_code == 403 and "owner key" in r.json()["detail"]
-            q = await http.get("/api/v1/profiles/prof_000000000000/query",
-                               params={"what": "leak_stacks", "dsym_path": str(tmp_path)})
-            assert q.status_code in (403, 404)
+
+    async def test_a_client_may_not_name_a_path_on_its_own_profile(
+            self, app, state, mode, monkeypatch, tmp_path):  # noqa: F811
+        from server import visibility
+        from server.api import profiles as route
+        mode(HANGS)
+        m = app.state.profiles
+        _wired(m, runner(), tmp_path)
+        profile, _ = await _start(m, principal="client:me")
+        await _finished(profile)
+        params = {"what": "show", "track": "t", "calltree": "Profile",
+                  "dsym_path": str(dsym(tmp_path))}
+        monkeypatch.setattr(route.visibility, "current_caller",
+                            lambda: visibility.Caller(session="s", principal="client:me"))
+        async with _client(app) as http:
+            q = await http.get(f"/api/v1/profiles/{profile.id}/query", params=params)
+            assert q.status_code == 403 and "owner key" in q.json()["detail"]
+            del params["dsym_path"]
+            assert (await http.get(f"/api/v1/profiles/{profile.id}/query",
+                                   params=params)).status_code == 200
+        monkeypatch.setattr(route.visibility, "current_caller",
+                            lambda: visibility.Caller(session="s", principal="owner"))
+        async with _client(app) as http:
+            params["dsym_path"] = str(tmp_path / "QuernProbeScene.dSYM")
+            q = await http.get(f"/api/v1/profiles/{profile.id}/query", params=params)
+            assert q.status_code == 200, q.text
+            assert q.json()["symbols"]["named"] == 3
 
     async def test_the_owner_may(self, app, state, mode, tmp_path):  # noqa: F811
         mode(HANGS)
