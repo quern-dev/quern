@@ -5979,13 +5979,25 @@ class DeviceControllerUI:
         return result
 
     async def _connected_web_inspector(self):
-        """The shared Web Inspector connection, opening one if needed."""
-        from server.device.web.webinspector import SimulatorWebInspector
+        """The shared Web Inspector connection, opening one if needed.
+
+        A connection the daemon drops during its handshake is opened once
+        more: seen under heavy load, where the first get_web_content answered
+        500 and a retry worked (#818). Nothing has been asked of a page by
+        then, so the second try cannot act twice. A second drop is reported.
+        """
+        from server.device.web.webinspector import HandshakeDropped, SimulatorWebInspector
 
         async with self._web_inspector_lock:
             if self._web_inspector is None:
                 inspector = SimulatorWebInspector()
-                await inspector.connect()
+                try:
+                    await inspector.connect()
+                except HandshakeDropped:
+                    logger.info("webinspector: the handshake was dropped; connecting again",
+                                exc_info=True)
+                    inspector = SimulatorWebInspector()
+                    await inspector.connect()
                 self._web_inspector = inspector
             return self._web_inspector
 
