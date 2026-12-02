@@ -1326,7 +1326,13 @@ class ProfileManager:
             out, dropped, ignored = await asyncio.to_thread(
                 xt.cut_calltree, out, max_depth=max_depth,
                 min_weight_percent=min_weight_percent)
-        out, named = await self._name_answer(profile, out, dsym_path)
+        # Held while naming: an older summary's fallback reads the trace again,
+        # and a profile with no readers may be removed to make room (review).
+        profile.readers += 1
+        try:
+            out, named = await self._name_answer(profile, out, dsym_path)
+        finally:
+            profile.readers -= 1
         text, truncated = xt.cap(out, max_chars)
         answer = {"profile_id": profile.id, "what": what, "output": text,
                   "chars": len(text), "total_chars": len(out), "truncated": truncated}

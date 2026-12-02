@@ -262,6 +262,10 @@ class Namer:
             out["note"] = (f"{stripped}: quern named {named} of them from {where}; atos "
                            f"could not name the rest" + (f" ({self.note})" if self.note else "")
                            + ".")
+        elif self.dwarf is not None:
+            # Found, and atos failed: not a dSYM to go looking for (review).
+            out["note"] = (f"{stripped}: quern found their dSYM, {where}, but atos named none "
+                           f"of them" + (f" ({self.note})" if self.note else "") + ".")
         else:
             why = f" ({self.note})" if self.note else ""
             out["note"] = (

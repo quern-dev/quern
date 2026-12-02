@@ -188,6 +188,9 @@ class TestTheDsym:
         assert await namer.names({0x10222b0e4, 0x10222afa4}) == {}
         report = namer.report({0x10222b0e4, 0x10222afa4})
         assert report["named"] == 0 and words in report["note"]
+        # The dSYM was found: the note says atos failed, not to go find one (review).
+        assert "found their dSYM, QuernProbeScene.dSYM, but atos named none" in report["note"]
+        assert "Spotlight indexes" not in report["note"] and report["dsym_from"] == "dsym_path"
 
     async def test_an_address_atos_cannot_name_stays_bare(self, tmp_path):
         namer, _ = await self._namer(tmp_path, str(dsym(tmp_path)))
@@ -341,10 +344,20 @@ class TestQueries:
         summary = json.loads(done.summary_file.read_text())
         del summary["symbols"]                                  # as written before #616 item 4
         done.summary_file.write_text(json.dumps(summary))
+        held = []
+        export = m._export
+
+        async def watched(trace, schema):
+            held.append((schema, done.readers))
+            return await export(trace, schema)
+        m._export = watched
         named = await m.query(done, what="show", max_chars=200_000, track="t",
                               detail="calltree", name="Profile", dsym_path=str(dsym(tmp_path)))
         assert "|main (QuernProbeScene) <" in named["output"]
         assert named["symbols"]["named"] == 3
+        # The trace is read again for the app's image, with the profile held,
+        # so it cannot be removed to make room meanwhile (review).
+        assert held == [("time-profile", 1)] and done.readers == 0
 
     async def test_leak_stacks_kept_before_are_read_again_once(self, state, mode, tmp_path):
         mode(MEMORY)
