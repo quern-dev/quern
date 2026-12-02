@@ -40,5 +40,6 @@ Application [0,0 402x874] label="Settings" tap=201,437
 **"The screen looks empty, or I know it's a web view"**
 - `get_web_content` — reads `WKWebView` content the accessibility tree cannot see, with real screen coordinates
 - iOS simulators, and physical iPhones on iOS 27+ read without WDA (#708), where it goes through the phone's Web Inspector -- turn on Settings > Apps > Safari > Advanced > Web Inspector first. On Android, and a phone WDA reads, the normal `get_ui_tree` already covers web views
-- Optional `bundle_id` when several apps are running, and `udid` to target a specific simulator
+- Optional `bundle_id` when more than one app has a web page on screen, and `udid` to target a specific simulator. Without it, the app that lists a page is read; background services the Inspector also lists are not counted
+- `route: "probe"` means the slower hit-test sweep answered, label-only; `inspector_reason` says why the Inspector did not
 - Re-read after every interaction; the merged results are dropped when the screen changes
