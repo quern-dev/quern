@@ -333,6 +333,46 @@ def _is_app(application: dict) -> bool:
     return bool(bundle) and not bundle.startswith(_HELPER_PREFIXES)
 
 
+async def _the_app_with_a_page(inspector: InspectorLike,
+                               apps: list[dict]) -> tuple[dict | None, str]:
+    """The one app among several that has a page to read, or why there is none.
+
+    The Inspector lists background services alongside the app on screen --
+    on iOS 27.2 Safari came with amsengagementd and fitcored, which list no
+    pages -- so counting connected apps refused every call without a
+    bundle_id, and the sweep that answered instead hid the refusal (#817).
+    Only apps that list a page are candidates. Of several, the one whose page
+    says it is on screen, where the inspector can ask; where it cannot, or
+    more than one is, the caller has to choose.
+    """
+    with_pages = [a for a in apps if await inspector.pages(a["application_id"])]
+    if len(with_pages) == 1:
+        return with_pages[0], ""
+    if not with_pages:
+        return None, (
+            "no connected app lists an inspectable page "
+            f"({', '.join(str(a.get('bundle_id')) for a in apps)}). isInspectable is "
+            "per WKWebView instance, so the app's web view may be opted out."
+        )
+    on_screen = getattr(inspector, "on_screen", None)
+    if on_screen is not None:
+        shown = []
+        for a in with_pages:
+            for p in await inspector.pages(a["application_id"]):
+                if await on_screen(a["application_id"], p["page_id"]):
+                    shown.append(a)
+                    break
+        if len(shown) == 1:
+            return shown[0], ""
+        if shown:
+            with_pages = shown
+    return None, (
+        "several apps connected to the Web Inspector list pages "
+        f"({', '.join(str(a.get('bundle_id')) for a in with_pages)}); "
+        "pass bundle_id to choose one."
+    )
+
+
 def native_anchors(native: list[dict], contents: dict, limit: int = 3) -> list[Anchor]:
     """Origins from DOM texts the native tree carries too, each once.
 
@@ -613,12 +653,11 @@ async def collect_web_content(
             )
             return result
         if len(apps) > 1:
-            result["reason"] = (
-                "several apps are connected to the Web Inspector "
-                f"({', '.join(str(a.get('bundle_id')) for a in apps)}); "
-                "pass bundle_id to choose one."
-            )
-            return result
+            chosen, why = await _the_app_with_a_page(inspector, apps)
+            if chosen is None:
+                result["reason"] = why
+                return result
+            apps = [chosen]
         application = apps[0]
     result["bundle_id"] = application.get("bundle_id")
     result["application_id"] = application.get("application_id")
