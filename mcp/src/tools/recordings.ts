@@ -130,6 +130,60 @@ The path says what it lacks: "gaps" lists actions with no replay step (a gesture
     }
   });
 
+  server.registerTool("replay_path", {
+    description: `Run a path from get_recording_path again on a device, with no agent (#813): each step through the same tool an agent would call, so a found bug can be run again as a test. Give recording_id (its path, with the values in its params.json), or path -- a path object as get_recording_path returned it -- with params or params_file for the values it names (TEXT_1, URL_1, ENV_1).
+
+Before tapping anything it checks the path: a path that is not complete (gaps, a recording that never stopped) is refused (400 with what is missing) unless allow_gaps, which then lists each gap in gaps_passed where the replay passed it; a value the path names and the replay was not given is refused either way. Each element step first waits up to wait_s (default 10) for its element. A coordinate tap or swipe recorded on a different screen size is not moved: the replay stops there.
+
+The answer: outcome "passed" or "diverged", results per step, and divergence at the first step that did not do what the recording saw -- why, the step's own answer, the screen (and which screen, with a knowledge base loaded), the app in front, what is now at the recorded element's point, and a screenshot, attached here as an image. The replay's actions are in the trace like any others. Can take minutes; abandoning the call stops it.`,
+    inputSchema: strictParams({
+      recording_id: z.string().optional().describe("Replay this recording's path, with its own kept values"),
+      path: z.record(z.string(), z.unknown()).optional().describe("Or a path object, as get_recording_path returned it"),
+      params: z.record(z.string(), z.string()).optional().describe("Values by name, such as {\"TEXT_1\": \"...\"}; with recording_id they replace the recording's own"),
+      params_file: z.string().optional().describe("With path: an absolute path to a params.json on the server's Mac (owner only)"),
+      udid: z.string().optional().describe("Device to replay on (default: the active device)"),
+      allow_gaps: z.boolean().optional().describe("Run a path that is not complete, reporting each gap where it was passed"),
+      wait_s: z.number().min(0).max(60).optional().describe("How long each step waits for its element to appear (default 10)"),
+    }),
+  }, async (args, extra) => {
+    try {
+      if (args.recording_id !== undefined && !/^rec_[0-9a-f]{12}$/.test(args.recording_id)) {
+        throw new Error(`${JSON.stringify(args.recording_id)} is not a recording id (rec_ and 12 hex digits, from start_recording or list_recordings)`);
+      }
+      // No client-side limit: a long path takes as long as its steps do.
+      // Cancelling the call closes the request, and the server stops the
+      // replay when it sees its caller leave (CodeRabbit, #845).
+      const result = await apiRequest("POST", "/api/v1/replays", undefined, args, "none",
+                                      undefined, extra.signal) as {
+        replay_id?: string; screenshot_url?: string | null;
+      };
+      const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
+        { type: "text" as const, text: JSON.stringify(result, null, 2) },
+      ];
+      if (result?.replay_id && result.screenshot_url) {
+        try {
+          const srv = discoverServer();
+          const url = new URL(`/api/v1/replays/${encodeURIComponent(result.replay_id)}/screenshot`, srv.url);
+          const resp = await serverFetch(srv, url.toString(), { headers: quernHeaders(srv.apiKey) });
+          if (resp.ok) {
+            content.push({
+              type: "image" as const,
+              data: Buffer.from(await resp.arrayBuffer()).toString("base64"),
+              mimeType: resp.headers.get("content-type") || "image/png",
+            });
+          } else {
+            content.push({ type: "text" as const, text: `The divergence screenshot could not be fetched (${resp.status}).` });
+          }
+        } catch (e) {
+          content.push({ type: "text" as const, text: `The divergence screenshot could not be fetched: ${errorText(e)}` });
+        }
+      }
+      return { content };
+    } catch (e) {
+      return failure(e);
+    }
+  });
+
   server.registerTool("list_recordings", {
     description: "The recordings this server is making or has made since it started: device, who asked (requested_by), directory, state, counts, drops and gaps.",
     inputSchema: strictParams({

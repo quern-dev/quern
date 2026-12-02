@@ -110,13 +110,21 @@ export function requestWithoutTimeout(
   url: URL,
   method: string,
   headers: Record<string, string>,
-  body?: string
+  body?: string,
+  /** Aborts the request: the connection is closed, so the server sees its
+   * caller leave and stops what it was doing for it (#813). */
+  signal?: AbortSignal,
 ): Promise<{ status: number; text: string }> {
   const send = url.protocol === "https:" ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error("aborted"));
+      return;
+    }
     // agent: false -- not the global agent, which NODE_USE_ENV_PROXY routes
     // through HTTP_PROXY, key and all (measured on Node 22.23; #607 review).
-    const req = send(url, { method, headers, agent: false }, (res) => {
+    // `signal` closes the socket on abort, and the request then errors.
+    const req = send(url, { method, headers, agent: false, signal }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
       res.on("end", () =>
@@ -196,8 +204,11 @@ export async function apiRequest(
   timeoutMs?: number | "none",
   /** Another server than the one this MCP uses now: the one a switch left. */
   target?: ReturnType<typeof discoverServer>,
+  /** The tool call's own signal: a cancelled call closes its request, so the
+   * server stops work it was doing for a caller that has gone. */
+  signal?: AbortSignal,
 ): Promise<unknown> {
-  const text = await apiRequestText(method, path, params, body, timeoutMs, target);
+  const text = await apiRequestText(method, path, params, body, timeoutMs, target, signal);
   if (!text) return null;
   return JSON.parse(text);
 }
@@ -211,6 +222,7 @@ export async function apiRequestText(
   body?: unknown,
   timeoutMs?: number | "none",
   target?: ReturnType<typeof discoverServer>,
+  signal?: AbortSignal,
 ): Promise<string> {
   const server = target ?? discoverServer();
   const url = new URL(path, server.url);
@@ -231,9 +243,10 @@ export async function apiRequestText(
 
   const init: RequestInit = { method, headers };
 
-  if (typeof timeoutMs === "number" && timeoutMs) {
-    init.signal = AbortSignal.timeout(timeoutMs);
-  }
+  const signals: AbortSignal[] = [];
+  if (typeof timeoutMs === "number" && timeoutMs) signals.push(AbortSignal.timeout(timeoutMs));
+  if (signal) signals.push(signal);
+  if (signals.length) init.signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
 
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -252,7 +265,7 @@ export async function apiRequestText(
       text = await resp.text();
     } else if (timeoutMs === "none") {
       ({ status, text } = await requestWithoutTimeout(
-        url, method, headers, init.body as string | undefined));
+        url, method, headers, init.body as string | undefined, signal));
     } else {
       // Direct, never through a proxy from the environment, which would be
       // handed the key (CodeRabbit). Node's own fetch happens to go direct
@@ -272,7 +285,7 @@ export async function apiRequestText(
     // Only the timeout signal's own error: nothing else aborts this request,
     // and a manual abort reported as a timeout would carry a false wait and a
     // retry hint (CodeRabbit, #472).
-    if (name === "TimeoutError" && typeof timeoutMs === "number") {
+    if (name === "TimeoutError" && typeof timeoutMs === "number" && !signal?.aborted) {
       throw new ServerTimeout(server.url, timeoutMs, { cause: e });
     }
     throw e; // a reset or similar: may have been delivered, so reported as it is

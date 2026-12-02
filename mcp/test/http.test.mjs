@@ -58,6 +58,49 @@ test("a refused connection rejects", async () => {
     /ECONNREFUSED/);
 });
 
+test("an abort closes the connection, so the server sees its caller leave (#813)", async () => {
+  // The server never answers: only the abort can end this request. What is
+  // checked is the server's side -- the socket it holds closes -- because
+  // that is what stops a replay still driving a device.
+  let closed;
+  const serverSawClose = new Promise((r) => (closed = r));
+  const server = await serve((req) => {
+    req.socket.on("close", () => closed(true));
+  });
+  try {
+    const url = new URL(`http://127.0.0.1:${server.address().port}/x`);
+    const ctl = new AbortController();
+    const pending = requestWithoutTimeout(url, "POST", {}, "{}", ctl.signal);
+    setTimeout(() => ctl.abort(), 200);
+    // Bounded: a request the abort does not reach never ends, and must fail
+    // this test rather than hang it.
+    const outcome = await Promise.race([
+      pending.then(() => "answered", () => "rejected"),
+      new Promise((r) => setTimeout(() => r("still open"), 2000))]);
+    assert.equal(outcome, "rejected");
+    assert.equal(await Promise.race([
+      serverSawClose, new Promise((r) => setTimeout(() => r(false), 2000))]), true);
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
+});
+
+test("an already-aborted signal sends nothing", async () => {
+  let reached = false;
+  const server = await serve((req, res) => { reached = true; res.end("x"); });
+  try {
+    const url = new URL(`http://127.0.0.1:${server.address().port}/x`);
+    const ctl = new AbortController();
+    ctl.abort();
+    await assert.rejects(requestWithoutTimeout(url, "GET", {}, undefined, ctl.signal));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(reached, false);
+  } finally {
+    server.close();
+  }
+});
+
 // ── session attribution (#254) ───────────────────────────────────────────────
 
 test("a session id is minted per process, in the server's format", async () => {
