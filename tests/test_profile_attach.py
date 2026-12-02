@@ -6,6 +6,7 @@ by name, recorded, and left the app running at the stop. On an iPhone 11
 app's pid and its name alike, as #245 found, so attach is simulators only.
 """
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,36 @@ class TestTheManager:
         with pytest.raises(ProfileError, match=words) as e:
             await _start(m, attach=True, find_pid=find, **kw)
         assert e.value.status == status and m.list() == [] and find.asked == []
+
+    async def test_two_attaches_at_once_are_one_profile(self, state):
+        # The lookup awaits a subprocess: the second start must find the
+        # simulator taken, not pass the check while the first is looking (review).
+        m = _manager()
+        go = asyncio.Event()
+
+        async def slow_find(udid, bundle_id):
+            await go.wait()
+            return 4236
+        first = asyncio.create_task(_start(m, attach=True, find_pid=slow_find))
+        await asyncio.sleep(0)
+        try:
+            with pytest.raises(ProfileError, match="already being profiled") as e:
+                # Bounded: without the claim this start waits on the lookup too.
+                await asyncio.wait_for(_start(m, attach=True, find_pid=slow_find), 5)
+        finally:
+            go.set()
+        assert e.value.status == 409
+        profile, _ = await first
+        assert [p.id for p in m.list()] == [profile.id] and m._active[SIM] == profile.id
+        await _finished(profile)
+        assert SIM not in m._active
+
+    async def test_one_profiles_end_does_not_free_anothers_claim(self, state):
+        m = _manager()
+        profile, _ = await _start(m)
+        m._active[SIM] = "prof_someone_else"
+        await _finished(profile)
+        assert m._active[SIM] == "prof_someone_else"
 
     async def test_no_lookup_is_a_503(self, state):
         with pytest.raises(ProfileError, match="not available") as e:

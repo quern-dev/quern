@@ -133,6 +133,30 @@ class TestReadingAList:
         got = xt.read_detail(read, _shown("show-coredata-faults"))
         assert got["rows"] == [] and got["rows_count"] == 0
 
+    def test_a_pipe_in_a_cell_is_counted_not_misread(self):
+        # xctrace does not escape it: `load a|b` would put the thread under
+        # Start Message (review).
+        read = xt.PRESETS["signposts"].details[0]
+        text = _shown("show-signposts-intervals")
+        row = next(line for line in text.splitlines() if "probe work" in line)
+        got = xt.read_detail(read, text + row.replace("probe work", "load a|b") + "\n")
+        assert got["rows_count"] == 2 and got["rows_unreadable"] == 1
+        assert "'|'" in got["unreadable_why"]
+        assert "rows_unreadable" not in xt.read_detail(read, text)
+
+    def test_nothing_printed_is_an_error_not_no_rows(self):
+        read = xt.PRESETS["coredata"].details[2]
+        with pytest.raises(ValueError, match="printed nothing"):
+            xt.read_detail(read, "  \n")
+
+    def test_a_column_the_list_does_not_have_is_an_error(self):
+        # A misnamed sort column would leave xctrace's order and look sorted.
+        read = xt.DetailRead("x", "T", "list", "L", "about", sort_by="Fault Duration")
+        with pytest.raises(ValueError, match="no Fault Duration column; it has Name, Took"):
+            xt.read_detail(read, "|Name|Took|\n|---|---|\n|a|1 ms|\n")
+        no_rows = xt.read_detail(read, "|Name|Took|\n|---|---|\n")
+        assert no_rows["rows"] == []
+
     def test_text_that_is_not_a_table_is_an_error(self):
         with pytest.raises(ValueError, match="not a table"):
             xt.parse_markdown_rows("something else entirely\n")
@@ -174,6 +198,23 @@ class TestTheSummary:
         assert "hitches" not in summary          # Swift Concurrency records no Hitches table
         shows = (done.dir / "shows").read_text().splitlines()
         assert shows == ["Summary: Task States", "Summary: Actor Lifetime"]
+
+    async def test_a_section_it_records_but_this_trace_lacks_is_said(self, state, mode):
+        # Swift Concurrency was measured to record hangs and CPU: a trace
+        # without them says so instead of the keys vanishing (review).
+        mode("sim-signposts-toc")
+        done = await _finished((await _start(_manager(), preset="concurrency"))[0])
+        summary = done.summary()
+        assert summary["hangs"] is None and "not recorded" in summary["unavailable"]["hangs"]
+        assert "not recorded" in summary["unavailable"]["time_profile"]
+        assert "hitches" not in summary and "hitches" not in summary["unavailable"]
+
+    @pytest.mark.parametrize("name, records", [
+        ("swiftui", {"hangs", "hitches", "time_profile"}),
+        ("concurrency", {"hangs", "time_profile"}),
+        ("power", {"time_profile"}), ("signposts", set()), ("files", set()), ("coredata", set())])
+    def test_what_each_template_was_measured_to_record(self, name, records):
+        assert set(xt.PRESETS[name].records) == records
 
     async def test_one_detail_that_cannot_be_read_does_not_sink_the_others(self, state, mode):
         mode("sim-concurrency-toc", "show-fail=Summary: Task States")

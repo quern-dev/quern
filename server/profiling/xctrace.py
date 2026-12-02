@@ -99,6 +99,10 @@ class Preset:
     #: What the summary reads with `xctrace show`, for a template quern has
     #: no table reader for.
     details: tuple[DetailRead, ...] = ()
+    #: The usual sections (hangs, hitches, time_profile) a show-based
+    #: template was measured to record: kept, and said when a trace lacks
+    #: one. The others are left out rather than listed as not recorded.
+    records: tuple[str, ...] = ()
 
 
 PRESETS: dict[str, Preset] = {
@@ -141,7 +145,8 @@ PRESETS: dict[str, Preset] = {
                             "SwiftUI's long updates, longest first",
                             columns=("Start", "Duration", "Update Type", "View Name", "Module",
                                      "Description", "Category", "Severity"),
-                            sort_by="Duration"),)),
+                            sort_by="Duration"),),
+        records=("hangs", "hitches", "time_profile")),
     "concurrency": Preset(
         "Swift Concurrency", (), True,
         "Swift tasks, actors and executors: how long tasks spend in each state, and which "
@@ -149,7 +154,8 @@ PRESETS: dict[str, Preset] = {
         details=(DetailRead("task_states", "Swift Tasks", "summary", "Summary: Task States",
                             "time Swift tasks spent in each state"),
                  DetailRead("actors", "Swift Actors", "summary", "Summary: Actor Lifetime",
-                            "the actor classes that lived, and for how long", depth=2))),
+                            "the actor classes that lived, and for how long", depth=2)),
+        records=("hangs", "time_profile")),
     "signposts": Preset(
         "Logging", (), True,
         "the app's os_signpost intervals, the longest first: its own Points of Interest",
@@ -186,7 +192,8 @@ PRESETS: dict[str, Preset] = {
                             "Summary: Process Power Impact",
                             "average power impact by subsystem, for the app"),
                  DetailRead("thermal", "Thermal State", "list", "Thermal States",
-                            "the device's thermal state over the recording"))),
+                            "the device's thermal state over the recording")),
+        records=("time_profile",)),
 }
 
 #: The tables a summary reads, when the template recorded them.
@@ -899,19 +906,31 @@ def parse_summary_tree(text: str, depth: int) -> list[dict]:
     return rows
 
 
-def parse_markdown_rows(text: str) -> list[dict]:
-    """A `show` list printed as markdown: one dict per row, by column title."""
+def parse_markdown_rows(text: str) -> tuple[list[str], list[dict], int]:
+    """A `show` list printed as markdown: its column titles, one dict per row
+    by title, and how many rows could not be read.
+
+    xctrace does not escape a `|` inside a cell (see parse_heaviest), so a
+    row with more cells than titles cannot be told apart: which column the
+    extra text belongs to is unknown, and guessing would put values under
+    the wrong titles. Such a row is counted, not kept (review)."""
     lines = [line for line in text.splitlines() if line.startswith("|")]
     if len(lines) < 2:
-        if "No Data" in text or not text.strip():
-            return []
+        if "No Data" in text:
+            return [], [], 0
+        if not text.strip():
+            # Not "no rows": xctrace said nothing at all (review).
+            raise ValueError("xctrace printed nothing for it")
         raise ValueError("the list is not a table")
-    titles = [t.strip() for t in lines[0].strip("|").split("|")]
-    rows = []
+    titles = [t.strip() for t in lines[0].strip().removeprefix("|").removesuffix("|").split("|")]
+    rows, unreadable = [], 0
     for line in lines[2:]:
         cells = line.strip().removeprefix("|").removesuffix("|").split("|")
-        rows.append(dict(zip(titles, (c.strip() for c in cells), strict=False)))
-    return rows
+        if len(cells) != len(titles):
+            unreadable += 1
+            continue
+        rows.append(dict(zip(titles, (c.strip() for c in cells), strict=True)))
+    return titles, rows, unreadable
 
 
 def seconds(value: str) -> float | None:
@@ -925,10 +944,18 @@ def seconds(value: str) -> float | None:
 def read_detail(read: DetailRead, text: str) -> dict:
     """One section of a show-based summary: its rows, how many there were,
     and how to ask query_profile for the rest."""
+    unreadable = 0
     if read.kind == "summary":
         rows = parse_summary_tree(text, read.depth)
     else:
-        rows = parse_markdown_rows(text)
+        titles, rows, unreadable = parse_markdown_rows(text)
+        if rows:
+            # A misnamed column would read as blanks and leave the order
+            # unsorted, looking like an answer (review).
+            wanted = {*read.columns, *filter(None, (read.sort_by, read.app_only))}
+            if missing := sorted(wanted - set(titles)):
+                raise ValueError(f"the list has no {', '.join(missing)} column; "
+                                 f"it has {', '.join(titles)}")
         if read.app_only:
             rows = [r for r in rows if not r.get(read.app_only, "").startswith("com.apple.")]
         if read.sort_by:
@@ -938,8 +965,14 @@ def read_detail(read: DetailRead, text: str) -> dict:
         rows = [{k: _short(v) for k, v in r.items()} for r in rows]
     query = {"what": "show", "track": read.track,
              ("list" if read.kind == "list" else "summary"): read.name}
-    return {"about": read.about, "rows": rows[:DETAIL_ROWS], "rows_count": len(rows),
-            "query": query}
+    got = {"about": read.about, "rows": rows[:DETAIL_ROWS], "rows_count": len(rows),
+           "query": query}
+    if unreadable:
+        got["rows_unreadable"] = unreadable
+        got["unreadable_why"] = ("a cell held a '|', which xctrace does not escape, so its "
+                                 "columns could not be told apart; the query reads them as "
+                                 "printed")
+    return got
 
 
 #: Frames shown of each leak's stack, from the first in the app's own binary.

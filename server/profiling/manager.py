@@ -462,21 +462,29 @@ class ProfileManager:
         if udid in self._active:
             raise ProfileError(
                 f"{udid} is already being profiled ({self._active[udid]}); stop that first", 409)
+        profile_id = f"prof_{uuid.uuid4().hex[:12]}"
         attached_pid = None
         if attach:
             if find_pid is None:
                 raise ProfileError("attach is not available on this server", 503)
+            # Claimed before the lookup awaits, so two attaches to one
+            # simulator cannot both pass the check above (review).
+            self._active[udid] = profile_id
             try:
                 attached_pid = await find_pid(udid, bundle_id)
-            except Exception as e:  # noqa: BLE001 -- said, not a 500
+            except BaseException as e:
+                self._active.pop(udid, None)
+                if not isinstance(e, Exception):
+                    raise
                 raise ProfileError(f"could not tell whether {bundle_id} is running on "
                                    f"{udid}: {_why(e)}", 502) from e
             if attached_pid is None:
+                self._active.pop(udid, None)
                 raise ProfileError(
                     f"{bundle_id} is not running on {udid}, so there is nothing to attach to. "
                     "Launch it first (launch_app), or leave attach out and xctrace launches it.",
                     409)
-        profile = Profile(id=f"prof_{uuid.uuid4().hex[:12]}", udid=udid, device=device,
+        profile = Profile(id=profile_id, udid=udid, device=device,
                           platform=platform, bundle_id=bundle_id, preset=preset,
                           time_limit_s=time_limit_s, started_at=_now(), principal=principal,
                           window_s=window_s, env_names=sorted(env) if env else None,
@@ -512,7 +520,8 @@ class ProfileManager:
                     await asyncio.shield(device.stop(profile.id))
                 with contextlib.suppress(Exception):
                     await asyncio.shield(device.remove(profile.id))
-            self._active.pop(udid, None)
+            if self._active.get(udid) == profile.id:  # not another profile's claim
+                del self._active[udid]
             self._profiles.pop(profile.id, None)
             if profile.dir.exists():
                 await asyncio.shield(asyncio.to_thread(shutil.rmtree, profile.dir, True))
@@ -854,7 +863,8 @@ class ProfileManager:
         profile.ended_at = profile.ended_at or _now()
         profile.proc = None
         self._devices.pop(profile.id, None)
-        self._active.pop(profile.udid, None)
+        if self._active.get(profile.udid) == profile.id:  # not another profile's claim
+            del self._active[profile.udid]
         profile.done.set()
         await self._save()
 
@@ -933,11 +943,12 @@ class ProfileManager:
             readers = {}
         if shown:
             # A template quern has no table reader for: its summary is what
-            # `show` prints, and the usual sections only where it recorded
-            # their tables (Swift Concurrency carries Hangs and Time Profiler;
-            # Logging carries neither, and three "not recorded" would be noise).
+            # `show` prints, plus the usual sections its template was measured
+            # to record (Swift Concurrency carries Hangs and Time Profiler;
+            # Logging neither, and three "not recorded" would be noise). One
+            # it records but this trace lacks stays, said as not recorded.
             for schema, (section, _parse) in list(readers.items()):
-                if schema not in toc["tables"]:
+                if section not in preset.records:
                     del readers[schema]
                     summary.pop(section, None)
             await self._details(profile, shown, summary)
