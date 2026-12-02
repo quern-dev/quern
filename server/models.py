@@ -1077,6 +1077,56 @@ class RecordingStartRequest(BaseModel):
         "the device."))
 
 
+class PathReplayRequest(BaseModel):
+    """Run a #813 path again on a device, with no agent (phase 2)."""
+
+    recording_id: str | None = Field(None, description=(
+        "Replay this recording's path, with the values in its params.json"))
+    path: dict[str, Any] | None = Field(None, description=(
+        "Or a path as get_recording_path returned it, such as one committed "
+        "with a test"))
+    params: dict[str, str] | None = Field(None, description=(
+        "Values by name (TEXT_1, URL_1, ENV_1). With recording_id they replace "
+        "the recording's own"))
+    params_file: str | None = Field(None, description=(
+        "A params.json on the Mac to take values from, with path"))
+    udid: str | None = None
+    allow_gaps: bool = Field(False, description=(
+        "Run a path that is not complete; each gap is reported where the "
+        "replay passed it"))
+    wait_s: float = Field(10.0, ge=0, le=60, allow_inf_nan=False, description=(
+        "How long each step waits for its element to appear before it is "
+        "tapped or typed into"))
+
+    @model_validator(mode="after")
+    def _one_source(self) -> PathReplayRequest:
+        if (self.recording_id is None) == (self.path is None):
+            raise ValueError("give recording_id or path, not both or neither")
+        if self.params_file is not None and self.path is None:
+            raise ValueError("params_file goes with path; a recording's values "
+                             "are in its own params.json")
+        return self
+
+
+class PathReplayResult(BaseModel):
+    """What a replay did, and where it stopped if it diverged."""
+
+    replay_id: str
+    udid: str
+    outcome: Literal["passed", "diverged"]
+    steps_total: int
+    steps_run: int = Field(description="Steps that ran as recorded")
+    results: list[dict[str, Any]] = Field(description=(
+        "One per step reached: n, kind, status, duration_ms, and a warning "
+        "when the step's own answer carried one"))
+    gaps_passed: list[dict[str, Any]] = Field(default_factory=list, description=(
+        "With allow_gaps: each gap, with the step it came before"))
+    divergence: dict[str, Any] | None = Field(None, description=(
+        "Where it stopped: the step, why, the screen, the app in front, what "
+        "is now at the recorded point, and a screenshot"))
+    screenshot_url: str | None = None
+
+
 class RecordingPathParams(BaseModel):
     """Where a path's kept values are, and which it names -- never what they are."""
 

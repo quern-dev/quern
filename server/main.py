@@ -51,6 +51,7 @@ from server.api.proxy import router as proxy_router
 from server.api.proxy_certs import router as proxy_certs_router
 from server.api.proxy_intercept import router as proxy_intercept_router
 from server.api.recordings import router as recordings_router
+from server.api.replays import router as replays_router
 from server.api.session_capture import router as session_capture_router
 from server.api.sessions import router as sessions_router
 from server.api.system import router as system_router
@@ -1326,6 +1327,7 @@ def create_app(
     app.include_router(logs_router)
     app.include_router(trace_router)
     app.include_router(recordings_router)
+    app.include_router(replays_router)
     app.include_router(profiles_router)
     app.include_router(sessions_router)
     from server.api.remote import router as remote_router
