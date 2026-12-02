@@ -15,6 +15,13 @@ final class DiagViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        // Scrolls, so the lower buttons can be reached in landscape, where a
+        // phone is under 430 points tall (review). No inset adjustment: the
+        // portrait positions stay what they were.
+        let scroll = UIScrollView(frame: view.bounds)
+        scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scroll.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scroll)
         let width = view.bounds.width - 40
         var y: CGFloat = 120
 
@@ -23,7 +30,7 @@ final class DiagViewController: UIViewController {
         caption.numberOfLines = 2
         caption.font = .systemFont(ofSize: 14)
         caption.textColor = .secondaryLabel
-        view.addSubview(caption)
+        scroll.addSubview(caption)
         y += 56
 
         for (title, identifier, action) in [
@@ -43,9 +50,10 @@ final class DiagViewController: UIViewController {
             button.accessibilityIdentifier = identifier
             button.setTitleColor(.systemRed, for: .normal)
             button.addTarget(self, action: action, for: .touchUpInside)
-            view.addSubview(button)
+            scroll.addSubview(button)
             y += 48
         }
+        scroll.contentSize = CGSize(width: view.bounds.width, height: y + 20)
     }
 
     @objc private func crashUncaught() {

@@ -64,7 +64,8 @@ enum ProbeWorkloads {
     }
 
     /// 100 objects saved and fetched back on the main thread, in an in-memory
-    /// store: Data Persistence sees one save and the fetches.
+    /// store: Data Persistence sees the saves and the fetches. They are
+    /// deleted again, so every tap is the same work: 100 in, 50 found (review).
     static func coreData() {
         let context = ProbeStore.shared.viewContext
         for i in 0..<100 {
@@ -76,6 +77,8 @@ enum ProbeWorkloads {
         request.predicate = NSPredicate(format: "index >= %d", 50)
         let found = (try? context.fetch(request))?.count ?? -1
         log.info("probe core data fetched \(found)")
+        context.registeredObjects.forEach(context.delete)
+        try? context.save()
     }
 }
 

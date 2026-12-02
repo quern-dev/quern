@@ -949,9 +949,10 @@ def read_detail(read: DetailRead, text: str) -> dict:
         rows = parse_summary_tree(text, read.depth)
     else:
         titles, rows, unreadable = parse_markdown_rows(text)
-        if rows:
+        if titles:
             # A misnamed column would read as blanks and leave the order
-            # unsorted, looking like an answer (review).
+            # unsorted, looking like an answer -- or, with no rows, as an
+            # empty list (review). Only "No Data" has no titles.
             wanted = {*read.columns, *filter(None, (read.sort_by, read.app_only))}
             if missing := sorted(wanted - set(titles)):
                 raise ValueError(f"the list has no {', '.join(missing)} column; "

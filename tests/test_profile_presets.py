@@ -154,8 +154,9 @@ class TestReadingAList:
         read = xt.DetailRead("x", "T", "list", "L", "about", sort_by="Fault Duration")
         with pytest.raises(ValueError, match="no Fault Duration column; it has Name, Took"):
             xt.read_detail(read, "|Name|Took|\n|---|---|\n|a|1 ms|\n")
-        no_rows = xt.read_detail(read, "|Name|Took|\n|---|---|\n")
-        assert no_rows["rows"] == []
+        with pytest.raises(ValueError, match="no Fault Duration column"):
+            xt.read_detail(read, "|Name|Took|\n|---|---|\n")       # no rows either
+        assert xt.read_detail(read, "No Data\n")["rows"] == []
 
     def test_text_that_is_not_a_table_is_an_error(self):
         with pytest.raises(ValueError, match="not a table"):
