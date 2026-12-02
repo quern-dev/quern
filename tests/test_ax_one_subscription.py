@@ -238,12 +238,21 @@ class TestTheTurnSurvivesACancelledClose:
     async def test_front_apps_own_deadline_does_not_cut_its_close(
             self, monkeypatch, phone_address):
         """The close is outside the deadline, as read_tree's is: the deadline
-        firing during it left the connection half-closed."""
-        lib, state = _lib(push_delay=0.25)
-        _SlowClose(lib, 0.3)
-        monkeypatch.setattr(coredevice_ax, "_pmd3", lambda: lib)
+        firing during it left the connection half-closed.
 
-        assert await coredevice_ax.front_app(PHONE, timeout=0.5)
+        The read is kept short and the deadline long, so a slow runner cannot
+        spend it: with a 0.25s push against 0.5s the read took 0.30s here and
+        failed on CI in a busy hour (#830). The close runs past the deadline,
+        so a close inside it is still cut however slow the runner is. The
+        close's own limit is raised as well, so a slow runner cannot spend
+        that margin either."""
+        deadline = 1.0
+        lib, state = _lib(push_delay=0.05)
+        _SlowClose(lib, deadline + 0.2)
+        monkeypatch.setattr(coredevice_ax, "_pmd3", lambda: lib)
+        monkeypatch.setattr(coredevice_ax, "CLOSE_S", 5.0)
+
+        assert await coredevice_ax.front_app(PHONE, timeout=deadline)
         assert state.open == 0, "the close was cut short"
 
     async def test_a_cancel_during_read_trees_close(self, monkeypatch, phone_address):
