@@ -38,6 +38,29 @@ def _path(*steps, complete=True, gaps=(), why=()):
             "complete": complete, "incomplete_because": list(why)}
 
 
+_ELEMENTS = [
+    UIElement(type="Button", label="Big", frame={"x": 0, "y": 0, "width": 400,
+                                                  "height": 400}),
+    UIElement(type="Button", label="Other", identifier="other.id",
+              frame={"x": 90, "y": 190, "width": 20, "height": 20}),
+]
+
+
+def _reader(app_frame=(393.0, 852.0)):
+    """get_ui_elements: the screen's elements, or with filter_type
+    "Application" only its Application element -- absent when app_frame is
+    None, as on a read that has no Application element."""
+    async def read(udid, use_cache=True, filter_type=None, **_):
+        if filter_type == "Application":
+            if app_frame is None:
+                return [], "sim-bridge"
+            w, h = app_frame
+            return [UIElement(type="Application", label="Probe",
+                              frame={"x": 0, "y": 0, "width": w, "height": h})], "sim-bridge"
+        return list(_ELEMENTS), "sim-bridge"
+    return AsyncMock(side_effect=read)
+
+
 def _controller(**over):
     c = SimpleNamespace(
         resolve_udid=AsyncMock(return_value=UDID),
@@ -48,12 +71,7 @@ def _controller(**over):
         simctl=SimpleNamespace(app_display_name=AsyncMock(return_value="Probe"),
                                running_pid=AsyncMock(return_value=4242)),
         _foreground_app=AsyncMock(return_value=("Springboard", None)),
-        get_ui_elements=AsyncMock(return_value=([
-            UIElement(type="Button", label="Big", frame={"x": 0, "y": 0, "width": 400,
-                                                          "height": 400}),
-            UIElement(type="Button", label="Other", identifier="other.id",
-                      frame={"x": 90, "y": 190, "width": 20, "height": 20}),
-        ], "sim-bridge")),
+        get_ui_elements=_reader(),
     )
     for k, v in over.items():
         setattr(c, k, v)
@@ -153,6 +171,39 @@ class TestCheck:
         named = _path({"kind": "open_url", "url": "URL_1", "url_shown": "x?token=[hidden]"})
         with pytest.raises(replay_mod.ReplayRefused):
             replay_mod.check(named, {}, allow_gaps=False)
+
+    @pytest.mark.parametrize("step, field, problem", [
+        ({"kind": "tap", "y": 2}, "x", "missing"),
+        ({"kind": "tap", "x": "1", "y": 2}, "x", "not a int or float"),
+        ({"kind": "tap", "x": True, "y": 2}, "x", "not a int or float"),
+        ({"kind": "swipe", "start_x": 1, "start_y": 2, "end_x": 3}, "end_y", "missing"),
+        ({"kind": "tap_element", "select": {}}, "select", "empty: it selects nothing"),
+        ({"kind": "tap_element", "select": {"text": "x"}}, "select",
+         "names fields no selector has: text"),
+        ({"kind": "tap_element", "select": {"label": 3}}, "select",
+         "its values are not strings"),
+        ({"kind": "scroll_to_element", "select": {"element_type": "Cell"}}, "select",
+         "scroll_to_element finds by label or identifier"),
+        ({"kind": "press_button"}, "button", "missing"),
+        ({"kind": "tap", "x": 1, "y": 2, "duration": "long"}, "duration",
+         "not a int or float"),
+    ])
+    def test_a_malformed_step_is_refused_before_anything_runs(self, step, field, problem):
+        """Found half-way, it would be found after the steps before it had
+        changed the device (CodeRabbit, #845)."""
+        p = _path({"kind": "press_button", "button": "home"}, step)
+        with pytest.raises(replay_mod.ReplayRefused) as e:
+            replay_mod.check(p, {}, allow_gaps=True)
+        assert e.value.detail["malformed"] == [
+            {"step": 2, "kind": step["kind"], "field": field, "problem": problem}]
+
+    @pytest.mark.parametrize("env", ["not json", "[1]", '{"A": 1}'])
+    def test_an_environment_that_is_not_one_is_refused_by_name(self, env):
+        p = _path({"kind": "launch_app", "bundle_id": "com.x", "env": "ENV_1"})
+        with pytest.raises(replay_mod.ReplayRefused) as e:
+            replay_mod.check(p, {"ENV_1": env}, allow_gaps=False)
+        assert e.value.detail["values"] == ["ENV_1"]
+        assert env not in json.dumps(e.value.detail)
 
     def test_params_json_is_read_as_names_and_values(self):
         assert replay_mod.values_of({"TEXT_1": {"ref": "v-1", "value": "a"},
@@ -281,12 +332,42 @@ class TestADivergence:
 
     async def test_a_screen_size_that_cannot_be_read_is_not_a_match(self, calls):
         """Could not tell is not "the same size"."""
-        controller = _controller(_screen_bounds={})
+        controller = _controller(get_ui_elements=_reader(app_frame=None))
         path = _path({"kind": "tap", "x": 10, "y": 20,
                       "screen": {"width": 393.0, "height": 852.0}})
         result, _ = await _replay(controller, path=path)
         assert result["outcome"] == "diverged"
         assert "could not be read" in result["divergence"]["reason"]
+        assert [n for n, _ in calls] == []
+
+    async def test_the_size_is_read_fresh_not_the_one_last_kept(self, calls):
+        """A device rotated since quern's last read still has the old size
+        kept: that one would match, and the tap would land elsewhere
+        (CodeRabbit, #845)."""
+        controller = _controller(get_ui_elements=_reader(app_frame=(852.0, 393.0)))
+        assert controller._screen_bounds[UDID][2:] == (393.0, 852.0)
+        path = _path({"kind": "tap", "x": 10, "y": 20,
+                      "screen": {"width": 393.0, "height": 852.0}})
+        result, _ = await _replay(controller, path=path)
+        assert result["outcome"] == "diverged"
+        assert "852.0x393.0" in result["divergence"]["reason"]
+        assert [n for n, _ in calls] == []
+
+    async def test_a_refused_field_says_where_never_what(self, calls, monkeypatch):
+        """pydantic's message carries the input it refused: for a launch, the
+        environment the recording kept by name (CodeRabbit, #845). The real
+        LaunchAppRequest refuses a name with '=' in it."""
+        logged = []
+        monkeypatch.setattr(replays_api.logger, "exception",
+                            lambda *a, **k: logged.append(a))
+        path = _path({"kind": "launch_app", "bundle_id": "com.x", "env": "ENV_1"})
+        result, _ = await _replay(_controller(), path=path,
+                                  params={"ENV_1": json.dumps({"T=": SECRET})})
+        d = result["divergence"]
+        assert d["reason"] == "the step's fields were refused"
+        assert d["errors"][0]["loc"] == ["env"]
+        assert SECRET not in json.dumps(result)
+        assert logged == []
         assert [n for n, _ in calls] == []
 
     async def test_a_step_that_recorded_no_size_runs_unchecked(self, calls):

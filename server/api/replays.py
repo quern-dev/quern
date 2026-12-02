@@ -25,6 +25,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
+from pydantic import ValidationError
 
 from server import visibility
 from server.api.actions import action
@@ -48,7 +49,6 @@ from server.models import (
 from server.recording import path as path_mod
 from server.recording import recorder as recording_mod
 from server.recording import replay as replay_mod
-from server.recording import steps as steps_mod
 
 logger = logging.getLogger(__name__)
 
@@ -127,21 +127,30 @@ async def _load(request: Request, body: PathReplayRequest) -> tuple[dict, dict[s
 # -- running a step --------------------------------------------------------------
 
 
+async def _screen_size(controller: Any, udid: str) -> dict[str, float] | None:
+    """The screen's size now, from a fresh read of its Application frame --
+    the frame a step's `screen` was kept from. Never the size quern last kept:
+    a device rotated since its last read would still match the old one."""
+    elements, _ = await controller.get_ui_elements(
+        udid, use_cache=False, filter_type="Application", probe_containers=False)
+    for e in elements:
+        f = e.frame or {}
+        if isinstance(f.get("width"), int | float) and isinstance(f.get("height"), int | float):
+            return {"width": f["width"], "height": f["height"]}
+    return None
+
+
 async def _screen_matches(controller: Any, udid: str, step: dict) -> bool | None:
     """Whether this screen is the size the coordinates were measured on.
     None when the step recorded no size, so there is nothing to check."""
     recorded = step.get("screen")
     if not isinstance(recorded, dict):
         return None
-    now = steps_mod.screen(controller, udid)
-    if now is None:
-        # No read of this device yet: one read keeps the Application frame.
-        try:
-            await controller.get_ui_elements(udid, use_cache=True)
-        except Exception as e:  # noqa: BLE001 -- said as the divergence
-            raise _Diverged(f"the screen size could not be read to check the step's "
-                            f"coordinates: {e}") from None
-        now = steps_mod.screen(controller, udid)
+    try:
+        now = await _screen_size(controller, udid)
+    except Exception as e:  # noqa: BLE001 -- said as the divergence
+        raise _Diverged(f"the screen size could not be read to check the step's "
+                        f"coordinates: {e}") from None
     if now is None:
         raise _Diverged("the screen size could not be read to check the step's coordinates")
     if (abs(now["width"] - recorded.get("width", -1)) > 0.5
@@ -298,15 +307,17 @@ async def _at_point(controller: Any, udid: str, x: float, y: float) -> dict:
 
 
 def _point_of(step: dict) -> tuple[float, float] | None:
-    matched = step.get("matched")
-    if isinstance(matched, dict) and isinstance(matched.get("x"), int | float) \
-            and isinstance(matched.get("y"), int | float):
-        return matched["x"], matched["y"]
-    if step.get("kind") == "tap":
-        return step["x"], step["y"]
-    if step.get("kind") == "swipe":
-        return step["start_x"], step["start_y"]
-    return None
+    """Where the step's element was, or its coordinates: None when it has none
+    that are numbers, so a report about a malformed step still completes."""
+    def pair(d: Any, x: str, y: str) -> tuple[float, float] | None:
+        if isinstance(d, dict) and isinstance(d.get(x), int | float) \
+                and isinstance(d.get(y), int | float):
+            return d[x], d[y]
+        return None
+
+    return (pair(step.get("matched"), "x", "y")
+            or (pair(step, "x", "y") if step.get("kind") == "tap" else None)
+            or (pair(step, "start_x", "start_y") if step.get("kind") == "swipe" else None))
 
 
 async def _divergence(request: Request, controller: Any, udid: str, step: dict,
@@ -354,6 +365,15 @@ async def _run(request: Request, controller: Any, udid: str, path: dict,
             extra = {"status_code": e.status_code, "answer": _brief(e.detail)}
         except asyncio.CancelledError:
             raise
+        except ValidationError as e:
+            # Not logged, and not put in the answer as text: pydantic's message
+            # carries the input it refused, which for a launch is the
+            # environment a recording kept by name (CodeRabbit, #845).
+            reason = "the step's fields were refused"
+            extra = {"errors": [
+                {"loc": list(err.get("loc", ())), "msg": err.get("msg"), "type": err.get("type")}
+                for err in e.errors(include_input=False, include_url=False,
+                                    include_context=False)]}
         except Exception as e:  # noqa: BLE001 -- the steps so far are the answer
             logger.exception("replay %s: step %s failed", replay_id, step.get("n"))
             reason, extra = f"the step failed: {e}", {}

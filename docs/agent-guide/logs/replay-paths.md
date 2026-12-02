@@ -31,9 +31,9 @@ A path is the steps a recording saw, in a form that can be run again without an 
 
 **Each step runs through the tool it records.** A `tap_element` step calls `tap_element` with the same selector, so it gets the same settle wait and obstruction check. The replay's taps, typing and launches are in the trace like any other actions. A recording running during the replay records them too.
 
-**It checks the path before tapping anything.** A path that isn't complete is refused, with what's missing, because a replay with a hole in it fails somewhere that has nothing to do with the hole. Pass `allow_gaps` to run it anyway. Each gap is then listed in `gaps_passed`, with the step it came before. A path naming a value the replay wasn't given is refused either way.
+**It checks the path before tapping anything.** A path that isn't complete is refused, with what's missing, because a replay with a hole in it fails somewhere that has nothing to do with the hole. Pass `allow_gaps` to run it anyway. Each gap is then listed in `gaps_passed`, with the step it came before. A path naming a value the replay wasn't given is refused either way, and so is one with a step whose fields can't be read, such as a path file edited by hand.
 
-**Element steps wait for their element**, up to `wait_s` (default 10 s), since a replay runs faster than you did. Coordinate taps and swipes aren't moved to fit another screen. A step recorded on a different screen size stops the replay, and so does one whose screen size can't be read. A step that recorded no size (Android, for now) runs with `screen_checked: null`.
+**Element steps wait for their element**, up to `wait_s` (default 10 s), since a replay runs faster than you did. Coordinate taps and swipes aren't moved to fit another screen. The screen is read fresh before each one, so a device rotated since quern last looked is caught. A step recorded on a different screen size stops the replay, and so does one whose screen size can't be read. A step that recorded no size (Android, for now) runs with `screen_checked: null`.
 
 **The replay stops at the first step that doesn't do what the recording saw**, and `outcome` is `diverged`. `divergence` says:
 - **why**: `reason`, plus the step's own `status_code` and `answer` (a `not_found` with what was on screen, an `obstructed` with what was in the way);

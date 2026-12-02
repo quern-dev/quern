@@ -19,6 +19,7 @@ This holds the parts that need no device:
 
 from __future__ import annotations
 
+import json
 import secrets
 import threading
 from collections import OrderedDict
@@ -33,6 +34,34 @@ RUNNABLE = frozenset({
     "tap", "swipe", "tap_element", "scroll_to_element", "type_text", "clear_text",
     "press_button", "launch_app", "terminate_app", "open_url",
 })
+
+_NUM = (int, float)
+
+#: The fields each kind needs, and their types. Checked before anything runs:
+#: a malformed step found half-way through a replay is found after the steps
+#: before it have changed the device (CodeRabbit, #845).
+_REQUIRED: dict[str, dict[str, tuple[type, ...]]] = {
+    "tap": {"x": _NUM, "y": _NUM},
+    "swipe": {"start_x": _NUM, "start_y": _NUM, "end_x": _NUM, "end_y": _NUM},
+    "tap_element": {"select": (dict,)},
+    "scroll_to_element": {"select": (dict,)},
+    "type_text": {"text": (str,)},
+    "clear_text": {},
+    "press_button": {"button": (str,)},
+    "launch_app": {"bundle_id": (str,)},
+    "terminate_app": {"bundle_id": (str,)},
+    "open_url": {"url": (str,)},
+}
+
+#: Fields a kind may carry, and their types when present.
+_OPTIONAL: dict[str, tuple[type, ...]] = {
+    "duration": _NUM, "screen": (dict,), "matched": (dict,), "field": (dict,),
+    "max_swipes": (int,), "env": (str,), "bundle_id": (str,), "edge": (str,),
+    "press": _NUM, "hold": _NUM, "direct": (bool,), "url_shown": (str,),
+}
+
+#: The selector fields a step's `select` and `field` may name.
+_SELECT = {"identifier", "label", "label_contains", "label_prefix", "element_type", "value"}
 
 #: How many replays are kept, with their screenshots.
 KEPT = 20
@@ -113,6 +142,17 @@ def check(path: Any, values: dict[str, str], *, allow_gaps: bool) -> list[dict]:
                 "note": "these were never kept: the recording could not write them"}
                if unnamed else {})})
 
+    malformed = [p for s in steps for p in _malformed(s)]
+    if malformed:
+        raise ReplayRefused({"reason": "the path has steps a replay cannot read",
+                             "malformed": malformed})
+    bad_env = sorted({name for s in steps if s.get("kind") == "launch_app"
+                      for name in [s.get("env")] if name and not _is_env(values[name])})
+    if bad_env:
+        raise ReplayRefused({"reason": "these values are not an environment: an object "
+                                       "of names to strings, as JSON",
+                             "values": bad_env})
+
     if not path.get("complete", False) and not allow_gaps:
         raise ReplayRefused({
             "reason": "the path is not complete, so a replay of it may fail somewhere "
@@ -121,6 +161,53 @@ def check(path: Any, values: dict[str, str], *, allow_gaps: bool) -> list[dict]:
             "incomplete_because": path.get("incomplete_because") or [],
             "gaps": path.get("gaps") or []})
     return steps
+
+
+def _malformed(step: dict) -> list[dict]:
+    """What is wrong with one step's fields, by field: never their values,
+    which may be anything a path file was edited to hold."""
+    n, kind = step.get("n"), step.get("kind")
+    out = []
+
+    def bad(name: str, problem: str) -> None:
+        out.append({"step": n, "kind": kind, "field": name, "problem": problem})
+
+    for name, types in _REQUIRED.get(kind, {}).items():
+        v = step.get(name)
+        if v is None:
+            bad(name, "missing")
+        elif isinstance(v, bool) or not isinstance(v, types):
+            bad(name, f"not a {' or '.join(t.__name__ for t in types)}")
+    for name, types in _OPTIONAL.items():
+        if name in _REQUIRED.get(kind, {}) or step.get(name) is None:
+            continue
+        v = step[name]
+        if (isinstance(v, bool) and bool not in types) or not isinstance(v, types):
+            bad(name, f"not a {' or '.join(t.__name__ for t in types)}")
+    for name in ("select", "field"):
+        sel = step.get(name)
+        if not isinstance(sel, dict):
+            continue
+        extra = set(sel) - _SELECT
+        if extra:
+            bad(name, f"names fields no selector has: {', '.join(sorted(extra))}")
+        elif any(not isinstance(v, str) for v in sel.values()):
+            bad(name, "its values are not strings")
+        elif name == "select" and not sel:
+            bad(name, "empty: it selects nothing")
+    if kind == "scroll_to_element" and isinstance(step.get("select"), dict) \
+            and not ({"label", "identifier"} & set(step["select"])):
+        bad("select", "scroll_to_element finds by label or identifier")
+    return out
+
+
+def _is_env(value: str) -> bool:
+    try:
+        env = json.loads(value)
+    except ValueError:
+        return False
+    return isinstance(env, dict) and all(
+        isinstance(k, str) and isinstance(v, str) for k, v in env.items())
 
 
 def gaps_before(path: dict, step: dict, passed: set[int]) -> list[dict]:
