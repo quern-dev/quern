@@ -6312,6 +6312,10 @@ class DeviceControllerUI:
             if swept.elements:
                 result["elements"] = from_probe(swept.elements)
                 result["route"] = "probe"
+                # Why the Inspector did not answer, kept: the sweep answering
+                # is not the Inspector having seen nothing, and erasing this is
+                # how a refusal over background services read as "no page" (#817).
+                result["inspector_reason"] = result.get("reason")
                 result["reason"] = None
                 result["truncated"] = swept.truncated
             elif swept.reason:
