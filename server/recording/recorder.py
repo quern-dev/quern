@@ -62,6 +62,10 @@ logger = logging.getLogger(__name__)
 FORMAT_VERSION = 2
 EVENTS = "events.jsonl"
 MANIFEST = "manifest.json"
+#: Typed text and secret-bearing URLs a recording's steps name (#813): never
+#: in `events.jsonl`, never served by the file routes, readable by its owner
+#: only. See server/recording/steps.py.
+PARAMS = "params.json"
 #: How often what has arrived is written. A crash loses at most this much.
 FLUSH_INTERVAL = 1.0  # s
 #: Physical devices are matched by the address their recorded proxy config
@@ -558,6 +562,36 @@ def _write_json_atomic(path: Path, body: dict) -> None:
             tmp.unlink()
 
 
+def read_params(directory: Path) -> dict[str, dict]:
+    """A recording's kept values, `{name: {"ref", "value"}}`; {} when it kept
+    none. Raises OSError or ValueError for a file that is there and cannot be
+    read: an unreadable params file is not an empty one, and a path exported
+    from it would name values that are nowhere."""
+    path = directory / PARAMS
+    try:
+        raw = path.read_text()
+    except FileNotFoundError:
+        return {}
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a JSON object")
+    return {k: v for k, v in data.items()
+            if isinstance(k, str) and isinstance(v, dict) and isinstance(v.get("ref"), str)}
+
+
+def _write_private(path: Path, body: dict) -> None:
+    """`_write_json_atomic`, created owner-only: it holds what was typed."""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(body, f, indent=2)
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
 def _append(path: Path, lines: list[str], sync: bool = False) -> None:
     """Append whole lines, starting on a line of their own: after a crash
     mid-write the file ends in a torn fragment, and a marker glued onto it
@@ -759,6 +793,32 @@ class RecordingManager:
         if rec is None:
             raise RecordingError(f"no recording {recording_id!r} on this server")
         return rec
+
+    def keep_value(self, udid: str, ref: str, kind: str, value: str) -> list[str]:
+        """Keep a value a step names by `ref` -- typed text, a URL with a
+        secret in it -- in the params file of each recording taking this
+        device's actions now, as the next `<kind>_<n>` there (#813).
+
+        Returns the recordings that kept it. One that could not is warned
+        about on the recording, not raised: the typing has happened, and the
+        recording's path will show the step with no value, which the export
+        reports.
+        """
+        kept = []
+        for rec in self._recordings.values():
+            if (rec.state != "recording" or rec.udid != udid
+                    or "actions" not in rec.filters.kinds):
+                continue
+            try:
+                params = read_params(rec.dir)
+                n = 1 + sum(1 for name in params if name.startswith(f"{kind}_"))
+                params[f"{kind}_{n}"] = {"ref": ref, "value": value}
+                _write_private(rec.dir / PARAMS, params)
+            except (OSError, ValueError) as e:
+                rec.warnings.append(f"a typed value could not be kept in {PARAMS}: {e}")
+                continue
+            kept.append(rec.id)
+        return kept
 
     def is_live(self, directory: Path) -> bool:
         """Whether this server is still writing into `directory`."""

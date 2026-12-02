@@ -53,6 +53,8 @@ _NOT_ACTIONS: frozenset[str] = frozenset({
     "sessions.py:get_session",
     "proxy.py:pending_flows",
     "recordings.py:recording_events",
+    "recordings.py:recording_path",     # a read: a recording's steps as a path (#813)
+    "replays.py:replay_screenshot",     # a read of a screenshot already taken (#813)
     "builds.py:get_latest_build",
     "device.py:tool_sites",
     "device.py:video_stream",

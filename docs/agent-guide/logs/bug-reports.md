@@ -12,4 +12,6 @@
 
 **To keep the whole run**, call `start_recording(udid=...)` before step 1 and `stop_recording` after. Quern's buffers are bounded and shared, so a long run outlives them; a recording writes the device's actions, full network flows (including requests that never finished) and app logs to disk, and on a simulator `video=true` films the screen too. Read it back as a timeline with `get_trace(recording=<id>)`, where each action carries the flows and logs it caused, or page through it with `get_recording`. To see what each step cost the app, add `gauges=<bundle id or package>`: every action in the trace then carries its CPU, memory and (on Android) frames, as peaks over the samples that overlap it, live as well as afterwards.
 
+**To keep the path itself**, read `get_recording_path(recording_id)` after the run. Each action that took effect becomes a step: element actions keep their selector and the element that matched, coordinate taps and swipes keep their coordinates, and typed text is named, never given. Actions with no step are listed as gaps. See `quern://guide/logs/replay-paths`.
+
 **Key insight**: Verify state at each step. The step where expected and actual diverge is where the bug lives.

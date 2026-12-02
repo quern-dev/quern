@@ -35,6 +35,10 @@ from server.session import current_session
 
 logger = logging.getLogger(__name__)
 
+#: Outcomes of an action that did not do what a replay step would repeat.
+_NOT_DONE = frozenset({"failed", "cancelled", "not_found", "ambiguous", "obstructed"})
+
+
 class ActionScope:
     """Collects what an action entry needs while the action is still running.
 
@@ -46,7 +50,7 @@ class ActionScope:
 
     __slots__ = (
         "name", "category", "udid", "outcome", "detail", "_start",
-        "started_monotonic", "developer_image",
+        "started_monotonic", "developer_image", "step",
     )
 
     def __init__(self, name: str, category: str) -> None:
@@ -59,6 +63,10 @@ class ActionScope:
         #: (#664), and said on its response. On the request's own scope, which
         #: the child tasks it starts share, so no other request can take it.
         self.developer_image: str | None = None
+        #: What the action did, in a form a replay can run (#813). Set by the
+        #: handler only once the action has happened: an action that failed
+        #: or found nothing changed nothing, and a replay must not repeat it.
+        self.step: dict | None = None
         self._start = time.perf_counter()
         # Recorded as well as the perf_counter, because this one is published.
         # Same base on this platform, but perf_counter is documented only as
@@ -138,6 +146,9 @@ def action(
             duration_ms=scope.duration_ms,
             detail=scope.detail,
             started_monotonic=scope.started_monotonic,
+            # Only for an action that ended well: one set before a later
+            # failure must not be replayed as if it had happened.
+            step=scope.step if scope.outcome not in _NOT_DONE else None,
         )
 
 logger = logging.getLogger(__name__)

@@ -242,6 +242,12 @@ class WebInspectorError(RuntimeError):
     """Raised when the inspector channel is unavailable or misbehaves."""
 
 
+class HandshakeDropped(WebInspectorError):
+    """The connection failed during the identifier handshake (#818): the
+    daemon closed it, or it errored, before the first reports were read.
+    Nothing has been asked of a page yet, so connecting again is safe."""
+
+
 def find_simulator_sockets() -> list[str]:
     """Return candidate webinspectord simulator socket paths.
 
@@ -369,11 +375,25 @@ class SimulatorWebInspector:
             raise WebInspectorError(
                 f"could not open a service connection on {chosen}: {exc}"
             ) from exc
-        await self._send(
-            _SEL_REPORT_IDENTIFIER,
-            {"WIRConnectionIdentifierKey": self._connection_id},
-        )
-        await self._drain_handshake()
+        # A connection that drops here escaped as pymobiledevice3's own error
+        # -- ConnectionTerminatedError, or an OSError from an older release --
+        # which no caller catches, so the route answered 500 and the socket was
+        # left open (#818). Caught at the base, closed, and named.
+        try:
+            await self._send(
+                _SEL_REPORT_IDENTIFIER,
+                {"WIRConnectionIdentifierKey": self._connection_id},
+            )
+            await self._drain_handshake()
+        except Exception as exc:
+            await self.close()
+            raise HandshakeDropped(
+                f"the Web Inspector closed the connection on {chosen} during the "
+                f"handshake: {exc!r}"
+            ) from exc
+        except BaseException:
+            await self.close()
+            raise
 
     async def close(self) -> None:
         """Release the connection, transport included.

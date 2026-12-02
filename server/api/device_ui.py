@@ -27,6 +27,7 @@ from server.device.ui_text import UI_TREE_FORMATS, render_ui_text
 from server.knowledge import navigation
 from server.knowledge.landmarks import LandmarkRegistry, needs_page_urls, pushed_container_note
 from server.knowledge.session_landmarks import SessionLandmarks
+from server.logging_ext import current_action
 from server.models import (
     ClearTextRequest,
     DeviceError,
@@ -47,6 +48,7 @@ from server.models import (
     WebConsoleRequest,
     WebContentRequest,
 )
+from server.recording import steps
 
 logger = logging.getLogger(__name__)
 
@@ -970,6 +972,8 @@ async def tap(request: Request, body: TapRequest):
                 payload["duration"] = body.duration
             if before is not None:
                 payload.update(await _verify_changed(controller, udid, before, report))
+            act.step = steps.step("tap", x=body.x, y=body.y, duration=body.duration,
+                                  screen=steps.screen(controller, udid))
             return _with_input_warning(controller, udid, payload)
         except DeviceError as e:
             raise _handle_device_error(e)
@@ -1191,6 +1195,11 @@ async def tap_element(request: Request, body: TapElementRequest):
                     controller, resolved, request.app.state.landmark_registry,
                 )
 
+            if isinstance(result, dict) and result.get("status") == "ok":
+                act.step = steps.step(
+                    "tap_element", select=steps.selector(body),
+                    matched=steps.matched(result.get("tapped")),
+                    duration=body.duration, screen=steps.screen(controller, resolved))
             return _with_input_warning(controller, resolved, result)
         except DeviceError as e:
             raise _handle_device_error(e)
@@ -1334,6 +1343,11 @@ async def swipe(request: Request, body: SwipeRequest):
                 payload["press"] = body.press
             if body.hold:
                 payload["hold"] = body.hold
+            act.step = steps.step(
+                "swipe", start_x=body.start_x, start_y=body.start_y, end_x=body.end_x,
+                end_y=body.end_y, duration=body.duration, edge=body.edge,
+                press=body.press or None, hold=body.hold or None,
+                screen=steps.screen(controller, udid))
             return _with_input_warning(controller, udid, payload)
         except DeviceError as e:
             raise _handle_device_error(e)
@@ -1454,6 +1468,9 @@ async def scroll_to_element(request: Request, body: ScrollToElementRequest):
         # description sells the field hardest.
         if result.get("status") == "not_found":
             raise HTTPException(status_code=404, detail=result)
+        current_action().step = steps.step(
+            "scroll_to_element", select=steps.selector(body),
+            max_swipes=body.max_swipes)
         return result
     except DeviceError as e:
         raise _handle_device_error(e)
@@ -1490,6 +1507,12 @@ async def type_text(request: Request, body: TypeTextRequest):
                 act.outcome = "suspect"
                 act.detail += ", unverified"
             result: dict = {"status": "ok", "udid": udid, "verified": typed["verified"]}
+            # The text by name only (#813): kept in the params file of a
+            # recording taking this device's actions, never in the step.
+            act.step = steps.step(
+                "type_text", text_ref=steps.keep(request, udid, "TEXT", body.text),
+                chars=len(body.text), field=steps.selector(body) or None,
+                verified=typed["verified"])
             if "value" in typed:
                 result["value"] = typed["value"]
             # Over CoreDevice (#664): which carried the keys, and whether the
@@ -1534,6 +1557,7 @@ async def clear_text(request: Request, body: ClearTextRequest):
                 snapshot_depth=body.snapshot_depth,
             )
             act.udid = resolved
+            act.step = steps.step("clear_text", field=steps.selector(body) or None)
             return _with_input_warning(
                 controller, resolved, {"status": "ok", "udid": resolved},
             )
@@ -1550,6 +1574,7 @@ async def press_button(request: Request, body: PressButtonRequest):
         try:
             udid = await controller.press_button(button=body.button, udid=body.udid)
             act.udid = udid
+            act.step = steps.step("press_button", button=body.button)
             return _with_input_warning(
                 controller, udid, {"status": "ok", "udid": udid},
             )

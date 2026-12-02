@@ -187,6 +187,25 @@ class LogEntry(BaseModel):
         description="Number of occurrences this entry represents. "
         "Values > 1 are emitted by the deduplicator for suppressed repeats.",
     )
+    step: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "On an action that changed the device, what it did in a form that "
+            "can be run again without an agent (#813): the selector asked for "
+            "and the element that matched, the point and the screen size, a "
+            "typed value by name only. Absent from every other entry. See "
+            "server/recording/steps.py."
+        ),
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_no_step(self, handler):
+        # Absent rather than null: nearly every entry has none, and a `step:
+        # null` on each log line is noise in every answer that lists them.
+        data = handler(self)
+        if isinstance(data, dict) and data.get("step", ...) is None:
+            data.pop("step")
+        return data
 
 
 class LogQueryParams(BaseModel):
@@ -1056,6 +1075,92 @@ class RecordingStartRequest(BaseModel):
         "Seconds per gauge sample. Each sample's CPU is an average over its whole "
         "interval, so a shorter one resolves a short action better and asks more of "
         "the device."))
+
+
+class PathReplayRequest(BaseModel):
+    """Run a #813 path again on a device, with no agent (phase 2)."""
+
+    recording_id: str | None = Field(None, description=(
+        "Replay this recording's path, with the values in its params.json"))
+    path: dict[str, Any] | None = Field(None, description=(
+        "Or a path as get_recording_path returned it, such as one committed "
+        "with a test"))
+    params: dict[str, str] | None = Field(None, description=(
+        "Values by name (TEXT_1, URL_1, ENV_1). With recording_id they replace "
+        "the recording's own"))
+    params_file: str | None = Field(None, description=(
+        "A params.json on the Mac to take values from, with path"))
+    udid: str | None = None
+    allow_gaps: bool = Field(False, description=(
+        "Run a path that is not complete; each gap is reported where the "
+        "replay passed it"))
+    wait_s: float = Field(10.0, ge=0, le=60, allow_inf_nan=False, description=(
+        "How long each step waits for its element to appear before it is "
+        "tapped or typed into"))
+
+    @model_validator(mode="after")
+    def _one_source(self) -> PathReplayRequest:
+        if (self.recording_id is None) == (self.path is None):
+            raise ValueError("give recording_id or path, not both or neither")
+        if self.params_file is not None and self.path is None:
+            raise ValueError("params_file goes with path; a recording's values "
+                             "are in its own params.json")
+        return self
+
+
+class PathReplayResult(BaseModel):
+    """What a replay did, and where it stopped if it diverged."""
+
+    replay_id: str
+    udid: str
+    outcome: Literal["passed", "diverged"]
+    steps_total: int
+    steps_run: int = Field(description="Steps that ran as recorded")
+    results: list[dict[str, Any]] = Field(description=(
+        "One per step reached: n, kind, status, duration_ms, and a warning "
+        "when the step's own answer carried one"))
+    gaps_passed: list[dict[str, Any]] = Field(default_factory=list, description=(
+        "With allow_gaps: each gap, with the step it came before"))
+    divergence: dict[str, Any] | None = Field(None, description=(
+        "Where it stopped: the step, why, the screen, the app in front, what "
+        "is now at the recorded point, and a screenshot"))
+    screenshot_url: str | None = None
+
+
+class RecordingPathParams(BaseModel):
+    """Where a path's kept values are, and which it names -- never what they are."""
+
+    file: str | None = Field(None, description=(
+        "The recording's params.json, readable only by its owner; null when "
+        "it holds nothing"))
+    names: list[str] = Field(default_factory=list, description=(
+        "The kept values the steps name, such as TEXT_1, URL_1, ENV_1"))
+
+
+class RecordingPath(BaseModel):
+    """A recording's steps as one path a replay can run (#813).
+
+    A step's fields depend on its `kind`, so steps and gaps are objects;
+    `server/recording/path.py` is where their shapes are documented.
+    """
+
+    recording_id: str
+    format: Literal["quern-path"]
+    version: int = Field(description="The version of this shape")
+    udid: str | None = Field(None, description="The device the recording followed")
+    steps: list[dict[str, Any]] = Field(description=(
+        "In the order the actions began: n, at, outcome, kind and the "
+        "step's own fields, with kept values by name (text, url, env)"))
+    gaps: list[dict[str, Any]] = Field(description=(
+        "Actions that changed the device and have no step, and spans the "
+        "recording does not cover; each says why"))
+    missing_values: list[dict[str, Any]] = Field(description=(
+        "Steps whose kept value params.json does not hold: step and kind"))
+    params: RecordingPathParams
+    complete: bool = Field(description=(
+        "True only with no gaps or missing values, on a recording that "
+        "stopped cleanly"))
+    incomplete_because: list[str] = Field(description="Why complete is false")
 
 
 class RecordingKeyframeRequest(BaseModel):

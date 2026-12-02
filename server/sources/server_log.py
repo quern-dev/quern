@@ -18,6 +18,7 @@ from server.logging_ext import (
     outcome_of,
     session_of,
     started_monotonic_of,
+    step_of,
     udid_of,
 )
 from server.models import LogEntry, LogLevel, LogSource
@@ -79,6 +80,7 @@ class _BufferHandler(logging.Handler):
             outcome=outcome_of(record),
             started_monotonic=started_monotonic_of(record),
             session=session_of(record),
+            step=step_of(record),
         )
 
         # Schedule the async emit on the event loop (thread-safe)
