@@ -65,6 +65,7 @@ From there, use the right tool for your task. If any tool fails with a connectio
 | Investigate a crash | `get_latest_crash`, then logs and flows around it | `quern://guide/logs/crashes` |
 | Keep a whole run | `start_recording` / `stop_recording` | `quern://guide/logs/bug-reports` |
 | Keep the steps of a run, to replay | `get_recording_path` (on a recording) | `quern://guide/logs/replay-paths` |
+| Run a kept path again, as a test | `replay_path` | `quern://guide/logs/replay-paths` |
 | Measure an app | `get_performance`, `start_profile` / `stop_profile`, `query_profile`, `get_thread_stacks` | `quern://guide/performance/which-tool` |
 | Test under a bad network or a hot phone | `set_device_condition` (physical iPhones) | `quern://guide/performance/device-conditions` |
 | Slow the network on a simulator | hold requests with `set_intercept`, or the Mac's Network Link Conditioner (ask first) | `quern://guide/network/slow-network` |

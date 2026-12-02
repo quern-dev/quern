@@ -317,6 +317,12 @@ ROUTES: dict[tuple[str, str], Rule] = {
     ("GET", "/api/v1/recordings/{recording_id}/files/{name}"): _VIEW,
     # Its own principal's recording only, as the files are (#813).
     ("GET", "/api/v1/recordings/{recording_id}/path"): _VIEW,
+    # A replay drives one device (#813): its own recording's path, or one it
+    # passes; params_file is a path on the Mac.
+    ("POST", "/api/v1/replays"): Rule(Access.CONTROL, "resolved",
+                                      owner_fields=frozenset({"params_file"})),
+    # Its own principal's replay only.
+    ("GET", "/api/v1/replays/{replay_id}/screenshot"): _VIEW,
     # A client's own recording's link (#559): the route checks it is the
     # caller's, and that the owner has not turned client links off.
     ("POST", "/api/v1/recordings/{recording_id}/viewer"): _PATH_ID,
@@ -415,6 +421,7 @@ BLIND: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/screenshots"): "filtered",
     ("GET", "/api/v1/recordings/{recording_id}/files/{name}"): "filtered",
     ("GET", "/api/v1/recordings/{recording_id}/path"): "filtered",
+    ("GET", "/api/v1/replays/{replay_id}/screenshot"): "filtered",
     ("GET", "/api/v1/trace"): "filtered",
     # The caller's own intercepts and the flows they hold (#646): it needs
     # their ids to release them.

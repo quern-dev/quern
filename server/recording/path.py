@@ -39,6 +39,10 @@ PATH_VERSION = 1
 #: something the replay would not do, and so a gap.
 _CHANGING = frozenset({"device.action", "device.lifecycle"})
 
+#: Actions made of other actions, each with its own entry and step: a replay
+#: (#813) is not itself something a replay would do, nor a gap.
+_CONTAINERS = frozenset({"replay_path"})
+
 #: Outcomes of an action that did nothing: neither a step nor a gap.
 _NOT_DONE = frozenset({"failed", "not_found", "ambiguous", "obstructed", "started"})
 
@@ -121,7 +125,7 @@ def export(directory: Path, *, live: bool = False) -> dict[str, Any]:
     missing: list[dict] = []
     for e in _in_start_order(entries):
         outcome = e.get("outcome") or ""
-        if outcome in _NOT_DONE:
+        if outcome in _NOT_DONE or e.get("action") in _CONTAINERS:
             continue
         if outcome == _CUT_OFF:
             if e.get("category") in _CHANGING:
