@@ -16,6 +16,9 @@ instead of "which element is this".
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
 
 from server.device.web.web_content import (
@@ -816,3 +819,30 @@ async def test_two_apps_with_pages_and_no_way_to_tell_is_refused(shown):
     assert "pass bundle_id" in result["reason"]
     assert "com.example.other" in result["reason"] and "com.apple.mobilesafari" in result["reason"]
     assert "amsengagementd" not in result["reason"]
+
+
+async def test_choosing_among_apps_spends_one_budget_not_one_per_page(monkeypatch):
+    """Each page that does not answer could cost VISIBLE_S, under the
+    Inspector lock; twenty of them were forty seconds (CodeRabbit on #846).
+    Out of time, the caller is told to choose."""
+    from server.device.web import web_content
+    monkeypatch.setattr(web_content, "CHOOSE_S", 0.2)
+    asked = []
+
+    async def hangs(application_id, page_id):
+        asked.append((application_id, page_id))
+        await asyncio.sleep(10)
+        return False
+
+    inspector = AppsInspector(
+        [OTHER, SAFARI, *SERVICES],
+        {"PID:13": [{"page_id": n, "title": "Hidden", "url": "https://h/"} for n in range(20)],
+         "PID:10": [{"page_id": 1, "title": "Example Domain", "url": "https://example.com/"}]},
+        _example_page("PID:10"), shown=set())
+    inspector.on_screen = hangs
+    started = time.monotonic()
+    result = await _collect(inspector)
+    assert time.monotonic() - started < 2
+    assert len(asked) == 1
+    assert result["elements"] == []
+    assert "pass bundle_id" in result["reason"]

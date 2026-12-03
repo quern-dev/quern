@@ -21,6 +21,7 @@ sits at a different origin.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -328,6 +329,11 @@ class AttributeUdidFn(Protocol):
 _HELPER_PREFIXES = ("process-", "com.apple.WebKit")
 
 
+# How long choosing among several apps with pages may spend asking which page
+# is on screen, in all: two unanswered pages' worth of VISIBLE_S.
+CHOOSE_S = 4.0
+
+
 def _is_app(application: dict) -> bool:
     bundle = str(application.get("bundle_id") or "")
     return bool(bundle) and not bundle.startswith(_HELPER_PREFIXES)
@@ -345,7 +351,8 @@ async def _the_app_with_a_page(inspector: InspectorLike,
     says it is on screen, where the inspector can ask; where it cannot, or
     more than one is, the caller has to choose.
     """
-    with_pages = [a for a in apps if await inspector.pages(a["application_id"])]
+    listed = [(a, await inspector.pages(a["application_id"])) for a in apps]
+    with_pages = [a for a, pages in listed if pages]
     if len(with_pages) == 1:
         return with_pages[0], ""
     if not with_pages:
@@ -356,12 +363,21 @@ async def _the_app_with_a_page(inspector: InspectorLike,
         )
     on_screen = getattr(inspector, "on_screen", None)
     if on_screen is not None:
-        shown = []
-        for a in with_pages:
-            for p in await inspector.pages(a["application_id"]):
-                if await on_screen(a["application_id"], p["page_id"]):
-                    shown.append(a)
-                    break
+        # One budget for the whole scan, not one per page: each page that does
+        # not answer costs up to VISIBLE_S, and this runs under the Inspector
+        # lock (CodeRabbit on #846). Out of time, the caller chooses.
+        shown: list[dict] = []
+        try:
+            async with asyncio.timeout(CHOOSE_S):
+                for a, pages in listed:
+                    for p in pages:
+                        if await on_screen(a["application_id"], p["page_id"]):
+                            shown.append(a)
+                            break
+                    if len(shown) > 1:
+                        break
+        except TimeoutError:
+            shown = []
         if len(shown) == 1:
             return shown[0], ""
         if shown:
