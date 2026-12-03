@@ -44,6 +44,15 @@ System Calls", device-busy-calltree.md for "Profile" -- and notes the name in
 or list a preset reads (SHOWN) prints its show-*.out; show-fail=<name> fails
 that one, as xctrace does for a track the trace lacks, show-garbled=<name>
 prints what is not a table.
+
+stripped (#616 item 4) serves a stripped build of the probe app, recorded with
+its dSYM where xctrace could not find it, so the app's own frames are bare
+addresses: the time profile (200 of its rows, re-encoded so each id is defined
+where first used), the hang's heaviest call tree (the rows on its heaviest
+path), and the Leaks and Allocations List details (the leaked rows' stacks).
+Use it with toc=sim-stripped-toc, hangs=sim-stripped-potential-hangs and
+triage=sim-stripped-triage, or toc=sim-stripped-memory-toc. The real atos
+answers for its frames are in sim-stripped-atos.json.
 """
 
 import os
@@ -142,7 +151,8 @@ def export():
         launch = "sim-launch" if "sim-launch" in MODE else "device-launch"
         name = {"potential-hangs": _mode("hangs") or "sim-hangs-potential-hangs",
                 "hitches": "device-hitches",
-                "time-profile": "device-time-profile",
+                "time-profile": ("sim-stripped-time-profile" if "stripped" in MODE
+                                 else "device-time-profile"),
                 "life-cycle-period": f"{launch}-life-cycle-period"}[schema]
     sys.stdout.write((HERE / f"{name}.xml").read_text())
     return 0
@@ -160,6 +170,9 @@ def _detail(xpath):
         return 0
     name = {"Leaks": "sim-memory-leaks", "Statistics": "sim-memory-statistics",
             "Allocations List": "sim-memory-allocations-list"}[detail]
+    if "stripped" in MODE and detail != "Statistics":
+        name = name.replace("sim-memory", "sim-stripped-memory").replace(
+            "sim-stripped-memory-allocations", "sim-stripped-allocations")
     text = (HERE / f"{name}.xml").read_text()
     if detail in (_modes("detail-slow")):
         (Path(arg("--input")).parent / "export-pid").write_text(str(os.getpid()))
@@ -227,7 +240,9 @@ def show():
         print("Error: no such track", file=sys.stderr)
         return 5
     if "show-empty" not in MODE:
-        name = {"Profile: System Calls": "sim-syscall-calltree", "Profile": "device-busy-calltree"}
+        name = {"Profile: System Calls": "sim-syscall-calltree",
+                "Profile": "sim-stripped-calltree" if "stripped" in MODE
+                else "device-busy-calltree"}
         sys.stdout.write((HERE / f"{name[calltree]}.md").read_text())
     return 0
 

@@ -30,6 +30,9 @@ router = APIRouter(prefix="/api/v1/profiles", tags=["profiles"])
 FILES = ("summary.json", "xctrace.log", "profile.trace.zip", "perfetto.log", "profile.pftrace")
 _ID = ID
 
+DSYM_OWNER_ONLY = ("dsym_path names a file on the server's Mac, so only the owner key may give "
+                   "it. Without it, quern still looks the app's dSYM up by its UUID (quern's "
+                   "build records and Spotlight).")
 ATTACH_NOTE = (
     "xctrace attached to {app} as it was running (pid {pid}): it was not relaunched, and keeps "
     "running when the profile stops. Drive it now.")
@@ -121,12 +124,14 @@ async def start_profile(request: Request, body: StartProfileRequest) -> dict:
         await controller.devicectl._run_devicectl("device", "info", "details", "--device", target)
 
     caller = visibility.current_caller()
+    if body.dsym_path and not caller.is_owner:
+        raise HTTPException(403, DSYM_OWNER_ONLY)
     try:
         profile, room = await manager.start(
             udid=udid, platform=platform, device=device, bundle_id=body.bundle_id,
             preset=body.preset, time_limit_s=body.time_limit_s, principal=caller.principal,
             window_s=body.window_s, env=body.env, warm_up=warm_up, attach=body.attach,
-            find_pid=controller.simctl.running_pid)
+            find_pid=controller.simctl.running_pid, dsym_path=body.dsym_path)
     except ProfileError as e:
         raise _error(e) from e
     view = await asyncio.to_thread(profile.view)
@@ -207,6 +212,8 @@ async def query_profile(request: Request, profile_id: str,
     other reads are: it changes nothing, and a client key with view access
     may ask of its own profiles (a POST would read as a change and need more)."""
     profile = _own(request, profile_id)
+    if body.dsym_path and not visibility.current_caller().is_owner:
+        raise HTTPException(403, DSYM_OWNER_ONLY)
     show = {}
     if body.what == "show":
         detail = next(d for d in ("calltree", "summary", "list_") if getattr(body, d))
@@ -221,7 +228,8 @@ async def query_profile(request: Request, profile_id: str,
     try:
         return await _manager(request).query(
             profile, what=body.what, max_chars=body.max_chars, track_type=body.type,
-            max_depth=body.max_depth, min_weight_percent=body.min_weight_percent, **show)
+            max_depth=body.max_depth, min_weight_percent=body.min_weight_percent,
+            dsym_path=body.dsym_path, **show)
     except ProfileError as e:
         raise _error(e) from e
 
