@@ -114,12 +114,20 @@ async def _screen(request: Request, udid: str, step: dict, timeout: float) -> di
         out = await landmarks.identify_screen(request, IdentifyRequest(
             app=step.get("app"), udid=udid))
         matched, confidence = out.get("matched"), out.get("confidence")
+        why = None
         if out.get("error"):
-            is_it = None
+            is_it, why = None, str(out["error"])
         elif confidence == "exact":
             is_it = matched == name
         elif confidence == "ambiguous":
             is_it = None if name in [matched, *(out.get("ambiguous_with") or [])] else False
+            why = "the screen read as more than one"
+        elif _by_web_url(request, step):
+            # Identified by its page's URL, which a read without the Web
+            # Inspector cannot match: "no screen" is no answer for it.
+            is_it = None
+            why = (f"{name} is known by its page's URL, and no screen matched: the "
+                   "page may not have been readable")
         else:
             is_it = False
         seen = {"screen": matched, "confidence": confidence}
@@ -127,9 +135,18 @@ async def _screen(request: Request, udid: str, step: dict, timeout: float) -> di
             return {"held": True, "seen": seen}
         if time.monotonic() >= deadline:
             return {"held": None if is_it is None else False, "seen": seen,
-                    **({"why": out.get("error") or "the screen read as more than one"}
-                       if is_it is None else {})}
+                    **({"why": why} if is_it is None else {})}
         await asyncio.sleep(POLL_S)
+
+
+def _by_web_url(request: Request, step: dict) -> bool:
+    """Whether the named screen is known by a `web_url_contains` landmark."""
+    registry = getattr(request.app.state, "landmark_registry", None)
+    if registry is None:
+        return False
+    return any(sc.screen == step["screen_name"]
+               and any(lm.web_url_contains is not None for lm in sc.landmarks)
+               for sc in registry.all_screens(step.get("app")))
 
 
 async def _app(controller: Any, udid: str, step: dict, timeout: float) -> dict:
@@ -147,26 +164,41 @@ async def _app(controller: Any, udid: str, step: dict, timeout: float) -> dict:
 async def _flow(request: Request, controller: Any, udid: str, step: dict,
                 timeout: float, since: datetime) -> dict:
     """`seen` waits for the flow; `not_seen` watches for the whole timeout.
-    A flow store that shed flows in the window cannot say a request never
-    came, so that is no answer."""
+
+    Absence is an answer only when the proxy could have seen the request: not
+    when the store shed flows in the window, not when this simulator's HTTPS
+    is passed through or failing (`simulator_tls_note`), and not when a
+    matching flow arrived that no device was put to -- it may be this one's.
+    And on a phone, whose flows are not told apart here, a match is no
+    answer either: it may be another device's.
+    """
     from server.api import proxy
 
     device: dict[str, str] = {}
-    note = None
+    phone = False
     if controller._is_android(udid):
         device["device_serial"] = udid
     elif not controller._is_physical(udid):
         device["simulator_udid"] = udid
     else:
-        note = "a phone's flows are not told apart: a match may be another device's"
-    out = await proxy.wait_for_flow(request, WaitForFlowRequest(
-        **step["flow"], **device, since=since, timeout=max(timeout, 0.1)))
-    out = out.model_dump() if hasattr(out, "model_dump") else dict(out)
+        phone = True
+    out = _plain(await proxy.wait_for_flow(request, WaitForFlowRequest(
+        **step["flow"], **device, since=since, timeout=max(timeout, 0.1))))
     flow = out.get("flow") or None
+    why = None
     if out.get("matched"):
         seen: bool | None = True
+        if phone:
+            seen, why = None, ("a phone's flows are not told apart here: the match may "
+                               "be another device's")
     elif out.get("truncated"):
-        seen = None
+        seen, why = None, "flows in the window were evicted, so its absence cannot be told"
+    elif out.get("simulator_tls_note"):
+        seen, why = None, ("this simulator's HTTPS is not seen: "
+                           + str(out["simulator_tls_note"]))
+    elif device and await _unattributed(request, step, since):
+        seen, why = None, ("a matching request came from no device quern could name, "
+                           "so it may have been this one's")
     else:
         seen = False
     held = seen if step["condition"] == "seen" or seen is None else not seen
@@ -176,11 +208,25 @@ async def _flow(request: Request, controller: Any, udid: str, step: dict,
         resp = flow.get("response") or {}
         result["seen"].update({"flow_id": flow.get("id"), "method": req.get("method"),
                                "url": req.get("url"), "status": resp.get("status_code")})
-    if seen is None:
-        result["why"] = "flows in the window were evicted, so its absence cannot be told"
-    if note:
-        result["note"] = note
+    if why:
+        result["why"] = why
     return result
+
+
+def _plain(out: Any) -> dict:
+    return out.model_dump() if hasattr(out, "model_dump") else dict(out)
+
+
+async def _unattributed(request: Request, step: dict, since: datetime) -> bool:
+    """Whether a matching flow in the window carries no device: the addon
+    could not find which process sent it."""
+    from server.api import proxy
+
+    out = _plain(await proxy.wait_for_flow(request, WaitForFlowRequest(
+        **step["flow"], since=since, timeout=0.1)))
+    flow = out.get("flow") or {}
+    return bool(out.get("matched")) and not flow.get("simulator_udid") \
+        and not flow.get("device_id")
 
 
 def row(step: dict, reading: dict) -> dict:

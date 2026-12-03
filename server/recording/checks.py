@@ -23,7 +23,9 @@ is the check's `means`:
 
 The verdict over a replay is `bug` when any bug check held, `fixed` when
 every bug check was read and none held, and `inconclusive` otherwise: a
-replay that diverged before a bug check, or a check that could not tell.
+replay that diverged before a bug check, a check that could not tell, or one
+read after gaps an `allow_gaps` replay skipped, whose actions may be what
+made the bug.
 Never `fixed` on a check that did not run -- that is the false all-clear a
 test exists to prevent.
 """
@@ -136,7 +138,10 @@ def verdict(steps: list[dict], checks: list[dict]) -> str | None:
     read = [c for c in checks if c.get("means") == "bug"]
     if any(c.get("says") == "bug" for c in read):
         return "bug"
-    if len(read) < total or any(c.get("says") != "fixed" for c in read):
+    # A check read after gaps the replay skipped (`after_gaps`) says only that
+    # the bug did not show without them.
+    if len(read) < total or any(c.get("says") != "fixed" or c.get("after_gaps")
+                                for c in read):
         return "inconclusive"
     return "fixed"
 

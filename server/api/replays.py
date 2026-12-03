@@ -374,6 +374,10 @@ async def _run(request: Request, controller: Any, udid: str, path: dict,
                     request, controller, udid, step,
                     float(step.get("timeout", body.wait_s)), began)
                 looked = checks_api.row(step, reading)
+                if gaps_passed:
+                    # What the gaps did was not done, so the bug may be
+                    # missing for that reason alone: not evidence of a fix.
+                    looked["after_gaps"] = len(gaps_passed)
                 checks.append(looked)
                 if looked["means"] == "reached" and looked["says"] != "reached":
                     raise _Diverged(

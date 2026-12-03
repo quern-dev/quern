@@ -207,6 +207,35 @@ class TestInAReplay:
         assert result["verdict"] == "bug"
         controller.app_running.assert_awaited_with(UDID, "com.example.app")
 
+    async def test_an_app_that_cannot_be_asked_is_inconclusive_not_fixed(self, calls):
+        from server.device.controller import DeviceError
+
+        controller = _controller(app_running=AsyncMock(side_effect=DeviceError("no tunnel")))
+        result, _ = await _replay(controller, path=_path(_check("app", "not_running")))
+        assert result["checks"][0]["held"] is None
+        assert "no tunnel" in result["checks"][0]["why"]
+        assert result["verdict"] == "inconclusive"
+
+    async def test_a_bug_gone_after_skipped_gaps_is_not_fixed(self, calls, monkeypatch):
+        """The gesture the replay skipped may be what made the bug."""
+        from server.api import device_ui
+        monkeypatch.setattr(device_ui, "wait_for_element", calls.fake(
+            "wait_for_element", {"matched": False}))
+        gap = {"at": "2026-12-02T10:00:01.500000+00:00", "action": "gesture",
+               "why": "this action has no replay step"}
+        result, _ = await _replay(_controller(), allow_gaps=True, path=_path(
+            {"kind": "tap", "x": 1, "y": 2}, _check(), complete=False, gaps=[gap]))
+        assert result["gaps_passed"] and result["checks"][0]["after_gaps"] == 1
+        assert result["checks"][0]["says"] == "fixed"
+        assert result["verdict"] == "inconclusive"
+
+    async def test_a_bug_shown_after_skipped_gaps_is_still_bug(self, calls):
+        gap = {"at": "2026-12-02T10:00:01.500000+00:00", "action": "gesture",
+               "why": "this action has no replay step"}
+        result, _ = await _replay(_controller(), allow_gaps=True, path=_path(
+            {"kind": "tap", "x": 1, "y": 2}, _check(), complete=False, gaps=[gap]))
+        assert result["verdict"] == "bug"
+
     async def test_an_app_still_running_waits_out_its_timeout_then_says_fixed(self, calls):
         controller = _controller(app_running=AsyncMock(return_value=True))
         result, _ = await _replay(controller, path=_path(
@@ -268,14 +297,76 @@ class TestScreenAndFlowChecks:
                                     _check("flow", condition), 0, datetime.now(UTC))
         assert out["held"] is held
 
-    async def test_a_phones_flow_check_says_it_cannot_tell_devices_apart(self, monkeypatch):
+    @pytest.mark.parametrize("condition", ["seen", "not_seen"])
+    async def test_a_match_on_a_phone_is_no_answer(self, monkeypatch, condition):
+        """Its flows are not told apart here: the match may be another
+        device's, so neither bug nor fixed rests on it."""
         async def wait(request, body):
             assert body.simulator_udid is None and body.device_serial is None
             return {"matched": True}
         monkeypatch.setattr(proxy_api, "wait_for_flow", wait)
         out = await checks_api.read(SimpleNamespace(), _controller(_is_physical=lambda u: True),
+                                    UDID, _check("flow", condition), 0, datetime.now(UTC))
+        assert out["held"] is None and "another device" in out["why"]
+
+    async def test_no_match_on_a_phone_is_an_answer(self, monkeypatch):
+        async def wait(request, body):
+            return {"matched": False}
+        monkeypatch.setattr(proxy_api, "wait_for_flow", wait)
+        out = await checks_api.read(SimpleNamespace(), _controller(_is_physical=lambda u: True),
                                     UDID, _check("flow", "seen"), 0, datetime.now(UTC))
-        assert out["held"] is True and "another device" in out["note"]
+        assert out["held"] is False
+
+    async def test_https_not_seen_is_not_no_request(self, monkeypatch):
+        """A simulator passed through (#354) or not trusting the CA shows no
+        HTTPS at all, which reads exactly like an app making no requests."""
+        async def wait(request, body):
+            return {"matched": False, "simulator_tls_note": "passed through: untrusted CA"}
+        monkeypatch.setattr(proxy_api, "wait_for_flow", wait)
+        out = await checks_api.read(SimpleNamespace(), _controller(), UDID,
+                                    _check("flow", "seen"), 0, datetime.now(UTC))
+        assert out["held"] is None and "passed through" in out["why"]
+
+    @pytest.mark.parametrize("other, held", [
+        ({"simulator_udid": None, "device_id": ""}, None),
+        ({"simulator_udid": "OTHER-SIM", "device_id": ""}, False),
+    ])
+    async def test_a_match_no_device_was_put_to_is_no_answer(self, monkeypatch, other, held):
+        bodies = []
+
+        async def wait(request, body):
+            bodies.append(body)
+            if body.simulator_udid:
+                return {"matched": False}
+            return {"matched": True, "flow": {"id": "f", **other}}
+        monkeypatch.setattr(proxy_api, "wait_for_flow", wait)
+        out = await checks_api.read(SimpleNamespace(), _controller(), UDID,
+                                    _check("flow", "seen"), 0, datetime.now(UTC))
+        assert out["held"] is held
+        assert [b.simulator_udid for b in bodies] == [UDID, None]
+
+    async def test_a_screen_known_by_its_url_not_matched_is_no_answer(self, monkeypatch):
+        from server.models import Landmark, ScreenLandmarks
+
+        async def identify(request, body):
+            return {"matched": None, "confidence": "none"}
+        monkeypatch.setattr(landmarks_api, "identify_screen", identify)
+        # Built here, not in the lambda: an invalid one raised inside the
+        # read reads as "could not tell", and the test passed on that.
+        screens = [
+            ScreenLandmarks(screen="Error", landmarks=[Landmark(web_url_contains="/error")]),
+            ScreenLandmarks(screen="Home", landmarks=[Landmark(element="Button", label="H")])]
+        registry = SimpleNamespace(all_screens=lambda app: screens)
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+            landmark_registry=registry)))
+        out = await checks_api.read(request, _controller(), UDID,
+                                    _check("screen", "is", screen_name="Error"), 0,
+                                    datetime.now(UTC))
+        assert out["held"] is None and "URL" in out["why"]
+        native = await checks_api.read(request, _controller(), UDID,
+                                       _check("screen", "is", screen_name="Home"), 0,
+                                       datetime.now(UTC))
+        assert native["held"] is False
 
     @pytest.mark.parametrize("answers, condition, held", [
         ([{"matched": "Error", "confidence": "exact"}], "is", True),
@@ -297,7 +388,9 @@ class TestScreenAndFlowChecks:
             return dict(next(it, last))
         monkeypatch.setattr(landmarks_api, "identify_screen", identify)
         monkeypatch.setattr(checks_api, "POLL_S", 0.01)
-        out = await checks_api.read(SimpleNamespace(), _controller(), UDID,
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+            landmark_registry=None)))
+        out = await checks_api.read(request, _controller(), UDID,
                                     _check("screen", condition),
                                     0.05 if len(answers) > 1 else 0, datetime.now(UTC))
         assert out["held"] is held
@@ -408,6 +501,25 @@ class TestAddCheck:
         assert calls == []
         assert "abc" not in json.dumps(e.value.detail)
 
+    async def test_text_typed_in_the_recording_is_never_in_a_check(
+            self, tmp_path, calls, entries):
+        (tmp_path / recording_mod.PARAMS).write_text(json.dumps({
+            "TEXT_1": {"ref": "v-1", "value": "hunter2"},
+            "TEXT_2": {"ref": "v-2", "value": "3"}}))
+        rec = _rec(tmp_path)
+        for value in ("hunter2", "pw: hunter2!"):
+            with pytest.raises(HTTPException) as e:
+                await _add(_manager(rec), _controller(), check="element",
+                           condition="value_contains", label="Password", value=value,
+                           record_anyway=True)
+            assert e.value.status_code == 400 and "typed" in e.value.detail
+            assert "hunter2" not in json.dumps(e.value.detail)
+        # A short typed value is refused only whole: "3" is in "13 items".
+        out = await _add(_manager(rec), _controller(), check="element",
+                         condition="value_equals", label="Count", value="13 items")
+        assert out["step"]["value"] == "13 items"
+        assert calls and not any(step for _, _, step in entries[:-1])
+
     @pytest.mark.parametrize("rec_kw, code", [
         ({"state": "stopped"}, 409),
         ({"kinds": frozenset({"flows"})}, 409),
@@ -460,21 +572,29 @@ class TestInThePath:
 
 class TestAppRunning:
     @pytest.mark.parametrize("stdout, pid", [
-        ("", None), ("\n", None), ("1234\n", 1234), ("1234 5678\n", 1234)])
+        ("quern-rc=1\n", None), ("1234\nquern-rc=0\n", 1234),
+        ("1234 5678\nquern-rc=0\n", 1234)])
     async def test_android_reads_pidof(self, stdout, pid):
         from server.device.android.adb import AdbBackend
 
         adb = AdbBackend()
         adb._run_adb_for_device = AsyncMock(return_value=(stdout, ""))
         assert await adb.running_pid("emulator-5554", "com.x") == pid
-        assert "pidof com.x || true" in adb._run_adb_for_device.await_args.args
+        assert "pidof com.x; echo quern-rc=$?" in adb._run_adb_for_device.await_args.args
 
-    async def test_android_saying_anything_else_is_not_read_as_stopped(self):
+    @pytest.mark.parametrize("stdout, stderr", [
+        ("quern-rc=127\n", "pidof: not found"),   # no pidof
+        ("quern-rc=1\n", "permission denied"),
+        ("", ""),                                  # the shell said nothing at all
+        ("/system/bin/sh: denied\nquern-rc=0\n", ""),
+        ("quern-rc=0\n", ""),
+    ])
+    async def test_android_could_not_ask_is_not_stopped(self, stdout, stderr):
         from server.device.android.adb import AdbBackend
         from server.device.controller import DeviceError
 
         adb = AdbBackend()
-        adb._run_adb_for_device = AsyncMock(return_value=("/system/bin/sh: denied", ""))
+        adb._run_adb_for_device = AsyncMock(return_value=(stdout, stderr))
         with pytest.raises(DeviceError):
             await adb.running_pid("emulator-5554", "com.x")
 

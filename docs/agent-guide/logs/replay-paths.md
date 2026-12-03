@@ -49,13 +49,13 @@ A path is the steps a recording saw, in a form that can be run again without an 
 **A check is a step that looks instead of acting.** While the bug is on screen and the recording is running, call `add_check(recording_id, check, condition, ...)`. The check goes into the path at that point, and every replay reads it there:
 - **`element`**: an element's `condition`, as `wait_for_element` takes it (`exists`, `not_exists`, `visible`, `enabled`, `disabled`, `value_equals`, `value_contains`), by `label`, `label_contains`, `label_prefix`, `identifier` and `element_type`, with `value` for the `value_*` conditions;
 - **`screen`**: `is` or `is_not` the screen named `screen_name`, by the loaded knowledge base (optionally `app`);
-- **`app`**: `running` or `not_running`, by `bundle_id`. A crash is `not_running`;
-- **`flow`**: `seen` or `not_seen`, a request matching `flow` (`host`, `path_contains`, `method`, `status_min`, `status_max`, `has_error`). In a replay it looks from the replay's start, so a request left over from before doesn't count. The proxy must be running. A phone's flows aren't told apart from other devices', and the reading says so.
+- **`app`**: `running` or `not_running`, by `bundle_id`. A crash is `not_running`. On Android this finds the process named after the package, so an app whose main process is named otherwise (`android:process`) reads as not running;
+- **`flow`**: `seen` or `not_seen`, a request matching `flow` (`host`, `path_contains`, `method`, `status_min`, `status_max`, `has_error`). In a replay it looks from the replay's start, so a request left over from before doesn't count. The proxy must be running. Absence counts only when the proxy could have seen the request: a simulator whose HTTPS is passed through or failing, flows evicted in the window, or a matching request quern couldn't put to any device all read `held: null`. A phone's flows aren't told apart from other devices' here, so on a phone a match reads `held: null` too, and only "no such request from anywhere" is an answer.
 
 **A check says what the bug looks like.** With `means: "bug"` (the default), the condition holding is the bug showing. `replay_path` then gives a `verdict`:
 - **`bug`** when any bug check held;
 - **`fixed`** when every bug check was read and none held;
-- **`inconclusive`** when the replay stopped before a bug check, or a check couldn't tell (`held: null`). Never `fixed` on a check that didn't run.
+- **`inconclusive`** when the replay stopped before a bug check, a check couldn't tell (`held: null`), or a bug check read `fixed` after gaps an `allow_gaps` replay skipped (`after_gaps` on its reading): the skipped actions may be what made the bug. Never `fixed` on a check that didn't run.
 
 `checks` lists each reading: `held`, `says` and what was `seen`. A path with no bug check has `verdict: null`.
 
@@ -65,7 +65,7 @@ A path is the steps a recording saw, in a form that can be run again without an 
 
 **Each check waits up to `timeout`** (default 5 s, at most 60) for its condition, when written and in every replay. A check that is fixed waits out its whole timeout, so keep it short where the bug shows at once. A flow check with `not_seen` always watches for the whole timeout.
 
-**A check's strings go into the path file**, which is meant to be shared, so one that reads as a secret by #742's rules is refused: match the path without its query. A text field's typed value never appears in what a check saw.
+**A check's strings go into the path file**, which is meant to be shared. So `add_check` refuses one that names text typed during the recording (kept only as `TEXT_1`...), or that reads as a secret by #742's rules: check for something the app shows instead, or match a URL without its query. A text field's value never appears in what a check saw.
 
 **Checks can be written by hand too.** In a path file, a check is a step like the others: `{"kind": "check", "v": 1, "check": "element", "condition": "visible", "select": {"label": "Couldn't save"}, "means": "bug", "timeout": 5}`. A replay refuses a check it can't read, by step and field, and a path whose screen or flow checks this server can't read now (no knowledge base, or the proxy stopped) before anything runs.
 

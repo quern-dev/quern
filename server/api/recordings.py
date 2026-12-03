@@ -273,7 +273,7 @@ async def recording_keyframe(request: Request, recording_id: str,
 
 
 @router.post("/{recording_id}/check", response_model=AddCheckResult)
-@logged_action("add_check", category="recording")
+@logged_action("add_check", category="device.read")
 async def add_check(request: Request, recording_id: str, body: AddCheckRequest) -> dict:
     """Write a check into a recording now (#813, phase 3): a step its path
     carries that looks rather than acts, so a replay says `bug` while the
@@ -318,7 +318,16 @@ async def add_check(request: Request, recording_id: str, body: AddCheckRequest) 
             "reason": "the check cannot be read as given",
             "malformed": [{"field": f, "problem": p} for f, p in wrong]})
     # A path is the part meant to be committed: a check names what it looks
-    # for, so a token in it would be committed with it.
+    # for, so a token in it would be committed with it -- and so would text
+    # typed during this recording, which a path keeps only by name.
+    typed = await asyncio.to_thread(_typed_values, rec.dir)
+    # Whole, or inside a longer string; a typed "3" is not a secret, and
+    # refusing every check with a 3 in it would refuse most.
+    if any(t == v or (len(t) >= 4 and t in v)
+           for v in checks_mod.strings(step) for t in typed):
+        raise HTTPException(status_code=400, detail=(
+            "the check names text typed during this recording, which a path keeps only "
+            "by name (TEXT_1, ...): check for something the app shows instead"))
     if any(redact.redact_text(v) != v for v in checks_mod.strings(step)):
         raise HTTPException(status_code=400, detail=(
             "the check names what reads as a secret (#742's rules), and a path is "
@@ -347,6 +356,16 @@ async def add_check(request: Request, recording_id: str, body: AddCheckRequest) 
               and "actions" in r.filters.kinds]
     return {"recording_id": recording_id, "step": step, "reading": reading,
             "recordings": taking}
+
+
+def _typed_values(directory: Path) -> list[str]:
+    """The values this recording keeps by name: never to appear in a step."""
+    try:
+        params = recording_mod.read_params(directory)
+    except (OSError, ValueError):
+        return []
+    return [v["value"] for v in params.values()
+            if isinstance(v, dict) and isinstance(v.get("value"), str) and v["value"]]
 
 
 def recording_dir(request: Request, ref: str) -> Path:
