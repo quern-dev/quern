@@ -320,7 +320,17 @@ async def add_check(request: Request, recording_id: str, body: AddCheckRequest) 
     # A path is the part meant to be committed: a check names what it looks
     # for, so a token in it would be committed with it -- and so would text
     # typed during this recording, which a path keeps only by name.
-    typed = await asyncio.to_thread(_typed_values, rec.dir)
+    # Every recording of this device on this server, not only this one: text
+    # typed while another ran is kept only in that one's params, and may be
+    # on screen now (CodeRabbit, #849).
+    dirs = [r.dir for r in _manager(request).list() if r.udid == rec.udid]
+    try:
+        typed = await asyncio.to_thread(_typed_values, dirs)
+    except (OSError, ValueError):
+        # Never accepted on an empty list it could not read.
+        raise HTTPException(status_code=409, detail=(
+            "the values typed in this device's recordings could not be read, so the "
+            "check cannot be shown to name none of them")) from None
     # Whole, or inside a longer string; a typed "3" is not a secret, and
     # refusing every check with a 3 in it would refuse most.
     if any(t == v or (len(t) >= 4 and t in v)
@@ -348,6 +358,13 @@ async def add_check(request: Request, recording_id: str, body: AddCheckRequest) 
                       + ": check the selector against the screen, or pass "
                         "record_anyway to write it as it is",
             "reading": reading})
+    # Again, after the awaits: a stop in the meantime has taken the
+    # recording's subscription, and a check written now would be lost while
+    # this said it was kept (CodeRabbit, #849). Nothing awaits from here on.
+    if rec.state != "recording":
+        raise HTTPException(status_code=409, detail=(
+            f"recording {recording_id} stopped while the check was read, so it was "
+            "not written"))
     # Set last, once accepted: the entry's step is what the path carries.
     current_action().step = step
     current_action().detail = f"{body.check} {body.condition} ({body.means})"
@@ -358,14 +375,15 @@ async def add_check(request: Request, recording_id: str, body: AddCheckRequest) 
             "recordings": taking}
 
 
-def _typed_values(directory: Path) -> list[str]:
-    """The values this recording keeps by name: never to appear in a step."""
-    try:
-        params = recording_mod.read_params(directory)
-    except (OSError, ValueError):
-        return []
-    return [v["value"] for v in params.values()
-            if isinstance(v, dict) and isinstance(v.get("value"), str) and v["value"]]
+def _typed_values(directories: list[Path]) -> list[str]:
+    """The values these recordings keep by name: never to appear in a step.
+    Raises when one cannot be read: an unread file is not an empty one."""
+    out = []
+    for d in directories:
+        for v in recording_mod.read_params(d).values():
+            if isinstance(v, dict) and isinstance(v.get("value"), str) and v["value"]:
+                out.append(v["value"])
+    return out
 
 
 def recording_dir(request: Request, ref: str) -> Path:

@@ -372,7 +372,7 @@ async def _run(request: Request, controller: Any, udid: str, path: dict,
             if step["kind"] == "check":
                 reading = await checks_api.read(
                     request, controller, udid, step,
-                    float(step.get("timeout", body.wait_s)), began)
+                    float(step.get("timeout", checks_mod.DEFAULT_TIMEOUT)), began)
                 looked = checks_api.row(step, reading)
                 if gaps_passed:
                     # What the gaps did was not done, so the bug may be

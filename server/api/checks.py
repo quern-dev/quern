@@ -29,6 +29,10 @@ from server.recording import checks as checks_mod
 #: How often a screen or app check reads again while it waits.
 POLL_S = 0.5
 
+#: The most one device read inside a check may take. A read that does not
+#: answer is "could not tell", never a wait that does not end.
+READ_S = 20.0
+
 
 async def preflight(request: Request, steps: list[dict]) -> list[dict]:
     """What the server lacks to read these checks at all, before anything
@@ -153,7 +157,12 @@ async def _app(controller: Any, udid: str, step: dict, timeout: float) -> dict:
     want = step["condition"] == "running"
     deadline = time.monotonic() + timeout
     while True:
-        running = await controller.app_running(udid, step["bundle_id"])
+        try:
+            running = await asyncio.wait_for(
+                controller.app_running(udid, step["bundle_id"]), READ_S)
+        except TimeoutError:
+            return {"held": None, "why": f"the device did not say within {READ_S:g}s "
+                                         "whether the app is running"}
         if running == want:
             return {"held": True, "seen": {"running": running}}
         if time.monotonic() >= deadline:
@@ -173,6 +182,7 @@ async def _flow(request: Request, controller: Any, udid: str, step: dict,
     answer either: it may be another device's.
     """
     from server.api import proxy
+    from server.api.trace import _proxy_is_running
 
     device: dict[str, str] = {}
     phone = False
@@ -193,6 +203,11 @@ async def _flow(request: Request, controller: Any, udid: str, step: dict,
                                "be another device's")
     elif out.get("truncated"):
         seen, why = None, "flows in the window were evicted, so its absence cannot be told"
+    elif not _proxy_is_running(request):
+        # The store outlives the proxy, so a wait after a stop finds nothing
+        # and says so. Read after the wait: a stop and restart inside the
+        # window is not seen, and is the one case this misses (CodeRabbit, #849).
+        seen, why = None, "the proxy stopped, so a request in the window may not have been seen"
     elif out.get("simulator_tls_note"):
         seen, why = None, ("this simulator's HTTPS is not seen: "
                            + str(out["simulator_tls_note"]))
@@ -218,15 +233,19 @@ def _plain(out: Any) -> dict:
 
 
 async def _unattributed(request: Request, step: dict, since: datetime) -> bool:
-    """Whether a matching flow in the window carries no device: the addon
-    could not find which process sent it."""
-    from server.api import proxy
+    """Whether any matching flow in the window carries no device: the addon
+    could not find which process sent it. Every match, not the first: one
+    of another device's would hide the rest (CodeRabbit, #849)."""
+    from server import visibility
+    from server.models import FlowQueryParams
 
-    out = _plain(await proxy.wait_for_flow(request, WaitForFlowRequest(
-        **step["flow"], since=since, timeout=0.1)))
-    flow = out.get("flow") or {}
-    return bool(out.get("matched")) and not flow.get("simulator_udid") \
-        and not flow.get("device_id")
+    store = getattr(request.app.state, "flow_store", None)
+    if store is None:
+        return False
+    flows, _ = await store.query(
+        FlowQueryParams(**step["flow"], since=since, limit=1000),
+        visibility.flow_filter(visibility.data_view()))
+    return any(not f.simulator_udid and not f.device_id for f in flows)
 
 
 def row(step: dict, reading: dict) -> dict:

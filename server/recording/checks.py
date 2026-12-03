@@ -55,6 +55,12 @@ FLOW_FIELDS: dict[str, tuple[type, ...]] = {
 #: The longest a check waits for its condition, as `wait_for_element` allows.
 MAX_TIMEOUT = 60.0
 
+#: How long a check waits when its step does not say: `add_check`'s default,
+#: and a replay's for a check written by hand without one. Not the replay's
+#: `wait_s`, which is how long an action waits for its element: a `wait_s`
+#: of 0 would read a bug that takes a moment to show as fixed.
+DEFAULT_TIMEOUT = 5.0
+
 #: The selector fields an element check may name: `tap_element`'s.
 _SELECT = frozenset({"identifier", "label", "label_contains", "label_prefix",
                      "element_type"})
@@ -68,6 +74,13 @@ def malformed(step: dict) -> list[tuple[str, str]]:
     """What is wrong with a check step, as (field, problem): never the values."""
     out: list[tuple[str, str]] = []
     check, cond = step.get("check"), step.get("condition")
+    # Types first: a list here is unhashable, and the membership tests below
+    # would raise rather than refuse (CodeRabbit, #849).
+    for name in ("check", "condition", "means"):
+        if step.get(name) is not None and not isinstance(step[name], str):
+            out.append((name, "not a string"))
+    if out:
+        return out
     if check not in CONDITIONS:
         out.append(("check", f"not one of {', '.join(sorted(CONDITIONS))}"))
         return out
@@ -89,6 +102,9 @@ def malformed(step: dict) -> list[tuple[str, str]]:
                                   + ", ".join(sorted(set(sel) - _SELECT))))
         elif any(not isinstance(v, str) for v in sel.values()):
             out.append(("select", "its values are not strings"))
+        elif len({"label", "label_contains", "label_prefix"} & set(sel)) > 1:
+            # As wait_for_element refuses it: a check that could never be read.
+            out.append(("select", "only one of label, label_contains or label_prefix"))
         if cond in ("value_equals", "value_contains") and not isinstance(
                 step.get("value"), str):
             out.append(("value", f"{cond} needs the value, as a string"))
