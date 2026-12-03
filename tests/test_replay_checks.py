@@ -621,3 +621,21 @@ class TestAppRunning:
                                _apps=AsyncMock(return_value=apps))
         assert await DeviceController.app_running(fake, "U", "com.x") is False
         apps.running_pids.assert_not_awaited()
+
+
+class TestAddCheckDeviceAccess:
+    async def test_a_device_another_session_holds_is_refused_before_any_read(
+            self, tmp_path, calls, entries, monkeypatch):
+        """The recording is addressed by id, so its device never reaches the
+        access middleware: the route checks it (as recording_keyframe does)."""
+        from server import device_access
+
+        def held(udid):
+            assert udid == UDID
+            raise HTTPException(status_code=423, detail="held by another session")
+        monkeypatch.setattr(device_access, "check", held)
+        with pytest.raises(HTTPException) as e:
+            await _add(_manager(_rec(tmp_path)), _controller(), check="element",
+                       condition="visible", label="x")
+        assert e.value.status_code == 423
+        assert calls == []

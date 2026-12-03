@@ -489,6 +489,7 @@ class TestTheGuardCoversEveryRoute:
         ("POST", "/api/v1/recordings/{recording_id}/stop"): "route checks the recording's udid",
         ("POST", "/api/v1/profiles/{profile_id}/stop"): "route checks the profile's udid",
         ("POST", "/api/v1/recordings/{recording_id}/keyframe"): "route checks the recording's udid",
+        ("POST", "/api/v1/recordings/{recording_id}/check"): "route checks the recording's udid",
         ("POST", "/api/v1/recordings/{recording_id}/viewer"):
             "route checks the recording is the caller's (#559); no device",
         ("DELETE", "/api/v1/recordings/{recording_id}/viewer"):
