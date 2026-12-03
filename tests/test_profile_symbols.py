@@ -173,7 +173,7 @@ class TestTheDsym:
         assert await namer.names({0x10222b0e4}) == {} and run.atos() == []
         note = namer.report({0x10222b0e4})["note"]
         assert "no dSYM" in note and "dsym_path" in note and "Spotlight indexes" in note
-        assert UUID in note and "18 of 48" in note
+        assert UUID in note and "18 of 48" in note and "27.3" in note
 
     @pytest.mark.parametrize("answer, words", [
         ((1, "", "atos: no such file"), "atos exited 1: atos: no such file"),

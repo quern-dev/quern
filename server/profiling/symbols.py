@@ -11,7 +11,8 @@ Measured on Xcode 27.2 (an iOS 27.2 simulator and an iPhone 11):
 - `xctrace symbolicate` on such a trace afterwards, given the dSYM, a
   directory of them, or neither, named 18 of its 48 app frames, and left the
   hottest (`UIApplicationDelegate.main()`, 2,014 samples) bare. `atos` with
-  the same dSYM named all 48.
+  the same dSYM named all 48. (Xcode 27.3's release notes list that as fixed:
+  "xctrace symbolicate would leave some symbols unresolved". Not measured.)
 
 So quern names the bare ones itself, with `atos`: the dSYM is the one given
 (`dsym_path`), or found by the binary's UUID in quern's build records or by
@@ -273,7 +274,8 @@ class Namer:
                 "query_profile the dSYM with dsym_path (the owner key) to name them in its "
                 f"answers, or put the dSYM (UUID {self.image.uuid}) where Spotlight indexes it "
                 "before the next recording: xctrace then names every frame itself (measured). "
-                "`xctrace symbolicate` on this trace names only some (measured: 18 of 48).")
+                "`xctrace symbolicate` on this trace named only some on Xcode 27.2 (measured: 18 "
+                "of 48); Xcode 27.3's release notes say that is fixed.")
         # Names only, never where on the server's Mac: the summary is served
         # to a client key that owns the profile (review).
         out["note"] = _no_paths(out["note"])
