@@ -21,6 +21,7 @@ sits at a different origin.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -328,9 +329,64 @@ class AttributeUdidFn(Protocol):
 _HELPER_PREFIXES = ("process-", "com.apple.WebKit")
 
 
+# How long choosing among several apps with pages may spend asking which page
+# is on screen, in all: two unanswered pages' worth of VISIBLE_S.
+CHOOSE_S = 4.0
+
+
 def _is_app(application: dict) -> bool:
     bundle = str(application.get("bundle_id") or "")
     return bool(bundle) and not bundle.startswith(_HELPER_PREFIXES)
+
+
+async def _the_app_with_a_page(inspector: InspectorLike,
+                               apps: list[dict]) -> tuple[dict | None, str]:
+    """The one app among several that has a page to read, or why there is none.
+
+    The Inspector lists background services alongside the app on screen --
+    on iOS 27.2 Safari came with amsengagementd and fitcored, which list no
+    pages -- so counting connected apps refused every call without a
+    bundle_id, and the sweep that answered instead hid the refusal (#817).
+    Only apps that list a page are candidates. Of several, the one whose page
+    says it is on screen, where the inspector can ask; where it cannot, or
+    more than one is, the caller has to choose.
+    """
+    listed = [(a, await inspector.pages(a["application_id"])) for a in apps]
+    with_pages = [a for a, pages in listed if pages]
+    if len(with_pages) == 1:
+        return with_pages[0], ""
+    if not with_pages:
+        return None, (
+            "no connected app lists an inspectable page "
+            f"({', '.join(str(a.get('bundle_id')) for a in apps)}). isInspectable is "
+            "per WKWebView instance, so the app's web view may be opted out."
+        )
+    on_screen = getattr(inspector, "on_screen", None)
+    if on_screen is not None:
+        # One budget for the whole scan, not one per page: each page that does
+        # not answer costs up to VISIBLE_S, and this runs under the Inspector
+        # lock (CodeRabbit on #846). Out of time, the caller chooses.
+        shown: list[dict] = []
+        try:
+            async with asyncio.timeout(CHOOSE_S):
+                for a, pages in listed:
+                    for p in pages:
+                        if await on_screen(a["application_id"], p["page_id"]):
+                            shown.append(a)
+                            break
+                    if len(shown) > 1:
+                        break
+        except TimeoutError:
+            shown = []
+        if len(shown) == 1:
+            return shown[0], ""
+        if shown:
+            with_pages = shown
+    return None, (
+        "several apps connected to the Web Inspector list pages "
+        f"({', '.join(str(a.get('bundle_id')) for a in with_pages)}); "
+        "pass bundle_id to choose one."
+    )
 
 
 def native_anchors(native: list[dict], contents: dict, limit: int = 3) -> list[Anchor]:
@@ -613,12 +669,11 @@ async def collect_web_content(
             )
             return result
         if len(apps) > 1:
-            result["reason"] = (
-                "several apps are connected to the Web Inspector "
-                f"({', '.join(str(a.get('bundle_id')) for a in apps)}); "
-                "pass bundle_id to choose one."
-            )
-            return result
+            chosen, why = await _the_app_with_a_page(inspector, apps)
+            if chosen is None:
+                result["reason"] = why
+                return result
+            apps = [chosen]
         application = apps[0]
     result["bundle_id"] = application.get("bundle_id")
     result["application_id"] = application.get("application_id")
