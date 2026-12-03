@@ -43,14 +43,19 @@ async def preflight(request: Request, steps: list[dict]) -> list[dict]:
             continue
         if s.get("check") == "screen" and (registry is None or not registry.all_screens(
                 s.get("app"))):
-            out.append({"step": s.get("n"), "check": "screen",
+            out.append({**_at(s), "check": "screen",
                         "problem": "no knowledge base is loaded"
                                    + (f" for {s['app']}" if s.get("app") else "")
                                    + ": load_landmarks first"})
         elif s.get("check") == "flow" and not _proxy_is_running(request):
-            out.append({"step": s.get("n"), "check": "flow",
+            out.append({**_at(s), "check": "flow",
                         "problem": "the proxy is not running, so no request can be seen"})
     return out
+
+
+def _at(step: dict) -> dict:
+    """The step a problem is about: none for a check not yet in a path."""
+    return {"step": step["n"]} if step.get("n") is not None else {}
 
 
 async def read(request: Request, controller: Any, udid: str, step: dict,

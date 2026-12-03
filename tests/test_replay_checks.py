@@ -222,7 +222,8 @@ class TestScreenAndFlowChecks:
             await _replay(_controller(), path=_path(
                 {"kind": "tap", "x": 1, "y": 2}, _check("screen", "is")))
         assert e.value.status_code == 400
-        assert e.value.detail["checks"][0]["check"] == "screen"
+        assert e.value.detail["checks"] == [{"step": 2, "check": "screen", "problem":
+                                             "no knowledge base is loaded: load_landmarks first"}]
         assert calls == []
 
     async def test_a_flow_check_with_the_proxy_stopped_is_refused(self, calls, monkeypatch):
@@ -403,6 +404,7 @@ class TestAddCheck:
             await _add(_manager(_rec(tmp_path)), _controller(), **body)
         assert e.value.status_code == code
         assert says in json.dumps(e.value.detail)
+        assert '"step": null' not in json.dumps(e.value.detail)
         assert calls == []
         assert "abc" not in json.dumps(e.value.detail)
 
