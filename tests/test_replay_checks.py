@@ -588,6 +588,7 @@ class TestAppRunning:
         ("", ""),                                  # the shell said nothing at all
         ("/system/bin/sh: denied\nquern-rc=0\n", ""),
         ("quern-rc=0\n", ""),
+        ("1234\n", ""),                           # cut off before its exit code
     ])
     async def test_android_could_not_ask_is_not_stopped(self, stdout, stderr):
         from server.device.android.adb import AdbBackend
