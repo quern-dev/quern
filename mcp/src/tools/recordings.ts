@@ -84,6 +84,46 @@ gauges=<bundle id or package> also samples that app's CPU, memory and threads --
     }
   });
 
+  server.registerTool("add_check", {
+    description: `Write a check into a running recording, at this point in its path (#813): a step that looks rather than acts, so replay_path says "bug" while the condition holds and "fixed" once it does not. Call it when the bug is on screen. The check is read now before it is written, and refused (409) unless it reads as the bug -- a check that does not show the bug where it was written could only ever say fixed; record_anyway writes it regardless.
+
+check and condition: element (exists, not_exists, visible, enabled, disabled, value_equals, value_contains; with label/label_contains/label_prefix/identifier/element_type, and value for value_*), screen (is, is_not; screen_name, by the loaded knowledge base, optionally app), app (running, not_running; bundle_id -- a crash is "not_running"), flow (seen, not_seen; flow: host, path_contains, method, status_min, status_max, has_error -- matched from the recording's start now, and from the replay's start in a replay; needs the proxy running; on a phone a match can't be told from another device's, so it reads as could-not-tell).
+
+means "reached" makes it a checkpoint instead: a replay that finds it not holding stops there as diverged, so a later bug check is not read as fixed on a screen the replay never reached. Each check waits up to timeout (default 5 s) for its condition, now and in a replay. A check is written into every recording taking this device's actions. Its strings land in the path file, which is meant to be shared: one naming text typed during the recording, or reading as a secret, is refused (400).`,
+    inputSchema: strictParams({
+      recording_id: z.string().describe("The running recording's id, from start_recording"),
+      check: z.enum(["element", "screen", "app", "flow"]).describe("What the check reads"),
+      condition: z.string().describe("element: exists, not_exists, visible, enabled, disabled, value_equals, value_contains; screen: is, is_not; app: running, not_running; flow: seen, not_seen"),
+      label: z.string().optional(),
+      label_contains: z.string().optional(),
+      label_prefix: z.string().optional(),
+      identifier: z.string().optional(),
+      element_type: z.string().optional(),
+      value: z.string().optional().describe("For value_equals and value_contains"),
+      screen_name: z.string().optional().describe("For a screen check: the screen's name in the knowledge base"),
+      app: z.string().optional().describe("For a screen check: the knowledge base to identify against"),
+      bundle_id: z.string().optional().describe("For an app check"),
+      flow: z.object({
+        host: z.string().optional(),
+        path_contains: z.string().optional(),
+        method: z.string().optional(),
+        status_min: z.number().int().optional(),
+        status_max: z.number().int().optional(),
+        has_error: z.boolean().optional(),
+      }).strict().optional().describe("For a flow check: what the request must match"),
+      means: z.enum(["bug", "reached"]).optional().describe("bug (default): holding is the bug showing. reached: a checkpoint"),
+      timeout: z.number().min(0).max(60).optional().describe("Seconds the check waits for its condition (default 5)"),
+      record_anyway: z.boolean().optional().describe("Write it even though it does not read as the bug now"),
+    }),
+  }, async ({ recording_id, ...body }, extra) => {
+    try {
+      return answer(await apiRequest("POST", `/api/v1/recordings/${encodeURIComponent(recording_id)}/check`,
+        undefined, body, undefined, undefined, extra.signal));
+    } catch (e) {
+      return failure(e);
+    }
+  });
+
   server.registerTool("get_recording", {
     description: `Read a recording's events -- any combination of actions, flows and logs -- for a window, in the order they were written, a page at a time. For the joined timeline (each action with the flows and logs it caused) use get_trace(recording=...) instead.
 
@@ -134,6 +174,8 @@ The path says what it lacks: "gaps" lists actions with no replay step (a gesture
     description: `Run a path from get_recording_path again on a device, with no agent (#813): each step through the same tool an agent would call, so a found bug can be run again as a test. Give recording_id (its path, with the values in its params.json), or path -- a path object as get_recording_path returned it -- with params or params_file for the values it names (TEXT_1, URL_1, ENV_1).
 
 Before tapping anything it checks the path: a path that is not complete (gaps, a recording that never stopped) is refused (400 with what is missing) unless allow_gaps, which then lists each gap in gaps_passed where the replay passed it; a value the path names and the replay was not given is refused either way. Each element step first waits up to wait_s (default 10) for its element. A coordinate tap or swipe recorded on a different screen size is not moved: the replay stops there.
+
+A path's check steps (written with add_check, or by hand) look instead of acting, and give the answer a verdict: "bug" when a bug check held, "fixed" when every bug check was read and none held, "inconclusive" when the replay stopped before one or one could not tell; checks lists each reading. A checkpoint (means "reached") that does not hold stops the replay as diverged. A path with a screen check needs its knowledge base loaded, and one with a flow check the proxy running, or it is refused before anything runs.
 
 The answer: outcome "passed" or "diverged", results per step, and divergence at the first step that did not do what the recording saw -- why, the step's own answer, the screen (and which screen, with a knowledge base loaded), the app in front, what is now at the recorded element's point, and a screenshot, attached here as an image. The replay's actions are in the trace like any others. Can take minutes; abandoning the call stops it.`,
     inputSchema: strictParams({

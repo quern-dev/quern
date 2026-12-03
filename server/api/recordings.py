@@ -17,7 +17,10 @@ from server import visibility
 from server.api.actions import logged_action
 from server.api.trace import _proxy_is_running
 from server.device.ios.devicectl import canonical_device_id
+from server.logging_ext import current_action
 from server.models import (
+    AddCheckRequest,
+    AddCheckResult,
     DeviceType,
     RecordingKeyframeRequest,
     RecordingPath,
@@ -267,6 +270,120 @@ async def recording_keyframe(request: Request, recording_id: str,
     except RecordingError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     return {"recording_id": recording_id, "requested": asked}
+
+
+@router.post("/{recording_id}/check", response_model=AddCheckResult)
+@logged_action("add_check", category="device.read")
+async def add_check(request: Request, recording_id: str, body: AddCheckRequest) -> dict:
+    """Write a check into a recording now (#813, phase 3): a step its path
+    carries that looks rather than acts, so a replay says `bug` while the
+    condition holds and `fixed` once it does not.
+
+    The check is read before it is written, and refused unless it reads as
+    the bug (or, for a checkpoint, as reached) on the screen it is written
+    for: one that does not can only ever say `fixed`."""
+    from server.api import checks as checks_api
+    from server.api.device import _get_controller
+    from server.recording import checks as checks_mod
+    from server.recording import steps as steps_mod
+
+    _check_recording_device(request, recording_id)
+    caller = visibility.current_caller()
+    try:
+        rec = _manager(request).get(recording_id)
+    except RecordingError:
+        raise HTTPException(status_code=404, detail=f"no recording {recording_id!r}") from None
+    if not (caller.is_owner or rec.principal == caller.principal):
+        raise HTTPException(status_code=404, detail=f"no recording {recording_id!r}")
+    if rec.state != "recording":
+        raise HTTPException(status_code=409, detail=(
+            f"recording {recording_id} has stopped: a check goes into a recording "
+            "while it runs, at the point it is about"))
+    if "actions" not in rec.filters.kinds:
+        raise HTTPException(status_code=409, detail=(
+            f"recording {recording_id} does not record actions, so it has no path "
+            "to put a check in"))
+    current_action().udid = rec.udid
+
+    select = steps_mod.selector(body)
+    select.pop("value", None)
+    step = steps_mod.step(
+        "check", check=body.check, condition=body.condition, select=select or None,
+        value=body.value, screen_name=body.screen_name, app=body.app,
+        bundle_id=body.bundle_id, flow=body.flow or None,
+        means=body.means, timeout=body.timeout)
+    wrong = checks_mod.malformed(step)
+    if wrong:
+        raise HTTPException(status_code=400, detail={
+            "reason": "the check cannot be read as given",
+            "malformed": [{"field": f, "problem": p} for f, p in wrong]})
+    # A path is the part meant to be committed: a check names what it looks
+    # for, so a token in it would be committed with it -- and so would text
+    # typed during this recording, which a path keeps only by name.
+    # Every recording of this device on this server, not only this one: text
+    # typed while another ran is kept only in that one's params, and may be
+    # on screen now (CodeRabbit, #849).
+    dirs = [r.dir for r in _manager(request).list() if r.udid == rec.udid]
+    try:
+        typed = await asyncio.to_thread(_typed_values, dirs)
+    except (OSError, ValueError):
+        # Never accepted on an empty list it could not read.
+        raise HTTPException(status_code=409, detail=(
+            "the values typed in this device's recordings could not be read, so the "
+            "check cannot be shown to name none of them")) from None
+    # Whole, or inside a longer string; a typed "3" is not a secret, and
+    # refusing every check with a 3 in it would refuse most.
+    if any(t == v or (len(t) >= 4 and t in v)
+           for v in checks_mod.strings(step) for t in typed):
+        raise HTTPException(status_code=400, detail=(
+            "the check names text typed during this recording, which a path keeps only "
+            "by name (TEXT_1, ...): check for something the app shows instead"))
+    if any(redact.redact_text(v) != v for v in checks_mod.strings(step)):
+        raise HTTPException(status_code=400, detail=(
+            "the check names what reads as a secret (#742's rules), and a path is "
+            "meant to be shared: match on less of it, such as the path without its query"))
+    unreadable = await checks_api.preflight(request, [step])
+    if unreadable:
+        raise HTTPException(status_code=409, detail={
+            "reason": "this server cannot read the check now", "checks": unreadable})
+
+    reading = checks_api.row(step, await checks_api.read(
+        request, _get_controller(request), rec.udid, step, body.timeout, rec.started_at))
+    reading.pop("n", None)
+    if reading["says"] not in ("bug", "reached") and not body.record_anyway:
+        raise HTTPException(status_code=409, detail={
+            "reason": (f"the check reads {reading['says']} now, so a replay of this "
+                       "path could never say bug" if body.means == "bug" else
+                       f"the checkpoint reads {reading['says']} now")
+                      + ": check the selector against the screen, or pass "
+                        "record_anyway to write it as it is",
+            "reading": reading})
+    # Again, after the awaits: a stop in the meantime has taken the
+    # recording's subscription, and a check written now would be lost while
+    # this said it was kept (CodeRabbit, #849). Nothing awaits from here on.
+    if rec.state != "recording":
+        raise HTTPException(status_code=409, detail=(
+            f"recording {recording_id} stopped while the check was read, so it was "
+            "not written"))
+    # Set last, once accepted: the entry's step is what the path carries.
+    current_action().step = step
+    current_action().detail = f"{body.check} {body.condition} ({body.means})"
+    taking = [r.id for r in _manager(request).list()
+              if r.state == "recording" and r.udid == rec.udid
+              and "actions" in r.filters.kinds]
+    return {"recording_id": recording_id, "step": step, "reading": reading,
+            "recordings": taking}
+
+
+def _typed_values(directories: list[Path]) -> list[str]:
+    """The values these recordings keep by name: never to appear in a step.
+    Raises when one cannot be read: an unread file is not an empty one."""
+    out = []
+    for d in directories:
+        for v in recording_mod.read_params(d).values():
+            if isinstance(v, dict) and isinstance(v.get("value"), str) and v["value"]:
+                out.append(v["value"])
+    return out
 
 
 def recording_dir(request: Request, ref: str) -> Path:

@@ -1014,6 +1014,29 @@ class AdbBackend:
             return False
         raise DeviceError(f"pm path {package} answered {out[:200]!r}", tool="adb")
 
+    async def running_pid(self, serial: str, package: str) -> int | None:
+        """The pid of the app's main process, or None when it is not running.
+
+        `pidof` prints the pids and exits 0, or prints nothing and exits 1
+        for a name with no process; the exit code is echoed so that only
+        that reads as not running. Anything else -- another exit code, an
+        error, output that is not pids -- means it could not say, and
+        raises: "could not ask" is never "not running". An app whose main
+        process is named otherwise (`android:process`) is not found.
+        """
+        stdout, stderr = await self._run_adb_for_device(
+            serial, "shell", f"pidof {shlex.quote(package)}; echo quern-rc=$?",
+        )
+        words = stdout.split()
+        rc = words[-1] if words and words[-1].startswith("quern-rc=") else None
+        pids = words[:-1] if rc else words
+        if rc == "quern-rc=1" and not pids and not stderr.strip():
+            return None
+        if rc == "quern-rc=0" and pids and all(p.isdigit() for p in pids):
+            return int(pids[0])
+        raise DeviceError(f"pidof {package} answered {(stdout + stderr).strip()[:200]!r}",
+                          tool="adb")
+
     async def uninstall_app(self, serial: str, package: str) -> None:
         """Uninstall an app."""
         await self._run_adb_for_device(serial, "uninstall", package)
