@@ -1,0 +1,500 @@
+"""Checks in a #813 path: what makes a replay say bug or fixed (phase 3).
+
+A check is a step that looks rather than acts. These drive the shape checks,
+the verdict, the replay route reading checks against fake handlers, and the
+`add_check` route that writes one into a recording -- never a real device.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import HTTPException
+
+from server import principal as principal_mod
+from server.api import actions as actions_api
+from server.api import checks as checks_api
+from server.api import landmarks as landmarks_api
+from server.api import proxy as proxy_api
+from server.api import recordings as recordings_api
+from server.api import trace as trace_api
+from server.models import AddCheckRequest
+from server.recording import checks as checks_mod
+from server.recording import path as path_mod
+from server.recording import recorder as recording_mod
+from server.recording import replay as replay_mod
+from server.recording import steps as steps_mod
+from tests import test_replays
+from tests.test_replays import UDID, _controller, _path, _replay
+
+#: The replay's faked handlers, shared with the phase 2 tests.
+calls = test_replays.calls
+
+
+def _check(check="element", condition="visible", **fields):
+    base = {"element": {"select": {"label": "Couldn't save"}},
+            "screen": {"screen_name": "Error"},
+            "app": {"bundle_id": "com.example.app"},
+            "flow": {"flow": {"path_contains": "/save", "status_min": 500}}}.get(check, {})
+    return {"kind": "check", "check": check, "condition": condition, **base, **fields}
+
+
+# -- the shape of a check ---------------------------------------------------------
+
+
+class TestShape:
+    @pytest.mark.parametrize("step", [
+        _check(), _check(condition="value_equals", value="3"),
+        _check("screen", "is"), _check("screen", "is_not", app="Probe"),
+        _check("app", "not_running"), _check("flow", "seen"),
+        _check(means="reached", timeout=0), _check(timeout=60),
+        _check("flow", "not_seen", flow={"has_error": True}),
+    ])
+    def test_a_readable_check_has_nothing_wrong(self, step):
+        assert checks_mod.malformed(step) == []
+
+    @pytest.mark.parametrize("step, field", [
+        (_check(check="pixels"), "check"),
+        (_check(condition="is"), "condition"),
+        (_check("screen", "visible"), "condition"),
+        (_check(select={}), "select"),
+        (_check(select={"label": "x", "x": 1}), "select"),
+        (_check(select={"label": 3}), "select"),
+        (_check(condition="value_contains"), "value"),
+        (_check("screen", "is", screen_name=""), "screen_name"),
+        (_check("app", "running", bundle_id=None), "bundle_id"),
+        (_check("flow", "seen", flow={}), "flow"),
+        (_check("flow", "seen", flow={"url": "x"}), "flow"),
+        (_check("flow", "seen", flow={"status_min": True}), "flow"),
+        (_check("flow", "seen", flow={"has_error": "yes"}), "flow"),
+        (_check(means="maybe"), "means"),
+        (_check(timeout=61), "timeout"),
+        (_check(timeout=True), "timeout"),
+        (_check(timeout="5"), "timeout"),
+    ])
+    def test_what_cannot_be_read_is_named_by_field(self, step, field):
+        assert field in [f for f, _ in checks_mod.malformed(step)]
+
+    def test_a_path_with_a_check_is_runnable_and_a_bad_one_refused_by_field(self):
+        good = _path({"kind": "tap", "x": 1, "y": 2}, _check())
+        assert replay_mod.check(good, {}, allow_gaps=False) == good["steps"]
+
+        bad = _path(_check(condition="nope", select={"label": "secret-label"}))
+        with pytest.raises(replay_mod.ReplayRefused) as e:
+            replay_mod.check(bad, {}, allow_gaps=False)
+        assert e.value.detail["malformed"][0]["field"] == "condition"
+        assert "secret-label" not in json.dumps(e.value.detail)
+
+
+# -- the verdict -------------------------------------------------------------------
+
+
+def _read(*says, means="bug"):
+    return [{"means": means, "says": s} for s in says]
+
+
+class TestVerdict:
+    BUGS = [_check(), _check("app", "not_running")]
+
+    def test_no_bug_check_says_nothing(self):
+        assert checks_mod.verdict([{"kind": "tap"}], []) is None
+        reached = [_check(means="reached")]
+        assert checks_mod.verdict(reached, _read("reached", means="reached")) is None
+
+    def test_any_bug_held_is_bug_even_if_the_rest_never_ran(self):
+        assert checks_mod.verdict(self.BUGS, _read("bug")) == "bug"
+        assert checks_mod.verdict(self.BUGS, _read("fixed", "bug")) == "bug"
+
+    def test_fixed_only_when_every_bug_check_was_read_as_fixed(self):
+        assert checks_mod.verdict(self.BUGS, _read("fixed", "fixed")) == "fixed"
+        assert checks_mod.verdict(self.BUGS, _read("fixed")) == "inconclusive"
+        assert checks_mod.verdict(self.BUGS, _read("fixed", "unknown")) == "inconclusive"
+        assert checks_mod.verdict(self.BUGS, []) == "inconclusive"
+
+    @pytest.mark.parametrize("held, means, says", [
+        (True, "bug", "bug"), (False, "bug", "fixed"), (None, "bug", "unknown"),
+        (True, "reached", "reached"), (False, "reached", "not_reached"),
+        (None, "reached", "unknown"),
+    ])
+    def test_what_a_reading_says(self, held, means, says):
+        assert checks_mod.says({"means": means}, held) == says
+
+
+# -- checks in a replay --------------------------------------------------------------
+
+
+class TestInAReplay:
+    async def test_an_element_that_shows_the_bug_says_bug(self, calls, monkeypatch):
+        from server.api import device_ui
+        monkeypatch.setattr(device_ui, "wait_for_element", calls.fake(
+            "wait_for_element", {"matched": True, "element": {
+                "type": "TextField", "label": "Note", "value": "hunter2"}}))
+        result, _ = await _replay(_controller(), path=_path(
+            {"kind": "tap", "x": 1, "y": 2}, _check(timeout=3)))
+
+        assert result["verdict"] == "bug" and result["outcome"] == "passed"
+        (row,) = result["checks"]
+        assert (row["n"], row["held"], row["says"]) == (2, True, "bug")
+        assert result["results"][1]["status"] == "bug"
+        name, body = calls[-1]
+        assert name == "wait_for_element"
+        assert body["condition"] == "visible" and body["timeout"] == 3
+        assert body["label"] == "Couldn't save"
+        # A text field's value is what was typed: never in the answer.
+        assert "hunter2" not in json.dumps(result)
+
+    async def test_a_check_with_no_timeout_waits_wait_s(self, calls):
+        await _replay(_controller(), path=_path(_check()), wait_s=7)
+        assert calls[-1][1]["timeout"] == 7
+
+    async def test_the_bug_gone_says_fixed(self, calls, monkeypatch):
+        from server.api import device_ui
+        monkeypatch.setattr(device_ui, "wait_for_element", calls.fake(
+            "wait_for_element", {"matched": False, "last_state": None}))
+        result, _ = await _replay(_controller(), path=_path(_check()))
+        assert result["verdict"] == "fixed"
+        assert result["checks"][0]["says"] == "fixed"
+
+    async def test_a_check_that_could_not_read_is_inconclusive_not_fixed(
+            self, calls, monkeypatch):
+        from server.api import device_ui
+        monkeypatch.setattr(device_ui, "wait_for_element", calls.fake(
+            "wait_for_element", HTTPException(status_code=503, detail="no reader")))
+        result, _ = await _replay(_controller(), path=_path(_check()))
+        assert result["verdict"] == "inconclusive"
+        assert result["checks"][0]["held"] is None
+        assert "503" in result["checks"][0]["why"]
+
+    async def test_diverging_before_the_check_is_inconclusive(self, calls, monkeypatch):
+        from server.api import device_ui
+        monkeypatch.setattr(device_ui, "tap_element", calls.fake(
+            "tap_element", {"status": "not_found"}))
+        result, _ = await _replay(_controller(), path=_path(
+            {"kind": "tap_element", "select": {"label": "Go"}}, _check()), wait_s=0)
+        assert result["outcome"] == "diverged"
+        assert result["verdict"] == "inconclusive" and result["checks"] == []
+
+    async def test_a_checkpoint_not_reached_stops_before_the_bug_check(
+            self, calls, monkeypatch):
+        """Without it, a replay on the wrong screen finds no error there and
+        says fixed."""
+        from server.api import device_ui
+        monkeypatch.setattr(device_ui, "wait_for_element", calls.fake(
+            "wait_for_element", {"matched": False}))
+        result, _ = await _replay(_controller(), path=_path(
+            _check(means="reached", select={"label": "Compose"}), _check()))
+
+        assert result["outcome"] == "diverged" and result["verdict"] == "inconclusive"
+        assert result["divergence"]["n"] == 1
+        assert "checkpoint did not hold" in result["divergence"]["reason"]
+        assert [n for n, _ in calls] == ["wait_for_element"]
+        assert result["screenshot_url"]
+
+    async def test_a_checkpoint_reached_goes_on(self, calls):
+        result, _ = await _replay(_controller(), path=_path(
+            _check(means="reached"), _check()))
+        assert [c["says"] for c in result["checks"]] == ["reached", "bug"]
+        assert result["verdict"] == "bug"
+
+    async def test_an_app_check_reads_whether_it_runs(self, calls):
+        controller = _controller(app_running=AsyncMock(return_value=False))
+        result, _ = await _replay(controller, path=_path(
+            _check("app", "not_running", timeout=0)))
+        assert result["verdict"] == "bug"
+        controller.app_running.assert_awaited_with(UDID, "com.example.app")
+
+    async def test_an_app_still_running_waits_out_its_timeout_then_says_fixed(self, calls):
+        controller = _controller(app_running=AsyncMock(return_value=True))
+        result, _ = await _replay(controller, path=_path(
+            _check("app", "not_running", timeout=0.6)))
+        assert result["verdict"] == "fixed"
+        assert controller.app_running.await_count >= 2
+
+
+class TestScreenAndFlowChecks:
+    async def test_a_screen_check_with_no_knowledge_base_is_refused_before_anything_runs(
+            self, calls):
+        with pytest.raises(HTTPException) as e:
+            await _replay(_controller(), path=_path(
+                {"kind": "tap", "x": 1, "y": 2}, _check("screen", "is")))
+        assert e.value.status_code == 400
+        assert e.value.detail["checks"][0]["check"] == "screen"
+        assert calls == []
+
+    async def test_a_flow_check_with_the_proxy_stopped_is_refused(self, calls, monkeypatch):
+        monkeypatch.setattr(trace_api, "_proxy_is_running", lambda request: False)
+        with pytest.raises(HTTPException) as e:
+            await _replay(_controller(), path=_path(_check("flow", "seen")))
+        assert e.value.status_code == 400
+        assert "proxy" in e.value.detail["checks"][0]["problem"]
+
+    async def test_a_flow_is_looked_for_from_the_replays_start_on_this_simulator(
+            self, calls, monkeypatch):
+        seen = []
+
+        async def wait(request, body):
+            seen.append(body)
+            return {"matched": True, "flow": {"id": "f1", "request": {
+                "method": "POST", "url": "https://api.example.com/save"},
+                "response": {"status_code": 500}}}
+        monkeypatch.setattr(trace_api, "_proxy_is_running", lambda request: True)
+        monkeypatch.setattr(proxy_api, "wait_for_flow", wait)
+        before = datetime.now(UTC)
+        result, _ = await _replay(_controller(), path=_path(_check("flow", "seen")))
+
+        assert result["verdict"] == "bug"
+        assert result["checks"][0]["seen"]["status"] == 500
+        (body,) = seen
+        assert body.since >= before and body.simulator_udid == UDID
+        assert (body.path_contains, body.status_min) == ("/save", 500)
+
+    @pytest.mark.parametrize("answer, condition, held", [
+        ({"matched": False}, "not_seen", True),
+        ({"matched": False}, "seen", False),
+        # Evicted in the window: absence cannot be told either way.
+        ({"matched": False, "truncated": True}, "not_seen", None),
+        ({"matched": False, "truncated": True}, "seen", None),
+    ])
+    async def test_a_flow_not_seen(self, monkeypatch, answer, condition, held):
+        async def wait(request, body):
+            return answer
+        monkeypatch.setattr(proxy_api, "wait_for_flow", wait)
+        out = await checks_api.read(SimpleNamespace(), _controller(), UDID,
+                                    _check("flow", condition), 0, datetime.now(UTC))
+        assert out["held"] is held
+
+    async def test_a_phones_flow_check_says_it_cannot_tell_devices_apart(self, monkeypatch):
+        async def wait(request, body):
+            assert body.simulator_udid is None and body.device_serial is None
+            return {"matched": True}
+        monkeypatch.setattr(proxy_api, "wait_for_flow", wait)
+        out = await checks_api.read(SimpleNamespace(), _controller(_is_physical=lambda u: True),
+                                    UDID, _check("flow", "seen"), 0, datetime.now(UTC))
+        assert out["held"] is True and "another device" in out["note"]
+
+    @pytest.mark.parametrize("answers, condition, held", [
+        ([{"matched": "Error", "confidence": "exact"}], "is", True),
+        ([{"matched": "Home", "confidence": "exact"}], "is", False),
+        ([{"matched": None, "confidence": "none"}], "is_not", True),
+        ([{"matched": "Error", "confidence": "exact"}], "is_not", False),
+        ([{"matched": "Home", "confidence": "ambiguous", "ambiguous_with": ["Error"]}],
+         "is", None),
+        ([{"matched": None, "error": "no_landmarks_loaded"}], "is", None),
+        # Waits for the screen to arrive.
+        ([{"matched": "Home", "confidence": "exact"},
+          {"matched": "Error", "confidence": "exact"}], "is", True),
+    ])
+    async def test_a_screen_check(self, monkeypatch, answers, condition, held):
+        it = iter(answers)
+        last = answers[-1]
+
+        async def identify(request, body):
+            return dict(next(it, last))
+        monkeypatch.setattr(landmarks_api, "identify_screen", identify)
+        monkeypatch.setattr(checks_api, "POLL_S", 0.01)
+        out = await checks_api.read(SimpleNamespace(), _controller(), UDID,
+                                    _check("screen", condition),
+                                    0.05 if len(answers) > 1 else 0, datetime.now(UTC))
+        assert out["held"] is held
+
+
+# -- add_check ---------------------------------------------------------------------
+
+
+def _rec(tmp_path, *, state="recording", kinds=None, principal="owner", rid="rec_aaaaaaaaaaaa"):
+    return SimpleNamespace(
+        id=rid, udid=UDID, state=state, dir=tmp_path, warnings=[], principal=principal,
+        started_at=datetime(2026, 12, 2, 10, 0, tzinfo=UTC),
+        filters=SimpleNamespace(kinds=kinds or recording_mod.KINDS))
+
+
+def _manager(*recs):
+    manager = recording_mod.RecordingManager.__new__(recording_mod.RecordingManager)
+    manager._recordings = {r.id: r for r in recs}
+    return manager
+
+
+@pytest.fixture
+def entries(monkeypatch):
+    """The action entries written, by name, with their step."""
+    out = []
+
+    def write(logger, name, **kw):
+        out.append((name, kw.get("outcome"), kw.get("step")))
+    monkeypatch.setattr(actions_api.logging_ext, "action", write)
+    return out
+
+
+async def _add(manager, controller, rid="rec_aaaaaaaaaaaa", **body):
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        recordings=manager, device_controller=controller, landmark_registry=None)))
+    return await recordings_api.add_check(request, rid, AddCheckRequest(**body))
+
+
+class TestAddCheck:
+    async def test_a_check_that_shows_the_bug_is_written_into_the_recording(
+            self, tmp_path, calls, entries):
+        rec = _rec(tmp_path)
+        other = _rec(tmp_path, rid="rec_bbbbbbbbbbbb")
+        out = await _add(_manager(rec, other), _controller(), check="element",
+                         condition="visible", label="Couldn't save", timeout=2)
+
+        assert out["reading"]["says"] == "bug"
+        assert out["step"] == {"kind": "check", "v": steps_mod.STEP_VERSION,
+                               "check": "element", "condition": "visible",
+                               "select": {"label": "Couldn't save"}, "means": "bug",
+                               "timeout": 2}
+        assert out["recordings"] == [rec.id, other.id]
+        assert entries[-1] == ("add_check", "ok", out["step"])
+
+    async def test_one_that_reads_fixed_now_is_refused_and_writes_no_step(
+            self, tmp_path, calls, entries, monkeypatch):
+        from server.api import device_ui
+        monkeypatch.setattr(device_ui, "wait_for_element", calls.fake(
+            "wait_for_element", {"matched": False}))
+        with pytest.raises(HTTPException) as e:
+            await _add(_manager(_rec(tmp_path)), _controller(), check="element",
+                       condition="visible", label="Typo")
+        assert e.value.status_code == 409
+        assert "could never say bug" in e.value.detail["reason"]
+        assert entries[-1][0] == "add_check" and entries[-1][2] is None
+
+    async def test_record_anyway_writes_it_as_it_is(self, tmp_path, calls, entries,
+                                                    monkeypatch):
+        from server.api import device_ui
+        monkeypatch.setattr(device_ui, "wait_for_element", calls.fake(
+            "wait_for_element", {"matched": False}))
+        out = await _add(_manager(_rec(tmp_path)), _controller(), check="element",
+                         condition="visible", label="Later", record_anyway=True)
+        assert out["reading"]["says"] == "fixed"
+        assert entries[-1][2] == out["step"]
+
+    async def test_a_flow_check_looks_from_the_recordings_start(
+            self, tmp_path, calls, entries, monkeypatch):
+        seen = []
+
+        async def wait(request, body):
+            seen.append(body)
+            return {"matched": True}
+        monkeypatch.setattr(trace_api, "_proxy_is_running", lambda request: True)
+        monkeypatch.setattr(proxy_api, "wait_for_flow", wait)
+        rec = _rec(tmp_path)
+        await _add(_manager(rec), _controller(), check="flow", condition="seen",
+                   flow={"path_contains": "/save"})
+        assert seen[0].since == rec.started_at
+
+    @pytest.mark.parametrize("body, code, says", [
+        ({"check": "element", "condition": "visible"}, 400, "select"),
+        ({"check": "app", "condition": "crashed", "bundle_id": "x"}, 400, "condition"),
+        ({"check": "flow", "condition": "seen",
+          "flow": {"path_contains": "/cb?token=abcdefgh123"}}, 400, "secret"),
+        ({"check": "element", "condition": "value_equals", "label": "x",
+          "value": "https://x.example/?access_token=abc"}, 400, "secret"),
+        ({"check": "screen", "condition": "is", "screen_name": "Error"}, 409,
+         "knowledge base"),
+    ])
+    async def test_refused_before_it_is_read(self, tmp_path, calls, entries, body, code,
+                                             says):
+        with pytest.raises(HTTPException) as e:
+            await _add(_manager(_rec(tmp_path)), _controller(), **body)
+        assert e.value.status_code == code
+        assert says in json.dumps(e.value.detail)
+        assert calls == []
+        assert "abc" not in json.dumps(e.value.detail)
+
+    @pytest.mark.parametrize("rec_kw, code", [
+        ({"state": "stopped"}, 409),
+        ({"kinds": frozenset({"flows"})}, 409),
+        ({"principal": "client:someone-else"}, 404),
+    ])
+    async def test_only_a_running_recording_of_actions_the_caller_owns(
+            self, tmp_path, calls, entries, rec_kw, code):
+        token = principal_mod.set_principal(principal_mod.client("me"))
+        try:
+            rec = _rec(tmp_path, **{"principal": "client:me", **rec_kw})
+            with pytest.raises(HTTPException) as e:
+                await _add(_manager(rec), _controller(), check="element",
+                           condition="visible", label="x")
+        finally:
+            principal_mod.reset_principal(token)
+        assert e.value.status_code == code
+        assert calls == []
+
+
+# -- the path carries it -------------------------------------------------------------
+
+
+class TestInThePath:
+    def test_a_written_check_is_a_step_of_the_exported_path(self, tmp_path):
+        def line(action, at, step=None, category="device.action"):
+            data = {"id": action, "timestamp": f"2026-12-02T10:00:{at}+00:00",
+                    "message": action, "source": "server", "action": action,
+                    "outcome": "ok", "udid": UDID, "category": category}
+            if step:
+                data["step"] = step
+            return recording_mod._line("action", data)
+
+        check = steps_mod.step("check", check="element", condition="visible",
+                               select={"label": "Couldn't save"}, means="bug", timeout=5)
+        (tmp_path / recording_mod.EVENTS).write_text("\n".join([
+            recording_mod._line("started", recording_id="rec_x", udid=UDID),
+            line("tap", "01", steps_mod.step("tap", x=1, y=2)),
+            line("wait_for_element", "02", category="device.read"),
+            line("add_check", "03", check, category="recording"),
+            recording_mod._line("stopped")]) + "\n")
+
+        path = path_mod.export(tmp_path)
+        assert [s["kind"] for s in path["steps"]] == ["tap", "check"]
+        assert path["complete"] is True
+        assert replay_mod.check(path, {}, allow_gaps=False)[1]["check"] == "element"
+
+
+# -- whether the app is running, on each kind of device ------------------------------
+
+
+class TestAppRunning:
+    @pytest.mark.parametrize("stdout, pid", [
+        ("", None), ("\n", None), ("1234\n", 1234), ("1234 5678\n", 1234)])
+    async def test_android_reads_pidof(self, stdout, pid):
+        from server.device.android.adb import AdbBackend
+
+        adb = AdbBackend()
+        adb._run_adb_for_device = AsyncMock(return_value=(stdout, ""))
+        assert await adb.running_pid("emulator-5554", "com.x") == pid
+        assert "pidof com.x || true" in adb._run_adb_for_device.await_args.args
+
+    async def test_android_saying_anything_else_is_not_read_as_stopped(self):
+        from server.device.android.adb import AdbBackend
+        from server.device.controller import DeviceError
+
+        adb = AdbBackend()
+        adb._run_adb_for_device = AsyncMock(return_value=("/system/bin/sh: denied", ""))
+        with pytest.raises(DeviceError):
+            await adb.running_pid("emulator-5554", "com.x")
+
+    @pytest.mark.parametrize("kind, running", [("android", True), ("device", True),
+                                               ("simulator", False)])
+    async def test_each_kind_asks_its_own_backend(self, kind, running):
+        from server.device.controller import DeviceController
+
+        apps = SimpleNamespace(app_url=AsyncMock(return_value="/var/x.app"),
+                               running_pids=AsyncMock(return_value=[7] if running else []))
+        fake = SimpleNamespace(
+            _is_android=lambda u: kind == "android", _is_physical=lambda u: kind == "device",
+            adb=SimpleNamespace(running_pid=AsyncMock(return_value=7)),
+            _apps=AsyncMock(return_value=apps),
+            simctl=SimpleNamespace(running_pid=AsyncMock(return_value=None)))
+        assert await DeviceController.app_running(fake, "U", "com.x") is running
+
+    async def test_a_phone_app_not_installed_is_not_running(self):
+        from server.device.controller import DeviceController
+
+        apps = SimpleNamespace(app_url=AsyncMock(return_value=None), running_pids=AsyncMock())
+        fake = SimpleNamespace(_is_android=lambda u: False, _is_physical=lambda u: True,
+                               _apps=AsyncMock(return_value=apps))
+        assert await DeviceController.app_running(fake, "U", "com.x") is False
+        apps.running_pids.assert_not_awaited()

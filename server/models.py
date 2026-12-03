@@ -1114,6 +1114,13 @@ class PathReplayResult(BaseModel):
     replay_id: str
     udid: str
     outcome: Literal["passed", "diverged"]
+    verdict: Literal["bug", "fixed", "inconclusive"] | None = Field(None, description=(
+        "From the path's bug checks: bug when one held, fixed when every one "
+        "was read and none held, inconclusive when the replay stopped before "
+        "one or one could not tell. Null for a path with no bug check"))
+    checks: list[dict[str, Any]] = Field(default_factory=list, description=(
+        "One per check read: n, check, condition, means, held (null: could "
+        "not tell), says, and what was seen"))
     steps_total: int
     steps_run: int = Field(description="Steps that ran as recorded")
     results: list[dict[str, Any]] = Field(description=(
@@ -1161,6 +1168,55 @@ class RecordingPath(BaseModel):
         "True only with no gaps or missing values, on a recording that "
         "stopped cleanly"))
     incomplete_because: list[str] = Field(description="Why complete is false")
+
+
+class AddCheckRequest(BaseModel):
+    """Body for POST /api/v1/recordings/{id}/check (#813, phase 3): a check
+    written into the recording now, as a step its path will carry."""
+
+    check: Literal["element", "screen", "app", "flow"] = Field(description=(
+        "element: an element's condition; screen: which screen this is, by the "
+        "knowledge base; app: whether the app is running; flow: whether a "
+        "matching request went out"))
+    condition: str = Field(description=(
+        "element: exists, not_exists, visible, enabled, disabled, value_equals, "
+        "value_contains; screen: is, is_not; app: running, not_running; flow: "
+        "seen, not_seen"))
+    label: str | None = None
+    label_contains: str | None = None
+    label_prefix: str | None = None
+    identifier: str | None = None
+    element_type: str | None = None
+    value: str | None = Field(None, description="For value_equals and value_contains")
+    screen_name: str | None = Field(None, description="For a screen check")
+    app: str | None = Field(None, description=(
+        "For a screen check: the knowledge base to identify against"))
+    bundle_id: str | None = Field(None, description="For an app check")
+    flow: dict[str, Any] | None = Field(None, description=(
+        "For a flow check: any of host, path_contains, method, status_min, "
+        "status_max, has_error"))
+    means: Literal["bug", "reached"] = Field("bug", description=(
+        "bug: the condition holding is the bug showing, so a replay says bug "
+        "while it holds and fixed once it does not. reached: a checkpoint; a "
+        "replay that finds it not holding stops there as diverged"))
+    timeout: float = Field(5.0, ge=0, le=60, allow_inf_nan=False, description=(
+        "How long the check waits for its condition, now and in a replay"))
+    record_anyway: bool = Field(False, description=(
+        "Write the check even though it does not read as the bug (or the "
+        "checkpoint) now. Without it such a check is refused: a check that "
+        "cannot show the bug on the screen it was written for can only ever "
+        "say fixed"))
+
+
+class AddCheckResult(BaseModel):
+    """A check written into a recording, and how it read when written."""
+
+    recording_id: str
+    step: dict[str, Any] = Field(description="The check step, as the path will carry it")
+    reading: dict[str, Any] = Field(description=(
+        "How it read now: held (null: could not tell), says, and what was seen"))
+    recordings: list[str] = Field(description=(
+        "Every recording taking this device's actions now: each carries the check"))
 
 
 class RecordingKeyframeRequest(BaseModel):

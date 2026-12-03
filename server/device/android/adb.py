@@ -1014,6 +1014,24 @@ class AdbBackend:
             return False
         raise DeviceError(f"pm path {package} answered {out[:200]!r}", tool="adb")
 
+    async def running_pid(self, serial: str, package: str) -> int | None:
+        """The pid of the app's main process, or None when it is not running.
+
+        `pidof` prints the pids and nothing, exiting 1, for a name with no
+        process; the `|| true` keeps that from reading as adb failing.
+        Anything else it prints means it could not say, and raises.
+        """
+        stdout, _ = await self._run_adb_for_device(
+            serial, "shell", f"pidof {shlex.quote(package)} || true",
+        )
+        out = stdout.split()
+        if not out:
+            return None
+        if not out[0].isdigit():
+            raise DeviceError(f"pidof {package} answered {stdout.strip()[:200]!r}",
+                              tool="adb")
+        return int(out[0])
+
     async def uninstall_app(self, serial: str, package: str) -> None:
         """Uninstall an app."""
         await self._run_adb_for_device(serial, "uninstall", package)

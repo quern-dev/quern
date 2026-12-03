@@ -26,6 +26,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
+from server.recording import checks as checks_mod
 from server.recording.path import PATH_FORMAT, PATH_VERSION
 
 #: The step kinds a replay can run. A path with another kind is refused: a
@@ -33,6 +34,8 @@ from server.recording.path import PATH_FORMAT, PATH_VERSION
 RUNNABLE = frozenset({
     "tap", "swipe", "tap_element", "scroll_to_element", "type_text", "clear_text",
     "press_button", "launch_app", "terminate_app", "open_url",
+    # Looks rather than acts: what makes a replay say bug or fixed (phase 3).
+    "check",
 })
 
 _NUM = (int, float)
@@ -51,6 +54,7 @@ _REQUIRED: dict[str, dict[str, tuple[type, ...]]] = {
     "launch_app": {"bundle_id": (str,)},
     "terminate_app": {"bundle_id": (str,)},
     "open_url": {"url": (str,)},
+    "check": {"check": (str,), "condition": (str,)},
 }
 
 #: Fields a kind may carry, and their types when present.
@@ -171,6 +175,13 @@ def _malformed(step: dict) -> list[dict]:
 
     def bad(name: str, problem: str) -> None:
         out.append({"step": n, "kind": kind, "field": name, "problem": problem})
+
+    if kind == "check":
+        # Its own fields: `select` here may not hold a value, `flow` is a
+        # match, and nothing about it is a coordinate (`server/recording/checks.py`).
+        for name, problem in checks_mod.malformed(step):
+            bad(name, problem)
+        return out
 
     for name, types in _REQUIRED.get(kind, {}).items():
         v = step.get(name)

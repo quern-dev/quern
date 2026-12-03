@@ -238,6 +238,7 @@ ROUTES: dict[tuple[str, str], Rule] = {
                                          owner_fields=frozenset({"output_dir"})),
     ("POST", "/api/v1/recordings/{recording_id}/stop"): _PATH_ID,
     ("POST", "/api/v1/recordings/{recording_id}/keyframe"): _PATH_ID,
+    ("POST", "/api/v1/recordings/{recording_id}/check"): _PATH_ID,
     # A profile launches and terminates the app it records (#245).
     ("POST", "/api/v1/profiles"): _RESOLVED,
     ("POST", "/api/v1/profiles/{profile_id}/stop"): _PATH_ID,

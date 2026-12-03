@@ -6,6 +6,11 @@ check those make (the settle wait, the obstruction hit-test, the push tree and
 HID on a phone with no WDA) and writes the same action entries. A recording
 running during a replay records its steps like any others.
 
+A `check` step looks instead of acting (phase 3, `server/recording/checks.py`):
+each reads whether its condition holds, and the replay's `verdict` says `bug`,
+`fixed` or `inconclusive` from them. A checkpoint (`means: reached`) that does
+not hold stops the replay as diverged.
+
 The replay stops at the first step that does not do what the recording saw,
 and says why with what was in front at that moment: the screen (and which
 screen, with a knowledge base loaded), the app in front, what is now where the
@@ -20,6 +25,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +34,7 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 
 from server import visibility
+from server.api import checks as checks_api
 from server.api.actions import action
 from server.api.device import _capture_screen_context, _get_controller, _handle_device_error
 from server.device.controller import DeviceError
@@ -46,6 +53,7 @@ from server.models import (
     TypeTextRequest,
     WaitForElementRequest,
 )
+from server.recording import checks as checks_mod
 from server.recording import path as path_mod
 from server.recording import recorder as recording_mod
 from server.recording import replay as replay_mod
@@ -347,9 +355,13 @@ async def _run(request: Request, controller: Any, udid: str, path: dict,
                steps: list[dict], values: dict[str, str], body: PathReplayRequest,
                replay_id: str) -> tuple[dict, bytes | None, str]:
     results: list[dict] = []
+    checks: list[dict] = []
     gaps_passed: list[dict] = []
     passed: set[int] = set()
     bundle_id: str | None = None
+    # Where a flow check starts looking: a request the recording saw is one
+    # this replay must make again, not one left in the store from before.
+    began = datetime.now(UTC)
     for step in steps:
         if body.allow_gaps:
             gaps_passed += [{**g, "before_step": step.get("n")}
@@ -357,6 +369,21 @@ async def _run(request: Request, controller: Any, udid: str, path: dict,
         started = time.monotonic()
         row: dict[str, Any] = {"n": step.get("n"), "kind": step["kind"]}
         try:
+            if step["kind"] == "check":
+                reading = await checks_api.read(
+                    request, controller, udid, step,
+                    float(step.get("timeout", body.wait_s)), began)
+                looked = checks_api.row(step, reading)
+                checks.append(looked)
+                if looked["means"] == "reached" and looked["says"] != "reached":
+                    raise _Diverged(
+                        "the checkpoint could not be read" if looked["says"] == "unknown"
+                        else "the checkpoint did not hold: the replay is not where "
+                             "the recording was", check=looked)
+                row.update({"status": looked["says"],
+                            "duration_ms": int((time.monotonic() - started) * 1000)})
+                results.append(row)
+                continue
             out, said = await _drive(request, controller, udid, step, values, body.wait_s)
         except _Diverged as d:
             reason, extra = d.reason, d.extra
@@ -392,19 +419,23 @@ async def _run(request: Request, controller: Any, udid: str, path: dict,
         results.append(row)
         report, shot, media = await _divergence(request, controller, udid, step,
                                                 reason, extra, bundle_id)
-        return _result(replay_id, udid, steps, results, gaps_passed, report,
+        return _result(replay_id, udid, steps, results, checks, gaps_passed, report,
                        shot is not None), shot, media
     if body.allow_gaps:
         gaps_passed += [{**g, "before_step": None}
                         for g in replay_mod.gaps_after(path, passed)]
-    return _result(replay_id, udid, steps, results, gaps_passed, None, False), None, "image/png"
+    return _result(replay_id, udid, steps, results, checks, gaps_passed, None,
+                   False), None, "image/png"
 
 
 def _result(replay_id: str, udid: str, steps: list[dict], results: list[dict],
-            gaps_passed: list[dict], divergence: dict | None, shot: bool) -> dict:
+            checks: list[dict], gaps_passed: list[dict], divergence: dict | None,
+            shot: bool) -> dict:
     return {
         "replay_id": replay_id, "udid": udid,
         "outcome": "diverged" if divergence else "passed",
+        "verdict": checks_mod.verdict(steps, checks),
+        "checks": checks,
         "steps_total": len(steps),
         "steps_run": sum(1 for r in results if r["status"] != "diverged"),
         "results": results, "gaps_passed": gaps_passed, "divergence": divergence,
@@ -422,6 +453,12 @@ async def replay_path(request: Request, body: PathReplayRequest) -> dict:
         try:
             path, values = await _load(request, body)
             steps = replay_mod.check(path, values, allow_gaps=body.allow_gaps)
+            unreadable = await checks_api.preflight(request, steps)
+            if unreadable:
+                raise replay_mod.ReplayRefused({
+                    "reason": "the path has checks this server cannot read now, so the "
+                              "replay could only say inconclusive",
+                    "checks": unreadable})
         except replay_mod.ReplayRefused as e:
             raise HTTPException(status_code=400, detail=e.detail) from None
         try:
@@ -435,7 +472,8 @@ async def replay_path(request: Request, body: PathReplayRequest) -> dict:
             what="replay_path")
         act.detail = (f"{replay_id}: {result['steps_run']} of {len(steps)} steps"
                       + (f", diverged at step {result['divergence']['n']}"
-                         if result["divergence"] else ""))
+                         if result["divergence"] else "")
+                      + (f", verdict {result['verdict']}" if result["verdict"] else ""))
         _store(request).put(replay_id, replay_mod.Kept(
             result=result, principal=visibility.current_caller().principal,
             screenshot=shot, media_type=media))

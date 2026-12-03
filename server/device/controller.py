@@ -2494,6 +2494,21 @@ class DeviceController(DeviceControllerUI):
                     "opened_in_app_error": f"could not read the app in front: {error}"}
         return {"opened_in_app": False, **seen}
 
+    async def app_running(self, udid: str, bundle_id: str) -> bool:
+        """Whether the app has a process on the device: a simulator's by
+        simctl, a phone's by its executable's pids, an Android device's by
+        pidof; an app not installed is not running. Raises DeviceError when
+        the device cannot be asked."""
+        if self._is_android(udid):
+            return await self.adb.running_pid(udid, bundle_id) is not None
+        if self._is_physical(udid):
+            apps = await self._apps()
+            url = await apps.app_url(udid, bundle_id)
+            if not url:
+                return False
+            return bool(await apps.running_pids(udid, url))
+        return await self.simctl.running_pid(udid, bundle_id) is not None
+
     async def _foreground_app(
         self, udid: str, kind: str, expected: str | None = None,
     ) -> tuple[str | None, str | None]:
