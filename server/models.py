@@ -2399,6 +2399,10 @@ class StartProfileRequest(BaseModel):
     #: iOS only (#616): environment variables for the launched app
     #: (`xctrace record --env`), such as a feature flag.
     env: dict[str, str] | None = Field(default=None, max_length=PROFILE_ENV_MAX)
+    #: iOS only (#616): the app's dSYM (a .dSYM, its DWARF file, or a folder
+    #: of dSYMs), to name a stripped build's frames in the summary. Owner key
+    #: only: it is a path on the server's Mac.
+    dsym_path: str | None = Field(default=None, min_length=1, max_length=4096)
 
     @field_validator("env")
     @classmethod
@@ -2456,6 +2460,9 @@ class QueryProfileRequest(BaseModel):
     max_depth: int | None = Field(default=None, ge=1)
     min_weight_percent: float | None = Field(default=None, gt=0, le=100)
     max_chars: int = Field(default=20_000, ge=500, le=200_000)
+    #: A stripped build's dSYM, to name its frames in a show or leak_stacks
+    #: answer (#616). Owner key only: it is a path on the server's Mac.
+    dsym_path: str | None = Field(default=None, min_length=1, max_length=4096)
 
     @model_validator(mode="after")
     def _one_question(self) -> QueryProfileRequest:
@@ -2478,7 +2485,7 @@ class QueryProfileRequest(BaseModel):
                      if getattr(self, n) is not None]
             given += [n for n in ("functions", "filters", "minimum_values") if getattr(self, n)]
             if given:
-                raise ValueError(f'what="leak_stacks" takes only max_chars, not '
+                raise ValueError(f'what="leak_stacks" takes only max_chars and dsym_path, not '
                                  f'{", ".join(given)}')
         calltree_only = [n for n in ("max_depth", "min_weight_percent") if getattr(self, n)]
         if calltree_only and not self.calltree:
@@ -2487,6 +2494,9 @@ class QueryProfileRequest(BaseModel):
             raise ValueError("functions apply to a call tree: give calltree")
         if self.title and not self.focus:
             raise ValueError("title picks a focus action: give focus too")
+        if self.dsym_path and self.what not in ("show", "leak_stacks"):
+            raise ValueError('dsym_path names frames in a show or leak_stacks answer, not '
+                             f'in what="{self.what}"')
         # Each value goes to xctrace as an argument of its own option, so a
         # value that looks like an option is refused rather than handed over.
         for name in ("type", "track", "calltree", "summary", "list_", "sort", "focus", "title"):

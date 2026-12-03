@@ -16,6 +16,11 @@ instead of "which element is this".
 
 from __future__ import annotations
 
+import asyncio
+import time
+
+import pytest
+
 from server.device.web.web_content import (
     Anchor,
     _texts_correspond,
@@ -723,3 +728,121 @@ def test_the_page_script_redacts_a_password_before_it_leaves_the_page():
     assert "(secret ? '' : n.value)" in source
     assert "if (secret && n.value) text = text.split(n.value).join('');" in source
     assert "secret ? ('\u2022'.repeat(" in source
+
+
+# ------------------------------------------------- choosing the app (#817)
+
+SAFARI = {"application_id": "PID:10", "bundle_id": "com.apple.mobilesafari", "name": "Safari"}
+SERVICES = [
+    {"application_id": "PID:11", "bundle_id": "com.apple.amsengagementd", "name": "amsengagementd"},
+    {"application_id": "PID:12", "bundle_id": "com.apple.fitcored", "name": "fitcored"},
+]
+OTHER = {"application_id": "PID:13", "bundle_id": "com.example.other", "name": "Other"}
+
+
+class AppsInspector:
+    """Pages listed per app, as the real Inspector lists them; `shown` names
+    the pages that say they are on screen, or None for an inspector that
+    cannot ask (a phone's)."""
+
+    def __init__(self, apps, listings, contents, shown=None):
+        self.apps, self.listings, self.contents = apps, listings, contents
+        if shown is not None:
+            self.shown = shown
+            self.on_screen = self._on_screen
+
+    async def connected_applications(self):
+        return self.apps
+
+    async def pages(self, application_id):
+        return self.listings.get(application_id, [])
+
+    async def page_contents(self, application_id, page_id):
+        return self.contents.get((application_id, page_id))
+
+    async def _on_screen(self, application_id, page_id):
+        return (application_id, page_id) in self.shown
+
+
+def _example_page(app_id):
+    return {(app_id, 1): page([dom("Example Domain", 24, 100, 300, 40)])}
+
+
+async def _collect(inspector):
+    screen = FakeScreen([native_el("Heading", "Example Domain", 24, 226, 300, 40)])
+    return await collect_web_content(
+        "SIM", None, screen.describe_point, inspector,
+        [native_el("Application", "Safari", 0, 0, 402, 874)])
+
+
+async def test_background_services_beside_the_app_are_not_a_choice():
+    """Measured on iOS 27.2: Safari is listed with two services that have no
+    pages, and every call without a bundle_id was refused as ambiguous."""
+    inspector = AppsInspector(
+        [SAFARI, *SERVICES],
+        {"PID:10": [{"page_id": 1, "title": "Example Domain", "url": "https://example.com/"}]},
+        _example_page("PID:10"))
+    result = await _collect(inspector)
+    assert result["bundle_id"] == "com.apple.mobilesafari"
+    assert result["anchored"] is True
+    assert [p["page_id"] for p in result["pages"]] == [1]
+
+
+async def test_no_app_with_a_page_says_so_and_names_them():
+    result = await _collect(AppsInspector([SAFARI, *SERVICES], {}, {}))
+    assert result["elements"] == []
+    assert "no connected app lists an inspectable page" in result["reason"]
+    assert "com.apple.mobilesafari" in result["reason"]
+
+
+async def test_of_two_apps_with_pages_the_one_on_screen_is_read():
+    inspector = AppsInspector(
+        [OTHER, SAFARI, *SERVICES],
+        {"PID:13": [{"page_id": 1, "title": "Hidden", "url": "https://h/"}],
+         "PID:10": [{"page_id": 1, "title": "Example Domain", "url": "https://example.com/"}]},
+        _example_page("PID:10"), shown={("PID:10", 1)})
+    result = await _collect(inspector)
+    assert result["bundle_id"] == "com.apple.mobilesafari"
+    assert result["anchored"] is True
+
+
+@pytest.mark.parametrize("shown", [None, {("PID:13", 1), ("PID:10", 1)}, set()],
+                         ids=["cannot-ask", "both-on-screen", "neither-on-screen"])
+async def test_two_apps_with_pages_and_no_way_to_tell_is_refused(shown):
+    inspector = AppsInspector(
+        [OTHER, SAFARI, *SERVICES],
+        {"PID:13": [{"page_id": 1, "title": "Hidden", "url": "https://h/"}],
+         "PID:10": [{"page_id": 1, "title": "Example Domain", "url": "https://example.com/"}]},
+        _example_page("PID:10"), shown=shown)
+    result = await _collect(inspector)
+    assert result["elements"] == []
+    assert "pass bundle_id" in result["reason"]
+    assert "com.example.other" in result["reason"] and "com.apple.mobilesafari" in result["reason"]
+    assert "amsengagementd" not in result["reason"]
+
+
+async def test_choosing_among_apps_spends_one_budget_not_one_per_page(monkeypatch):
+    """Each page that does not answer could cost VISIBLE_S, under the
+    Inspector lock; twenty of them were forty seconds (CodeRabbit on #846).
+    Out of time, the caller is told to choose."""
+    from server.device.web import web_content
+    monkeypatch.setattr(web_content, "CHOOSE_S", 0.2)
+    asked = []
+
+    async def hangs(application_id, page_id):
+        asked.append((application_id, page_id))
+        await asyncio.sleep(10)
+        return False
+
+    inspector = AppsInspector(
+        [OTHER, SAFARI, *SERVICES],
+        {"PID:13": [{"page_id": n, "title": "Hidden", "url": "https://h/"} for n in range(20)],
+         "PID:10": [{"page_id": 1, "title": "Example Domain", "url": "https://example.com/"}]},
+        _example_page("PID:10"), shown=set())
+    inspector.on_screen = hangs
+    started = time.monotonic()
+    result = await _collect(inspector)
+    assert time.monotonic() - started < 2
+    assert len(asked) == 1
+    assert result["elements"] == []
+    assert "pass bundle_id" in result["reason"]

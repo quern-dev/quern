@@ -22,6 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
+from server.profiling.symbols import APP_CONTAINER, AppImage
+from server.sources.symbolicate import normalise_uuid
+
 #: The xctrace output that means the recording has begun, and any of these
 #: before it means it never will. Measured on Xcode 27.2.
 STARTED_MARKER = "Ctrl-C to stop the recording"
@@ -47,12 +50,6 @@ APP_EXITED_MARKER = "Target app exited"
 SAVING_MARKERS = ("Reached specified time limit", "Stopping recording", APP_EXITED_MARKER,
                   "Saving output file")
 SAVED_MARKER = "Output file saved as"
-
-#: How a launch path tells an app's own code from the system's: an app's
-#: binary sits in its container on both platforms -- `.../data/Containers/...`
-#: on a simulator, `/private/var/containers/...` on a device -- so the match
-#: ignores case.
-APP_CONTAINER = "/containers/bundle/application/"
 
 
 @dataclass(frozen=True)
@@ -1005,6 +1002,9 @@ class AllocationBacktraces:
         self._binaries: dict[str, str] = {}
         self.rows = 0
         self.saw_node = False
+        #: The app's binary as this recording loaded it, to name a stripped
+        #: build's frames (#616 item 4).
+        self.app_image = None
         #: address -> frames, innermost first: (function, binary name)
         self.stacks: dict[str, list[tuple[str, str | None]]] = {}
 
@@ -1022,6 +1022,13 @@ class AllocationBacktraces:
             if tag == "binary":
                 if el.get("id") is not None:
                     self._binaries[el.get("id")] = el.get("name") or "?"
+                    if self.app_image is None and APP_CONTAINER in (el.get("path") or "").lower():
+                        try:
+                            self.app_image = AppImage(
+                                el.get("name") or "?", normalise_uuid(el.get("UUID") or ""),
+                                int(el.get("load-addr") or "", 16))
+                        except ValueError:
+                            pass
             elif tag == "frame":
                 if el.get("id") is not None:
                     binary = el.find("binary")

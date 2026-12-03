@@ -3,7 +3,7 @@ ID     Significance / Type / Process / Description                              
 104:1  └─ High                                                                                                                                                                                                                                                                                        2
 104:2     └─ Failed System Calls                                                                                                                                                                                                                                                                      2
 104:3        └─ QuernProbeHosted (92204)                                                                                                                                                                                                                                                              2
-104:4           └─ QuernProbeHosted (92204) failed performing unlink on ( /Volumes/Home/jham/Library/Developer/CoreSimulator/Devices/1CB18C74-4745-4A15-A687-C3B324A9373C/data/Containers/Data/Application/AEBAF5C3-C333-4218-9AF0-FA2D2BAF7820/tmp/probe-files ) with: Operation not permitted.      2
+104:4           └─ QuernProbeHosted (92204) failed performing unlink on ( /Users/dev/Library/Developer/CoreSimulator/Devices/1CB18C74-4745-4A15-A687-C3B324A9373C/data/Containers/Data/Application/AEBAF5C3-C333-4218-9AF0-FA2D2BAF7820/tmp/probe-files ) with: Operation not permitted.      2
 
 This detail has 1 focus destination; follow it with --focus <ID> --title <label>:
   [list] Suggestions (schema: DetectedFsAntipatterns)

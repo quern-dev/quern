@@ -45,8 +45,10 @@ from typing import Unpack
 from server import config as config_mod
 from server.device.ios._xcode import needs_xcode, xcode_available
 from server.profiling import android as ad
+from server.profiling import symbols
 from server.profiling import xctrace as xt
 from server.profiling.trace_processor import TraceProcessor
+from server.sources.symbolicate import Runner, SymbolFinder
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +110,18 @@ STATE_FILE = "profiles.json"
 ID = re.compile(r"^prof_[0-9a-f]{12}$")
 
 
+@dataclass
+class _Naming:
+    """One summary's naming of a stripped build's frames: the dSYM it was
+    given, the namer once the app's image is known, and every bare address
+    seen, named or not."""
+
+    dsym_path: str | None
+    namer: symbols.Namer | None = None
+    bare: set[int] = field(default_factory=set)
+    error: str = ""
+
+
 class ProfileError(Exception):
     """A request about a profile that cannot be carried out; `status` is the
     HTTP status it should answer with."""
@@ -115,6 +129,12 @@ class ProfileError(Exception):
     def __init__(self, message: str, status: int = 400) -> None:
         super().__init__(message)
         self.status = status
+
+
+def _bare_app_frames(result: dict) -> bool:
+    """Whether kept leak stacks have an app frame xctrace left unnamed."""
+    return any(f["binary"] == result.get("app_binary") and symbols.is_bare(f["function"])
+               for t in result.get("types", ()) for s in t["stacks"] for f in s["frames"])
 
 
 def _now() -> str:
@@ -186,6 +206,8 @@ class Profile:
     env_names: list[str] | None = None
     #: The values, for the launch only: never written to the record.
     env: dict[str, str] | None = field(default=None, repr=False)
+    #: Where the app's dSYM is, for a stripped build's frames (#616 item 4).
+    dsym_path: str | None = None
     proc: asyncio.subprocess.Process | None = field(default=None, repr=False)
     done: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     task: asyncio.Task | None = field(default=None, repr=False)
@@ -223,7 +245,7 @@ class Profile:
         return {k: getattr(self, k) for k in (
             "id", "udid", "device", "platform", "bundle_id", "preset", "time_limit_s",
             "started_at", "principal", "state", "pid", "ended_at", "stop_reason", "error",
-            "window_s", "env_names", "attached_pid")}
+            "window_s", "env_names", "attached_pid", "dsym_path")}
 
     def log_text(self) -> str:
         try:
@@ -352,6 +374,10 @@ class ProfileManager:
         #: of asking ("Waiting for device to boot", then a timeout).
         self.warm_up = warm_up
         self.settings = settings
+        #: Finds a stripped build's dSYM by UUID (#614's lookup), and runs
+        #: atos and mdfind: tests inject the runner.
+        self.symbol_finder: SymbolFinder | None = SymbolFinder()
+        self.symbol_run: Runner | None = None
         self._profiles: dict[str, Profile] = {}
         #: An Android profile's perfetto session, one per profile.
         self._devices: dict[str, ad.Device] = {}
@@ -381,6 +407,7 @@ class ProfileManager:
                     warm_up: Callable[[str], Awaitable[None]] | None = None,
                     attach: bool = False,
                     find_pid: Callable[[str, str], Awaitable[int | None]] | None = None,
+                    dsym_path: str | None = None,
                     ) -> tuple[Profile, dict]:
         """Start recording; returns the profile and what was done to make room."""
         presets = ad.PRESETS if platform == "android" else xt.PRESETS
@@ -459,6 +486,12 @@ class ProfileManager:
                 + (f"; up to {WINDOWED_TIME_LIMIT_MAX_S} with window_s, which keeps only "
                    "the end of the recording" if window_s is None
                    and time_limit_s <= WINDOWED_TIME_LIMIT_MAX_S else ""))
+        if dsym_path is not None:
+            if platform == "android":
+                raise ProfileError("dsym_path is iOS only: it names a stripped iOS build's "
+                                   "frames from its dSYM", 422)
+            if not await asyncio.to_thread(Path(dsym_path).expanduser().exists):
+                raise ProfileError(f"dsym_path {dsym_path} does not exist")
         if udid in self._active:
             raise ProfileError(
                 f"{udid} is already being profiled ({self._active[udid]}); stop that first", 409)
@@ -488,7 +521,8 @@ class ProfileManager:
                           platform=platform, bundle_id=bundle_id, preset=preset,
                           time_limit_s=time_limit_s, started_at=_now(), principal=principal,
                           window_s=window_s, env_names=sorted(env) if env else None,
-                          env=dict(env) if env else None, attached_pid=attached_pid)
+                          env=dict(env) if env else None, attached_pid=attached_pid,
+                          dsym_path=dsym_path)
         self._active[udid] = profile.id
         try:
             room = await self._make_room()
@@ -929,6 +963,7 @@ class ProfileManager:
         if profile.window_s is not None:
             summary["window"] = window_summary(profile.window_s, toc.get("duration_s"))
         process = (toc.get("process") or {}).get("name")
+        naming = _Naming(profile.dsym_path)
         readers = {
             "potential-hangs": ("hangs", xt.parse_hangs),
             "hitches": ("hitches", xt.parse_hitches),
@@ -958,7 +993,10 @@ class ProfileManager:
                     f"not recorded by the {toc.get('template') or preset.template} template")
                 continue
             try:
-                value = parse(await self._export(profile.trace, schema))
+                text = await self._export(profile.trace, schema)
+                if schema == "time-profile":
+                    text = await self._name_xml(naming, text)
+                value = parse(text)
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 -- one table never sinks the others
@@ -980,7 +1018,7 @@ class ProfileManager:
             summary[section] = value
         # triage needs both tables, and has something to say only about hangs.
         if summary.get("hangs") and {"potential-hangs", "time-profile"} <= set(toc["tables"]):
-            await self._triage(profile, summary, process)
+            await self._triage(profile, summary, process, naming)
         if summary.get("hangs") and len(summary["hangs"]) > LIST_LIMIT:
             # triage reads the longest, which can be anywhere in the trace:
             # keep those, then the earliest of the rest, in the trace's order.
@@ -991,7 +1029,54 @@ class ProfileManager:
                     break
                 kept.add(i)
             summary["hangs"] = [h for i, h in enumerate(hangs) if i in kept]
+        if naming.bare and naming.namer is not None:
+            summary["symbols"] = naming.namer.report(naming.bare)
+            if naming.error:
+                summary["symbols"]["note"] += f" Naming them failed part way: {naming.error}."
         return summary
+
+    def _namer(self, image: symbols.AppImage, dsym_path: str | None) -> symbols.Namer:
+        return symbols.Namer(image, self.symbol_finder, dsym_path, self.symbol_run)
+
+    async def _name_xml(self, naming: _Naming, text: str) -> str:
+        """An export with the app's bare frames named, when the app's binary
+        had no symbols and a dSYM is found; as it was otherwise."""
+        image, ids = symbols.app_image(text)
+        if image is None:
+            return text
+        # Known now, so a hang stack's bare frames are named even when none
+        # of the CPU samples' were (review); the dSYM is looked for only once
+        # there is something to name.
+        naming.namer = naming.namer or self._namer(image, naming.dsym_path)
+        bare = symbols.bare_in_xml(text, ids)
+        if not bare:
+            return text
+        naming.bare |= bare
+        try:
+            names = await naming.namer.names(bare)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 -- the frames stay bare, said in symbols
+            naming.error = _why(e)
+            return text
+        return symbols.name_xml(text, ids, names) if names else text
+
+    async def _name_strings(self, naming: _Naming, strings: list[str]) -> list[str]:
+        if naming.namer is None:
+            return strings
+        image = naming.namer.image
+        bare = set().union(*(symbols.bare_in_text(s, image) for s in strings))
+        if not bare:
+            return strings
+        naming.bare |= bare
+        try:
+            names = await naming.namer.names(bare)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 -- the frames stay bare, said in symbols
+            naming.error = _why(e)
+            return strings
+        return [symbols.name_text(s, image, names) for s in strings]
 
     async def _details(self, profile: Profile, reads: tuple[xt.DetailRead, ...],
                        summary: dict) -> None:
@@ -1048,7 +1133,8 @@ class ProfileManager:
                 "what keeps growing but is not leaked; churn is what was allocated and freed. "
                 "Bytes are the app's heap and anonymous VM.")
 
-    async def _triage(self, profile: Profile, summary: dict, process: str | None) -> None:
+    async def _triage(self, profile: Profile, summary: dict, process: str | None,
+                      naming: _Naming | None = None) -> None:
         """Apple's reading of each hang, onto the hangs already listed:
         `xctrace triage --style hangs` (Xcode 27.2) for its tier, the main
         thread's CPU and the system calls it made; then, for the longest
@@ -1122,7 +1208,7 @@ class ProfileManager:
                     "no CPU samples on the main thread over the hang: it was not running"
                     if calltree == "Profile" else "no system calls on the main thread over it")
             else:
-                hang["stack"] = stack
+                hang["stack"] = await self._name_strings(naming, stack) if naming else stack
                 hang["stack_from"] = "system calls" if blocked else "CPU samples"
         summary["hangs_triaged"] = matched
         if not matched:
@@ -1199,6 +1285,7 @@ class ProfileManager:
     async def query(self, profile: Profile, *, what: str, max_chars: int,
                     track_type: str | None = None, max_depth: int | None = None,
                     min_weight_percent: float | None = None,
+                    dsym_path: str | None = None,
                     **show: Unpack[xt.ShowArgs]) -> dict:
         """Ask xctrace about a finished iOS profile's own trace (#616): its
         table of contents, the tracks of one dynamic type, or one detail.
@@ -1216,7 +1303,7 @@ class ProfileManager:
         if not profile.trace.is_dir() or profile.trace.is_symlink():
             raise ProfileError(f"{profile.id} has no trace bundle to query", 404)
         if what == "leak_stacks":
-            return await self._query_leak_stacks(profile, max_chars)
+            return await self._query_leak_stacks(profile, max_chars, dsym_path)
         if what == "toc":
             cmd = xt.toc_command(self.xctrace, profile.trace)
         elif what == "tracks":
@@ -1239,9 +1326,18 @@ class ProfileManager:
             out, dropped, ignored = await asyncio.to_thread(
                 xt.cut_calltree, out, max_depth=max_depth,
                 min_weight_percent=min_weight_percent)
+        # Held while naming: an older summary's fallback reads the trace again,
+        # and a profile with no readers may be removed to make room (review).
+        profile.readers += 1
+        try:
+            out, named = await self._name_answer(profile, out, dsym_path)
+        finally:
+            profile.readers -= 1
         text, truncated = xt.cap(out, max_chars)
         answer = {"profile_id": profile.id, "what": what, "output": text,
                   "chars": len(text), "total_chars": len(out), "truncated": truncated}
+        if named is not None:
+            answer["symbols"] = named
         notes = []
         if dropped:
             # Rows dropped by a cut are not a truncation: total_chars counts
@@ -1263,7 +1359,63 @@ class ProfileManager:
             answer["note"] = " ".join(notes)
         return answer
 
-    async def _query_leak_stacks(self, profile: Profile, max_chars: int) -> dict:
+    async def _name_answer(self, profile: Profile, out: str,
+                           dsym_path: str | None) -> tuple[str, dict | None]:
+        """A query's output with a stripped build's frames named, and what
+        was done (the summary's `symbols`); as it was when the summary found
+        the app's frames named already."""
+        summary = await asyncio.to_thread(profile.summary)
+        image = symbols.AppImage.from_dict((summary or {}).get("symbols"))
+        if image is None:
+            if not symbols.has_bare_frames(out):
+                return out, None
+            # A summary from before quern named frames, or one whose CPU
+            # samples had none bare: the trace says where the app was loaded
+            # (review). Only for an answer with a bare frame in it.
+            try:
+                image, _ids = symbols.app_image(await self._export(profile.trace, "time-profile"))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 -- the answer stands, said in symbols
+                return out, {"named": 0, "note": (
+                    f"The answer has bare addresses, and where the app was loaded could not "
+                    f"be read from the trace's time profile to name them: {_why(e)}")}
+            if image is None:
+                return out, None
+        bare = symbols.bare_in_text(out, image)
+        if not bare:
+            return out, None
+        namer = self._namer(image, dsym_path or profile.dsym_path)
+        names = await namer.names(bare)
+        return symbols.name_text(out, image, names), namer.report(bare)
+
+    async def _name_leak_stacks(self, profile: Profile, result: dict,
+                                dsym_path: str | None) -> tuple[dict, dict | None]:
+        image = symbols.AppImage.from_dict(result.get("app_image"))
+        if image is None:
+            if _bare_app_frames(result):
+                return result, {"named": 0, "note": (
+                    f"The app's frames are bare addresses, and this trace's Allocations List "
+                    f"records no installed app binary for {result['app_binary']}, so where it "
+                    f"was loaded is not known and they cannot be named.")}
+            return result, None
+        frames = [f for t in result["types"] for s in t["stacks"] for f in s["frames"]]
+        bare = {int(f["function"], 16) for f in frames
+                if f["binary"] == image.name and symbols.is_bare(f["function"])}
+        if not bare:
+            return result, None
+        namer = self._namer(image, dsym_path or profile.dsym_path)
+        names = await namer.names(bare)
+        # This copy only: the kept one, already written, is read afresh each ask.
+        for t in result["types"]:
+            for s in t["stacks"]:
+                for f in s["frames"]:
+                    if f["binary"] == image.name and symbols.is_bare(f["function"]):
+                        f["function"] = names.get(int(f["function"], 16), f["function"])
+        return result, namer.report(bare)
+
+    async def _query_leak_stacks(self, profile: Profile, max_chars: int,
+                                 dsym_path: str | None = None) -> dict:
         """Each type a memory profile found leaked, with the stacks it was
         allocated from: the Leaks detail's addresses, found in Allocations
         List, which records every live allocation's backtrace. Read once and
@@ -1274,7 +1426,10 @@ class ProfileManager:
         try:
             async with lock:
                 result = await asyncio.to_thread(_read_json, cached)
-                if result is None or not LEAK_STACKS_KEYS <= result.keys():
+                if (result is None or not LEAK_STACKS_KEYS <= result.keys()
+                        # Kept before quern named frames: read once more, for
+                        # where the app was loaded (review).
+                        or ("app_image" not in result and _bare_app_frames(result))):
                     result = await self._read_leak_stacks(profile)
                     try:
                         await asyncio.to_thread(_write_json_atomic, cached, result)
@@ -1283,11 +1438,14 @@ class ProfileManager:
                         logger.warning("Could not keep %s's leak stacks: %s", profile.id, e)
         finally:
             profile.readers -= 1
+        result, named = await self._name_leak_stacks(profile, result, dsym_path)
         out = xt.render_leak_stacks(result) or "No leaks were found."
         text, truncated = xt.cap(out, max_chars)
         answer = {"profile_id": profile.id, "what": "leak_stacks", "output": text,
                   "chars": len(text), "total_chars": len(out), "truncated": truncated,
                   **{k: result[k] for k in ("app_binary", "leaks", "matched", "unmatched")}}
+        if named is not None:
+            answer["symbols"] = named
         notes = [f"Each stack starts at the first frame in the app's own binary "
                  f"({result['app_binary'] or 'not known'}): the frames above it are the "
                  f"allocator's. Up to {xt.LEAK_STACK_FRAMES} frames, and the "
@@ -1334,7 +1492,12 @@ class ProfileManager:
                                    "returned no detail", 502)
             stacks = parser.stacks
         app = (toc.get("process") or {}).get("name")
-        return xt.leak_stacks(leaks, stacks, app)
+        result = xt.leak_stacks(leaks, stacks, app)
+        # Null when the detail recorded no installed app binary: kept, so the
+        # slow detail is not read again for it.
+        result["app_image"] = (parser.app_image.as_dict()
+                               if leaks and parser.app_image is not None else None)
+        return result
 
     async def _stream_xctrace(self, cmd: list[str], parser: xt.AllocationBacktraces,
                               timeout: float) -> None:

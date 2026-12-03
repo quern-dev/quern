@@ -1,0 +1,65 @@
+============== Summary ==============
+Run: 1
+Trace Duration: 17.60 s
+Summary of Hangs (Sorted by Hang Type Ascending)
+Hang Type       Count  Min Duration  Avg Duration  Std Dev Duration  Max Duration  Range
+* All *             1        5.44 s        5.44 s               n/a        5.44 s    n/a
+└─ Severe Hang      1        5.44 s        5.44 s               n/a        5.44 s    n/a
+
+Hangs By Duration (Limit = 10, Sorted by Duration Descending):
+==============Hang #1==============
+Start Time: 00:11.714.606
+Duration: 5.44 s
+Hang Type: Severe Hang
+
+CPU Usage of Main Thread (Sorted by Category Ascending)
+Category  Avg CPU Usage  Min CPU Usage  Max CPU Usage  Std Dev CPU Usage
+* All *           65.3%           0.0%         100.0%              44.8%
+Run `xctrace show --input "/tmp/profile.trace" --track "QuernProbeScene (69170)/Main Thread (0x772484)" --summary "Summary: CPU Usage" --time-start 11714606833ns --duration 5438407542ns` to see this in full.
+
+Profile of Main Thread (Min Samples = 10, System Libraries Flattened, Sorted by Weight Descending):
+Heaviest Stack Trace:
+Weight	Self Weight	Symbol Names
+3.56 s 100.0%	0 s   	 QuernProbeScene (69170)	
+3.56 s 100.0%	0 s   	  Main Thread (0x772484)	
+3.56 s 100.0%	0 s   	   start	
+3.56 s 100.0%	0 s   	    0x10222b0e4 (QuernProbeScene +0x1f0ff) <BD8AEDD2-A55D-30FE-949E-324320EC33FB>	
+3.56 s 100.0%	0 s   	     0x10222af78 (QuernProbeScene +0x1ef97) <BD8AEDD2-A55D-30FE-949E-324320EC33FB>	
+3.56 s 100.0%	0 s   	      0x10222afa4 (QuernProbeScene +0x1f023) <BD8AEDD2-A55D-30FE-949E-324320EC33FB>	
+3.56 s 100.0%	3.56 s	       0x1c52e82bc (UIKitCore +0x17f131f) <DCD2FE69-E811-31F4-A724-F7F1A047154C>	
+
+Call Tree:
+Weight	Self Weight	Symbol Names
+3.56 s 100.0%	0 s   	 QuernProbeScene (69170)	
+3.56 s 100.0%	0 s   	  Main Thread (0x772484)	
+3.56 s 100.0%	0 s   	   start	
+3.56 s 100.0%	0 s   	    0x10222b0e4 (QuernProbeScene +0x1f0ff) <BD8AEDD2-A55D-30FE-949E-324320EC33FB>	
+3.56 s 100.0%	0 s   	     0x10222af78 (QuernProbeScene +0x1ef97) <BD8AEDD2-A55D-30FE-949E-324320EC33FB>	
+3.56 s 100.0%	0 s   	      0x10222afa4 (QuernProbeScene +0x1f023) <BD8AEDD2-A55D-30FE-949E-324320EC33FB>	
+3.56 s 100.0%	3.56 s	       0x1c52e82bc (UIKitCore +0x17f131f) <DCD2FE69-E811-31F4-A724-F7F1A047154C>	
+Run `xctrace show --input "/tmp/profile.trace" --track "QuernProbeScene (69170)/Main Thread (0x772484)" --calltree "Profile" --time-start 11714606833ns --duration 5438407542ns` to see this in full.
+
+Summary of SwiftUI Long Updates: N/A
+
+Summary of OS Signposts: N/A
+
+Summary of System Calls of Main Thread (Duration ≥ 1.00 ms, Sorted by Duration Descending)
+Call / Signature                                              Count   Duration  Min Duration  Avg Duration  Std Dev Duration  Max Duration  CPU Time  Min CPU Time  Avg CPU Time  Std Dev CPU Time  Max CPU Time
+* All *                                                       5,457  703.80 ms         41 ns     128.97 µs           6.44 ms     467.76 ms       n/a           n/a           n/a               n/a           n/a
+├─ mach_msg2_trap                                               276  558.50 ms        541 ns       2.02 ms          28.61 ms     467.76 ms       n/a           n/a           n/a               n/a           n/a
+│  └─ mach_msg2_trap                                            276  558.50 ms        541 ns       2.02 ms          28.61 ms     467.76 ms       n/a           n/a           n/a               n/a           n/a
+├─ stat64                                                     1,415   68.47 ms       5.25 µs      48.39 µs         424.90 µs      14.32 ms       n/a           n/a           n/a               n/a           n/a
+│  └─ stat64                                                  1,415   68.47 ms       5.25 µs      48.39 µs         424.90 µs      14.32 ms       n/a           n/a           n/a               n/a           n/a
+├─ access                                                       781   32.83 ms      16.04 µs      42.04 µs          20.77 µs      96.58 µs       n/a           n/a           n/a               n/a           n/a
+│  └─ access(path, amode:R_OK) = 0 (reachable)                  781   32.83 ms      16.04 µs      42.04 µs          20.77 µs      96.58 µs       n/a           n/a           n/a               n/a           n/a
+├─ lstat64                                                      866   24.96 ms       5.71 µs      28.82 µs         177.12 µs       4.62 ms       n/a           n/a           n/a               n/a           n/a
+│  └─ lstat64                                                   866   24.96 ms       5.71 µs      28.82 µs         177.12 µs       4.62 ms       n/a           n/a           n/a               n/a           n/a
+├─ mach_vm_deallocate_trap                                      669    8.38 ms       1.17 µs      12.53 µs          35.40 µs     572.12 µs       n/a           n/a           n/a               n/a           n/a
+│  └─ mach_vm_deallocate_trap                                   669    8.38 ms       1.17 µs      12.53 µs          35.40 µs     572.12 µs       n/a           n/a           n/a               n/a           n/a
+├─ read                                                          82    4.67 ms        292 ns      56.92 µs         503.11 µs       4.56 ms       n/a           n/a           n/a               n/a           n/a
+│  └─ read(fd:5, buf:0x10dba0e00, len:832 Bytes) = 832 Bytes      1    4.56 ms       4.56 ms       4.56 ms               n/a       4.56 ms       n/a           n/a           n/a               n/a           n/a
+├─ mach_vm_allocate_trap                                        632    2.05 ms        375 ns       3.24 µs           1.56 µs      10.50 µs       n/a           n/a           n/a               n/a           n/a
+│  └─ mach_vm_allocate_trap                                     632    2.05 ms        375 ns       3.24 µs           1.56 µs      10.50 µs       n/a           n/a           n/a               n/a           n/a
+└─ open                                                          58    1.17 ms       3.46 µs      20.22 µs          17.98 µs      95.67 µs       n/a           n/a           n/a               n/a           n/a
+   └─ open                                                       58    1.17 ms       3.46 µs      20.22 µs          17.98 µs      95.67 µs       n/a           n/a           n/a               n/a           n/a
+Run `xctrace show --input "/tmp/profile.trace" --track "QuernProbeScene (69170)/Main Thread (0x772484)" --summary "Summary: System Calls" --time-start 11714606833ns --duration 5438407542ns` to see this in full.

@@ -42,6 +42,8 @@ More iOS presets, each an Instruments template whose summary is the first rows o
 
 **Android:** perfetto records the whole device and the app is NOT relaunched -- drive it as it is. presets: hangs (default; input the app left unanswered, frames, CPU, slowest slices), frames (with why each late frame was late, Android 12+), cpu. The deep summary needs trace_processor, which quern downloads on first use (pinned, checksum-verified, ~15 MB) while the first profile records; the answer's trace_processor field and notes say whether it is installed, downloading, failed or turned off, and without it the summary is what the device reported (gfxinfo frames, InputDispatcher hangs when logcat is captured, CPU from /proc).
 
+**A stripped build (iOS; an archive's, a TestFlight build's):** xctrace names the app's frames from its dSYM only if Spotlight has indexed it, and otherwise leaves them bare addresses (measured). quern then names them itself from the dSYM: the one in dsym_path, or one found by the binary's UUID in quern's build records or by Spotlight. The summary's symbols says how many were bare and named, and what to do when none was found.
+
 **Waiting for something rare (iOS):** set window_s (5 to 60) and a long time_limit_s (up to 1800): only the end of the recording is kept, so stop_profile as soon as the problem shows. The summary's window says how much was kept.
 
 One profile per device at a time; the device must be reserved by this session when the server is shared. Kept profiles share a disk budget (config.json profiles.max_mb, default 2048); starting one may remove the oldest finished ones, and the answer says which.`,
@@ -52,6 +54,7 @@ One profile per device at a time; the device must be reserved by this session wh
       time_limit_s: z.number().int().min(1).max(1800).optional().describe("Stop by itself after this many seconds (default 30; up to 300, or 1800 with window_s; up to 120 with the memory preset, 60 with swiftui)"),
       window_s: z.number().int().min(5).max(60).optional().describe("iOS only. A flight recorder: keep only the last window_s to 2 x window_s seconds before the stop, so the profile can run up to 30 minutes waiting for a rare hang, and stop_profile right after it. Times in the summary then count from the start of what was kept. Must be shorter than time_limit_s; not with the launch preset, whose launch falls before what is kept, nor memory or swiftui, which it does not shorten"),
       attach: z.boolean().optional().describe("iOS simulators only. Record the app as it is running, without relaunching it, and leave it running at the stop (xctrace --attach). It must be running already (launch_app). Not on a physical iPhone, where xctrace cannot find a running app's process (measured), and not with the launch preset or env"),
+      dsym_path: z.string().min(1).optional().describe("iOS only, owner key only. The app's dSYM -- a .dSYM, its DWARF file, or a folder of them -- to name a stripped build's own frames in the summary. Not needed for a Debug or plain Release build, whose binary names them, nor when Spotlight has the dSYM indexed"),
       env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(4096)).optional().describe("iOS only. Environment variables for the launched app, such as a feature flag: {\"NAME\": \"value\"}, up to 32. The profile shows their names (env_names), not their values, but the values are not secret: xctrace takes them as process arguments, which anyone on the server's Mac can list while it records, and writes them into the trace, so download_profile hands them out. Don't pass secrets here. The memory preset needs none: Allocations records each allocation's stack itself"),
     }),
   }, async (args) => {
@@ -100,7 +103,9 @@ summary.hangs lists main-thread hangs: start_s (seconds into the recording), dur
 
 A whole call tree is large: one 5 s simulator recording's was 1.8 MB, 17,000 rows, of which 84 carried 5% of the weight or more. Narrow it before reading: min_weight_percent (5 keeps the heavy rows), max_depth, a time window (time_start_s, duration_s; for a hang in get_profile's summary, time_start_s is its start_s and duration_s is its duration_ms / 1000), or functions such as hide-system-libraries or invert-calltree. Rows are marked with the heaviest stack and carry node ids that focus and xctrace's functions take. The answer is cut at max_chars (default 20,000) and says so in truncated and note. A summary prints as text, a call tree or list as markdown.
 
-**Where did each leak come from?** For a memory profile, what="leak_stacks" gives each type that leaked with the stacks it was allocated from, starting at the first frame in the app's own binary (the summary's responsible_frame is the allocator for a Swift object). It reads every live allocation once, which is slow -- about a minute per 40 s recorded on a simulator -- and keeps the answer, so asking again is instant. It takes only max_chars.
+**Where did each leak come from?** For a memory profile, what="leak_stacks" gives each type that leaked with the stacks it was allocated from, starting at the first frame in the app's own binary (the summary's responsible_frame is the allocator for a Swift object). It reads every live allocation once, which is slow -- about a minute per 40 s recorded on a simulator -- and keeps the answer, so asking again is instant. It takes only max_chars and dsym_path.
+
+**Bare addresses for the app's own frames** (the summary's symbols says so): a stripped build whose dSYM was not found. Give dsym_path (owner key only) and the app's frames in a show or leak_stacks answer are named from it, with symbols saying how many.
 
 When xctrace refuses (a track or detail that is not there), the error is xctrace's own words, which name what is there. iOS only: an Android profile is a perfetto trace, for download_profile and ui.perfetto.dev. A client key queries only its own profiles.`,
     inputSchema: strictParams({
@@ -123,6 +128,7 @@ When xctrace refuses (a track or detail that is not there), the error is xctrace
       max_depth: z.number().int().min(1).optional().describe("A call tree: leave out rows deeper than this"),
       min_weight_percent: z.number().positive().max(100).optional().describe("A call tree: leave out rows lighter than this percentage of the tree shown -- a thread's own tree when track is a thread (e.g. 5)"),
       max_chars: z.number().int().min(500).max(200000).optional().describe("Cut the answer here (default 20000)"),
+      dsym_path: z.string().min(1).optional().describe('For what="show" or "leak_stacks", owner key only: a stripped build\'s dSYM (a .dSYM, its DWARF file, or a folder of them), to name the app\'s bare frames'),
     }),
   }, async ({ profile_id, ...question }) => {
     try {

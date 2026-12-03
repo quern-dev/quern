@@ -1,0 +1,446 @@
+<?xml version="1.0"?>
+<trace-query-result>
+<node xpath='//trace-toc[1]/run[1]/tracks[1]/track[2]/details[1]/detail[1]'><row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="&lt;Call stack limit reached&gt;" count="1" responsible-library="" address="0x102a00600"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c0a00"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c0a20"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c1900"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c23e0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c3020"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c33a0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c36e0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c3720"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c3860"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c3a80"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c3ac0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c3b00"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c3c40"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c3ec0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c8020"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c8080"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c81e0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c8ea0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c9620"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032ca9c0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032cae80"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032cb6a0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032cb780"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dc280"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dc2c0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dc340"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dc5a0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dc7a0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dc800"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c2200"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c2380"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c23a0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c23c0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c90e0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032c91c0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dcda0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dcfa0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dcfc0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dd4c0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032dd980"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032ddb40"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032ddda0"/>
+<row leaked-object="Malloc 32 Bytes" size="32" responsible-frame="-[NSBundle loadAndReturnError:]" count="1" responsible-library="Foundation" address="0x1032de020"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x103624000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x103627000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10362a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10362d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x103630000"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f81a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8220"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8240"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8280"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8360"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8420"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8460"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8500"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8520"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8640"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f86a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f86c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8700"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8720"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8740"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f87c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8800"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8860"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f88a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8940"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8dc0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8e00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f8f20"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f91a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9360"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9780"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f98e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9940"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9a60"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9a80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9b40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9ba0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9be0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9d00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9d20"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9d40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9e80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9f00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9f20"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9f60"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062f9fc0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa200"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa220"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa260"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa340"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa360"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa380"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa420"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa460"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa4a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa520"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa620"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa740"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa800"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa820"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa840"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa8c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fa960"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062faa40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fab40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fab60"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fac00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062facc0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fad00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fae20"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fae60"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fae80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062faf80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fafe0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb020"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb0a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb0c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb100"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb120"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb160"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb180"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb1a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb1c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x1062fb260"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9936c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f4f80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f4fa0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f5020"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f5100"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f5340"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f5540"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f5ca0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f5cc0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f5e00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f5f60"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f6220"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f6240"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f6300"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f64a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f6be0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f6c20"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f6d00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f6d20"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f7a00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10d9f7ba0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10db5c640"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10db5d3a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10db5eae0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10db5f580"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10dd523e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10dd52ec0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e0091a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e009940"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e009960"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e009a80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e00b980"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e00ba00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e00bd40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c100"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c160"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c1a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c200"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c320"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c3a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c3e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c400"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c420"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c520"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c640"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c780"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c920"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c9a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28c9c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28cda0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d020"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d040"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d080"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d0a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d0c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d120"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d180"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d1a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d1c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d1e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d240"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d2a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d2e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d320"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d520"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d800"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d840"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d920"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d9c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28d9e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28da00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28da40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28dca0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28dfa0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e060"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e120"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e1e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e500"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e540"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e5c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e640"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e6e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e700"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e860"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28e8a0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ec80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ece0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ed60"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ed80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ee00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ef80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28efe0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f080"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f0c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f0e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f140"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f160"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f5c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f680"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f7e0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f860"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f960"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28f9c0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fa00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fa20"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fa40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fbe0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fc60"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fc80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fca0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fd40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fd60"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fdc0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fde0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fe00"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fe20"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28fee0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ff40"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ff80"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ffa0"/>
+<row leaked-object="ProbeLeakNode" size="32" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x10e28ffc0"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110d94000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110d97000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110d9a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110d9d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110da0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110da4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110da7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110daa000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dad000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110db0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110db4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110db7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dba000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dbd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dc0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dc4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dc7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dca000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dcd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dd0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dd4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dd7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dda000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ddd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110de0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110de4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110de7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dea000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ded000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110df0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110df4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110df7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dfa000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110dfd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e00000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e04000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e07000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e0a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e0d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e10000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e14000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e17000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e1a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e1d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e20000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e24000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e27000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e2a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e2d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e30000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e34000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e37000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e3a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e3d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e40000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e44000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e47000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e4a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e4d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e50000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e54000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e57000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e5a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e5d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e60000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e64000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e67000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e6a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e6d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e70000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e74000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e77000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e7a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e7d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e80000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e84000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e87000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e8a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e8d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e90000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e94000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e97000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e9a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110e9d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ea0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ea4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ea7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eaa000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ead000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eb0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eb4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eb7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eba000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ebd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ec0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ec4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ec7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eca000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ecd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ed0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ed4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ed7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eda000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110edd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ee0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ee4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ee7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eea000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110eed000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ef0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ef4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ef7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110efa000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110efd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f00000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f04000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f07000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f0a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f0d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f10000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f14000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f17000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f1a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f1d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f20000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f24000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f27000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f2a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f2d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f30000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f34000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f37000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f3a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f3d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f40000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f44000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f47000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f4a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f4d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f50000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f54000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f57000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f5a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f5d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f60000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f64000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f67000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f6a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f6d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f70000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f74000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f77000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f7a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f7d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f80000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f84000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f87000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f8a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f8d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f90000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f94000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f97000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f9a000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110f9d000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fa0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fa4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fa7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110faa000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fad000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fb0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fb4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fb7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fba000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fbd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fc4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fc7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fca000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fcd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fd0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fd4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fd7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fda000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fdd000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fe0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fe4000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fe7000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fea000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110fed000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x110ff0000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x111800000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x111803000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x111806000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x111809000"/>
+<row leaked-object="_ContiguousArrayStorage&lt;UInt8&gt;" size="12288" responsible-frame="swift_slowAlloc" count="1" responsible-library="libswiftCore.dylib" address="0x11180c000"/>
+</node></trace-query-result>

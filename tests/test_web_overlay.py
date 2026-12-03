@@ -388,6 +388,8 @@ async def test_an_inspector_that_sees_nothing_falls_back_to_probing():
     assert result["route"] == "probe"
     assert [e["AXLabel"] for e in result["elements"]] == ["Sign in"]
     assert result["reason"] is None, "a route that worked must not report a failure"
+    assert result["inspector_reason"] == "no app is connected to the Web Inspector.", (
+        "why the Inspector did not answer was erased")
     assert result["probes"] == 7
 
 
