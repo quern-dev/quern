@@ -889,6 +889,41 @@ class TestEveryFlowResultCarriesTheNote:
         assert r.json()["matched"] is False
         assert r.json()["simulator_tls_note"] == "passed through"
 
+    @pytest.mark.parametrize("scheme, note", [
+        ("http", None), ("https", "passed through"), (None, "passed through")])
+    def test_query_flows_for_plain_http_carries_no_note(self, store, scheme, note):
+        """The proxy sees a passed-through simulator's plain http (#850)."""
+        params = {"simulator_udid": B} | ({"scheme": scheme} if scheme else {})
+        r = store.client.get("/api/v1/proxy/flows", params=params, headers=store.headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["simulator_tls_note"] == note
+
+    @pytest.mark.parametrize("scheme, note", [
+        ("http", None), ("https", "passed through"), (None, "passed through")])
+    def test_wait_for_flow_for_plain_http_carries_no_note(self, store, scheme, note):
+        body = {"simulator_udid": B, "timeout": 0.2, "interval": 0.1}
+        r = store.client.post("/api/v1/proxy/flows/wait",
+                              json=body | ({"scheme": scheme} if scheme else {}),
+                              headers=store.headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["simulator_tls_note"] == note
+
+    def test_a_refused_certificate_is_no_note_for_plain_http(self, store, monkeypatch):
+        from server.proxy import sim_tls
+        monkeypatch.setattr(sim_tls, "rejection_note", lambda _app, udid: "refusing")
+        r = store.client.get("/api/v1/proxy/flows", params={"simulator_udid": A},
+                             headers=store.headers)
+        assert r.json()["simulator_tls_note"] == "refusing"
+        r = store.client.get("/api/v1/proxy/flows",
+                             params={"simulator_udid": A, "scheme": "http"},
+                             headers=store.headers)
+        assert r.json()["simulator_tls_note"] is None
+
+    def test_an_unknown_scheme_is_refused(self, store):
+        r = store.client.get("/api/v1/proxy/flows", params={"scheme": "ftp"},
+                             headers=store.headers)
+        assert r.status_code == 422
+
     def test_start_capture_session_warns_before_anything_is_captured(self, store):
         """At start the note is worth most: the agent can install the CA before
         driving the app, instead of finding the capture empty at stop.

@@ -50,7 +50,12 @@ MEANS = frozenset({"bug", "reached"})
 FLOW_FIELDS: dict[str, tuple[type, ...]] = {
     "host": (str,), "path_contains": (str,), "method": (str,),
     "status_min": (int,), "status_max": (int,), "has_error": (bool,),
+    "scheme": (str,),
 }
+
+#: A flow check's `scheme`: `http` also makes absence readable on a simulator
+#: whose HTTPS is passed through (#850).
+SCHEMES = ("http", "https")
 
 #: The longest a check waits for its condition, as `wait_for_element` allows.
 MAX_TIMEOUT = 60.0
@@ -129,6 +134,8 @@ def malformed(step: dict) -> list[tuple[str, str]]:
                 types = FLOW_FIELDS[k]
                 if (isinstance(v, bool) and bool not in types) or not isinstance(v, types):
                     out.append(("flow", f"{k} is not a {types[0].__name__}"))
+                elif k == "scheme" and v not in SCHEMES:
+                    out.append(("flow", "scheme is http or https"))
     return out
 
 
