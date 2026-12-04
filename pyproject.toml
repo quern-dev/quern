@@ -27,6 +27,14 @@ requires-python = ">=3.11"
 # housekeeping.
 dependencies = [
     "fastapi>=0.115.0",                 # inherited
+    # verified. Not used by quern: FastAPI depends on it for its own telemetry.
+    # 1.46.0 makes every request through any FastAPI 0.165 raise TypeError
+    # ("get_logger() takes 1 positional argument but 3 positional arguments
+    # ... were given", from fastapi/telemetry/_asgi.py), so the server answers
+    # nothing but 500s. Measured in clean venvs on 2026-12-04: FastAPI 0.165.0
+    # and 0.165.1 each work with 1.45.2 and fail with 1.46.0. Lift the cap once
+    # a FastAPI or OpenTelemetry release works together, and CI says so.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.34.0",        # inherited
     # Also pulled in by uvicorn[standard], and named because quern now uses it
     # directly: the held-session socket (#254) on the server, and
