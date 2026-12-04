@@ -87,7 +87,7 @@ gauges=<bundle id or package> also samples that app's CPU, memory and threads --
   server.registerTool("add_check", {
     description: `Write a check into a running recording, at this point in its path (#813): a step that looks rather than acts, so replay_path says "bug" while the condition holds and "fixed" once it does not. Call it when the bug is on screen. The check is read now before it is written, and refused (409) unless it reads as the bug -- a check that does not show the bug where it was written could only ever say fixed; record_anyway writes it regardless.
 
-check and condition: element (exists, not_exists, visible, enabled, disabled, value_equals, value_contains; with label/label_contains/label_prefix/identifier/element_type, and value for value_*), screen (is, is_not; screen_name, by the loaded knowledge base, optionally app), app (running, not_running; bundle_id -- a crash is "not_running"), flow (seen, not_seen; flow: host, path_contains, method, status_min, status_max, has_error -- matched from the recording's start now, and from the replay's start in a replay; needs the proxy running; on a phone a match can't be told from another device's, so it reads as could-not-tell).
+check and condition: element (exists, not_exists, visible, enabled, disabled, value_equals, value_contains; with label/label_contains/label_prefix/identifier/element_type, and value for value_*), screen (is, is_not; screen_name, by the loaded knowledge base, optionally app), app (running, not_running; bundle_id -- a crash is "not_running"), flow (seen, not_seen; flow: host, path_contains, method, status_min, status_max, has_error, scheme -- matched from the recording's start now, and from the replay's start in a replay; needs the proxy running; a simulator whose HTTPS is passed through can't show a request's absence unless scheme is "http"; on a phone a match can't be told from another device's, so it reads as could-not-tell).
 
 means "reached" makes it a checkpoint instead: a replay that finds it not holding stops there as diverged, so a later bug check is not read as fixed on a screen the replay never reached. Each check waits up to timeout (default 5 s) for its condition, now and in a replay. A check is written into every recording taking this device's actions. Its strings land in the path file, which is meant to be shared: one naming text typed during the recording, or reading as a secret, is refused (400).`,
     inputSchema: strictParams({
@@ -110,6 +110,7 @@ means "reached" makes it a checkpoint instead: a replay that finds it not holdin
         status_min: z.number().int().optional(),
         status_max: z.number().int().optional(),
         has_error: z.boolean().optional(),
+        scheme: z.enum(["http", "https"]).optional(),
       }).strict().optional().describe("For a flow check: what the request must match"),
       means: z.enum(["bug", "reached"]).optional().describe("bug (default): holding is the bug showing. reached: a checkpoint"),
       timeout: z.number().min(0).max(60).optional().describe("Seconds the check waits for its condition (default 5)"),

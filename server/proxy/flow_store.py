@@ -445,6 +445,8 @@ class FlowStore:
                 continue
             if params.method and flow.request.method.upper() != params.method.upper():
                 continue
+            if params.scheme and _scheme(flow.request.url) != params.scheme:
+                continue
             if params.status_min is not None:
                 if flow.response is None or flow.response.status_code < params.status_min:
                     continue
@@ -470,3 +472,10 @@ class FlowStore:
         # Newest first — most useful for debugging
         results.reverse()
         return results
+
+
+def _scheme(url: str) -> str:
+    """A request's scheme, lower-cased: `http` or `https` for what the proxy
+    keeps, and empty for a URL that names none (#850)."""
+    head, sep, _ = url.partition("://")
+    return head.lower() if sep else ""

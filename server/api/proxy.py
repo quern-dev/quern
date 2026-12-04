@@ -35,6 +35,7 @@ from server.models import (
     FlowQueryParams,
     FlowQueryResponse,
     FlowRecord,
+    FlowScheme,
     FlowSummaryResponse,
     InterfaceInfo,
     LocalCaptureRequest,
@@ -366,11 +367,18 @@ def _shown_requests(requests: list, reveal: Reveal) -> tuple[list, dict]:
     return out, _redaction_fields(reveal, names, unscanned)
 
 
-def _with_tls_note(request: Request, udid: str | None, response):
+def _with_tls_note(request: Request, udid: str | None, response, *,
+                   scheme: str | None = None):
     """Attach the passed-through-simulator note to a flow result (#354), and
     say when the simulator is refusing the proxy's certificate (#414) -- the
-    one case where an empty result means failing requests, not quiet ones."""
+    one case where an empty result means failing requests, not quiet ones.
+
+    Both are about HTTPS, so a result filtered to plain `http` carries
+    neither: the proxy sees those requests either way (#850)."""
     from server.proxy import sim_tls
+    if scheme == "http":
+        response.simulator_tls_note = None
+        return response
     notes = [n for n in (sim_tls.passthrough_note(request.app, udid),
                          sim_tls.rejection_note(request.app, udid)) if n]
     response.simulator_tls_note = " ".join(notes) or None
@@ -819,6 +827,7 @@ async def query_flows(
     status_min: int | None = None,
     status_max: int | None = None,
     has_error: bool | None = None,
+    scheme: FlowScheme | None = None,
     since: UtcDatetime | None = None,
     until: UtcDatetime | None = None,
     device_id: str = "",
@@ -836,7 +845,8 @@ async def query_flows(
     _refuse_client_ip_if_blind(client_ip)
     flow_store = request.app.state.flow_store
     if flow_store is None:
-        return _with_tls_note(request, simulator_udid, FlowQueryResponse(total=0, has_more=False))
+        return _with_tls_note(request, simulator_udid, scheme=scheme,
+                              response=FlowQueryResponse(total=0, has_more=False))
 
     params = FlowQueryParams(
         host=host,
@@ -847,6 +857,7 @@ async def query_flows(
         status_min=status_min,
         status_max=status_max,
         has_error=has_error,
+        scheme=scheme,
         since=since,
         until=until,
         device_id=device_id,
@@ -889,12 +900,12 @@ async def query_flows(
             )
             for f in flows
         ]
-        return _with_tls_note(request, simulator_udid, FlowQueryResponse(
+        return _with_tls_note(request, simulator_udid, scheme=scheme, response=FlowQueryResponse(
             flow_summaries=summaries, total=total, has_more=has_more, **completeness,
             **redaction,
         ))
 
-    return _with_tls_note(request, simulator_udid, FlowQueryResponse(
+    return _with_tls_note(request, simulator_udid, scheme=scheme, response=FlowQueryResponse(
         flows=flows, total=total, has_more=has_more, **completeness, **redaction,
     ))
 
@@ -1152,6 +1163,7 @@ async def wait_for_flow(request: Request, body: WaitForFlowRequest) -> WaitForFl
                 status_min=body.status_min,
                 status_max=body.status_max,
                 has_error=body.has_error,
+                scheme=body.scheme,
                 simulator_udid=body.simulator_udid,
                 device_serial=body.device_serial,
                 client_ip=body.client_ip,
@@ -1166,7 +1178,8 @@ async def wait_for_flow(request: Request, body: WaitForFlowRequest) -> WaitForFl
                 # and saying that after evictions would be a false statement
                 # sitting next to a true answer (review).
                 (shown,), redaction = _shown([flows[0]], body.reveal)
-                return _with_tls_note(request, body.simulator_udid, WaitForFlowResponse(
+                return _with_tls_note(
+                    request, body.simulator_udid, scheme=body.scheme, response=WaitForFlowResponse(
                     matched=True,
                     flow=shown,
                     **redaction,
@@ -1193,7 +1206,8 @@ async def wait_for_flow(request: Request, body: WaitForFlowRequest) -> WaitForFl
                 )
                 if flow_store is not None else {}
             )
-            return _with_tls_note(request, body.simulator_udid, WaitForFlowResponse(
+            return _with_tls_note(
+                request, body.simulator_udid, scheme=body.scheme, response=WaitForFlowResponse(
                 matched=False,
                 elapsed_seconds=round(elapsed, 3),
                 polls=polls,

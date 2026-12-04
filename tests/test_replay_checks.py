@@ -72,6 +72,9 @@ class TestShape:
         (_check("flow", "seen", flow={"url": "x"}), "flow"),
         (_check("flow", "seen", flow={"status_min": True}), "flow"),
         (_check("flow", "seen", flow={"has_error": "yes"}), "flow"),
+        (_check("flow", "seen", flow={"scheme": "ftp"}), "flow"),
+        (_check("flow", "seen", flow={"scheme": "HTTP"}), "flow"),
+        (_check("flow", "seen", flow={"scheme": 1}), "flow"),
         (_check(means="maybe"), "means"),
         (_check(timeout=61), "timeout"),
         (_check(timeout=True), "timeout"),
@@ -377,6 +380,56 @@ class TestScreenAndFlowChecks:
         out = await checks_api.read(_proxied(), _controller(), UDID,
                                     _check("flow", "seen"), 0, datetime.now(UTC))
         assert out["held"] is None and "passed through" in out["why"]
+
+    @pytest.mark.parametrize("scheme, held", [
+        # The proxy sees plain http whether or not the simulator trusts the
+        # CA, so its absence is an answer (#850).
+        ("http", False),
+        ("https", None),
+        (None, None),
+    ])
+    @pytest.mark.parametrize("note", ["passthrough_note", "rejection_note"])
+    async def test_plain_http_not_seen_is_an_answer_on_a_passed_through_simulator(
+            self, monkeypatch, scheme, held, note):
+        """Through the real wait_for_flow and store: a simulator whose HTTPS is
+        passed through (or failing) reads no-request as could-not-tell, except
+        for a check that can only match http."""
+        from server.proxy import sim_tls
+        from server.proxy.flow_store import FlowStore
+        for name in ("passthrough_note", "rejection_note"):
+            monkeypatch.setattr(sim_tls, name, lambda app, udid, name=name: (
+                "passed through" if name == note and udid == UDID else None))
+        request = _proxied()
+        request.app.state.flow_store = FlowStore()
+        flow = {"path_contains": "/save"} | ({"scheme": scheme} if scheme else {})
+        out = await checks_api.read(request, _controller(), UDID,
+                                    _check("flow", "seen", flow=flow), 0, datetime.now(UTC))
+        assert out["held"] is held
+        assert ("why" in out) is (held is None)
+
+    async def test_a_scheme_narrows_the_match(self, monkeypatch):
+        """An https request is not a match for an http check, so it neither
+        says bug nor makes the absence unreadable."""
+        from server.models import FlowRecord, FlowRequest, FlowResponse
+        from server.proxy import sim_tls
+        from server.proxy.flow_store import FlowStore
+        monkeypatch.setattr(sim_tls, "passthrough_note", lambda app, udid: "passed through")
+        monkeypatch.setattr(sim_tls, "rejection_note", lambda app, udid: None)
+        request = _proxied()
+        request.app.state.flow_store = store = FlowStore()
+        since = datetime.now(UTC)
+        await store.add(FlowRecord(
+            id="f1", timestamp=datetime.now(UTC), simulator_udid=UDID,
+            request=FlowRequest(method="GET", url="https://api.example.com/save",
+                                host="api.example.com", path="/save"),
+            response=FlowResponse(status_code=500, reason="")))
+        http = await checks_api.read(request, _controller(), UDID, _check(
+            "flow", "seen", flow={"path_contains": "/save", "scheme": "http"}), 0, since)
+        https = await checks_api.read(request, _controller(), UDID, _check(
+            "flow", "seen", flow={"path_contains": "/save", "scheme": "https"}), 0, since)
+        assert http["held"] is False and http["seen"]["matched"] is False
+        assert https["held"] is True, https
+        assert https["seen"]["flow_id"] == "f1"
 
     @pytest.mark.parametrize("others, held", [
         ([{"simulator_udid": None, "device_id": ""}], None),

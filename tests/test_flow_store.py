@@ -245,3 +245,22 @@ class TestArrivalOrder:
         assert await store.get("b") is None
         assert await store.get("a") is not None
         assert store.last_evicted_seq == 2         # b's number, not a's first one
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scheme, ids", [
+    ("http", {"f_plain", "f_upper"}),
+    ("https", {"f_tls"}),
+    (None, {"f_plain", "f_upper", "f_tls", "f_none"}),
+])
+async def test_query_filter_scheme(scheme, ids):
+    """#850: by the URL's scheme, case aside; a URL naming none matches neither."""
+    store = FlowStore()
+    for flow_id, url in [("f_plain", "http://a.example/x"), ("f_upper", "HTTP://a.example/x"),
+                         ("f_tls", "https://a.example/x"), ("f_none", "a.example/x")]:
+        flow = _make_flow(flow_id=flow_id)
+        flow.request.url = url
+        await store.add(flow)
+
+    flows, _ = await store.query(FlowQueryParams(scheme=scheme))
+    assert {f.id for f in flows} == ids

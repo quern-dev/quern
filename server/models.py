@@ -950,6 +950,7 @@ class FlowQueryParams(BaseModel):
     status_min: int | None = None
     status_max: int | None = None
     has_error: bool | None = None
+    scheme: FlowScheme | None = None
     since: UtcDatetime | None = None
     until: UtcDatetime | None = None
     #: Empty, never `"default"`. A sentinel that is not a udid compares
@@ -1194,7 +1195,8 @@ class AddCheckRequest(BaseModel):
     bundle_id: str | None = Field(None, description="For an app check")
     flow: dict[str, Any] | None = Field(None, description=(
         "For a flow check: any of host, path_contains, method, status_min, "
-        "status_max, has_error"))
+        "status_max, has_error, scheme (http or https). A simulator whose HTTPS "
+        "is passed through can show a request's absence only when scheme is http"))
     means: Literal["bug", "reached"] = Field("bug", description=(
         "bug: the condition holding is the bug showing, so a replay says bug "
         "while it holds and fixed once it does not. reached: a checkpoint; a "
@@ -1278,6 +1280,12 @@ class CaptureStopResponse(Completeness, SimulatorTlsNote, Redaction):
     by_host: list[HostSummary] = []
 
 
+#: A flow filter's scheme (#850). `http` matters beyond narrowing: a simulator
+#: whose HTTPS is passed through still shows its plain-http requests, so an
+#: answer filtered to `http` carries no `simulator_tls_note`.
+FlowScheme = Literal["http", "https"]
+
+
 class WaitForFlowRequest(BaseModel):
     """Request body for POST /api/v1/proxy/flows/wait."""
 
@@ -1291,6 +1299,7 @@ class WaitForFlowRequest(BaseModel):
     status_min: int | None = None
     status_max: int | None = None
     has_error: bool | None = None
+    scheme: FlowScheme | None = None
     simulator_udid: str | None = None
     #: An Android emulator's exact identity (#262).
     device_serial: str | None = None
