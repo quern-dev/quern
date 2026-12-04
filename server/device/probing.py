@@ -47,9 +47,10 @@ def fill_incomplete_note(report: dict | None) -> str | None:
     why = "its time limit" if report.get("timed_out") else "its cap on hit tests"
     return (
         f"Filling childless containers stopped at {why} after "
-        f"{report.get('probes', 0)} hit tests: {report.get('swept', 0)} of "
-        f"{report.get('candidates', 0)} were probed, so items inside the rest "
-        "may be missing from this tree.")
+        f"{report.get('probes', 0)} hit tests, having reached "
+        f"{report.get('swept', 0)} of {report.get('candidates', 0)}: items "
+        "inside the one it was sweeping, or one it did not reach, may be "
+        "missing from this tree.")
 
 
 # Container role_descriptions whose children are often missing from describe-all

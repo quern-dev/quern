@@ -188,3 +188,22 @@ async def test_a_capped_fill_is_a_warning_in_both_forms(served):
     assert "cap on hit tests" in body["warning"]
     text = (await _get(served(CAPPED), "&format=text")).text
     assert "cap on hit tests" in text.split("---")[0]
+
+
+async def test_the_occlusion_check_does_not_replace_the_reads_report(served):
+    # occlusion=true re-reads the screen to hit-test against; that read's
+    # report and note are not the returned tree's.
+    from server.device import controller_ui
+
+    app = served(CAPPED)
+    ctrl = app.state.device_controller
+
+    async def mark_occlusion(udid, elements, **_):
+        probing.FILL_REPORT.set(DONE)
+        controller_ui._READ_NOTE.set(None)
+        return {"checked": 0, "occluded": 0, "could_not_check": 0}
+
+    ctrl.mark_occlusion = mark_occlusion  # type: ignore[method-assign]
+    body = (await _get(app, "&occlusion=true")).json()
+    assert body["probing"] == CAPPED
+    assert "cap on hit tests" in body["warning"]

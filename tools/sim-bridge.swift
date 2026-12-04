@@ -1501,6 +1501,10 @@ let fillTimeout = 2.0
 /// A hit wider than this share of its container is not skipped across: a
 /// background view answering every point would step over every item in it.
 let fillSkipMaxFraction = 0.5
+/// Hits never skipped across, whatever their width: a container or a
+/// background answers the points around an item drawn in front of it, so the
+/// points it spans may each answer something else.
+let fillNoSkipTypes: Set<String> = fillTypes.union(["Other", "Image", "ScrollView"])
 
 /// The walked tree as objects, so a container's children can be added in place.
 final class FillNode {
@@ -1580,6 +1584,7 @@ func isFillCandidate(_ d: [String: Any]) -> Bool {
 /// nothing else, so `tests/test_sim_bridge_fill.py` compiles it on its own and
 /// drives it with fake screens.
 func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
+                    now: () -> Date = Date.init,
                     hit: (Double, Double) -> [String: Any]?)
     -> (tree: [String: Any], stats: [String: Any]) {
     let root = FillNode(tree)
@@ -1587,14 +1592,16 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
     root.collect(&all)
     let screen = fillRect(root.d) ?? .zero
     let candidates = all.filter { n in
-        guard n !== root, n.kids.isEmpty, isFillCandidate(n.d), let f = fillRect(n.d),
+        // Listed as empty, not cut short: a container the walk never
+        // enumerated would be given a partial list as if it were the whole.
+        guard n !== root, n.listed, n.kids.isEmpty, isFillCandidate(n.d), let f = fillRect(n.d),
               f.width > 0, f.height > 0 else { return false }
         return screen.contains(CGPoint(x: f.midX, y: f.midY))
     }
     var stats: [String: Any] = ["candidates": candidates.count]
     guard options.enabled, !candidates.isEmpty else { return (tree, stats) }
 
-    let started = Date()
+    let started = now()
     let ordered = candidates.filter { isKnownBar($0.d) } + candidates.filter { !isKnownBar($0.d) }
     var seen = Set(all.map { fillKey($0.d) })
     var budget = options.maxProbes
@@ -1604,7 +1611,7 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
     enum Probe { case stop, miss, hit([String: Any]) }
     func probe(_ x: Double, _ y: Double) -> Probe {
         if budget <= 0 { capped = true; return .stop }
-        if Date() >= deadline { timedOut = true; return .stop }
+        if now() >= deadline { timedOut = true; return .stop }
         budget -= 1
         probes += 1
         guard let h = hit(x, y) else { return .miss }
@@ -1629,7 +1636,10 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
             c.kids.append(FillNode(found))
             added += 1
         }
-        swept += 1
+        // Swept once a hit test has run on it, not when it was reached: a
+        // stop before the first counts it among those left.
+        let probesBefore = probes
+        defer { if probes > probesBefore { swept += 1 } }
         // A plain group is asked at its centre first. Answering as itself, it
         // is a leaf. Answering nothing, it is not hit-testable, which a
         // wrapper of items is not either -- Safari's tab overview bar has
@@ -1637,7 +1647,7 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
         // is not, or one blank panel could spend the cap on every read.
         if !isKnownBar(c.d) {
             switch probe(f.midX, f.midY) {
-            case .stop: stopped = true; swept -= 1; continue
+            case .stop: stopped = true; continue
             case .miss:
                 if f.height > 2 * fillRow { continue }
             case .hit(let h):
@@ -1650,9 +1660,16 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
             ? [f.midY] : Array(stride(from: f.minY + fillRow / 2, to: f.maxY, by: fillRow))
         rowLoop: for y in rows {
             let first = f.minX + fillStep / 2
-            var x = first
+            // A bar narrower than one step has no grid point: ask its middle.
+            var x = first < f.maxX ? first : f.midX
             while x < f.maxX {
                 var next = x + fillStep
+                // A container is a candidate by its centre, and may overhang
+                // the screen: a point off it answers nothing and spends budget.
+                if !screen.contains(CGPoint(x: x, y: y)) {
+                    x = next
+                    continue
+                }
                 switch probe(x, y) {
                 case .stop:
                     stopped = true
@@ -1664,6 +1681,7 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
                     // Past the rest of an item actually under this point, back
                     // onto the row's own grid: the same points in every gap.
                     if let hf = fillRect(h), fillKey(h) != own, hf.width > 0,
+                       !fillNoSkipTypes.contains(h["type"] as? String ?? ""),
                        hf.width <= f.width * fillSkipMaxFraction,
                        hf.minX <= x, x < hf.maxX, hf.minY <= y, y < hf.maxY {
                         let steps = ((hf.maxX - first) / fillStep).rounded(.up)
@@ -1681,14 +1699,14 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
     }
     // A hit test cut short by the deadline answers nothing, like a miss, and
     // may have been the last one asked.
-    if Date() >= deadline { timedOut = true }
+    if now() >= deadline { timedOut = true }
 
     stats["swept"] = swept
     stats["probes"] = probes
     stats["added"] = added
     stats["capped"] = capped
     stats["timed_out"] = timedOut
-    stats["ms"] = Int(Date().timeIntervalSince(started) * 1000)
+    stats["ms"] = Int(now().timeIntervalSince(started) * 1000)
     return (added > 0 ? root.json : tree, stats)
 }
 

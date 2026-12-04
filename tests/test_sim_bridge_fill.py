@@ -41,17 +41,25 @@ let screen = input["screen"] as? [[String: Any]] ?? []
 var options = FillOptions()
 options.enabled = input["enabled"] as? Bool ?? true
 if let cap = input["max_probes"] as? Int { options.maxProbes = cap }
-let deadline = Date().addingTimeInterval(input["deadline_s"] as? Double ?? 30)
+// A fake clock that only a hit test moves, by hit_delay_s: no race with the
+// machine's load.
+var clock = Date(timeIntervalSince1970: 0)
+let deadline = clock.addingTimeInterval(input["deadline_s"] as? Double ?? 30)
 let delay = input["hit_delay_s"] as? Double ?? 0
 var asked: [[Double]] = []
 let result = fillContainers(input["tree"] as! [String: Any], options: options,
-                            deadline: deadline) { x, y in
+                            deadline: deadline, now: { clock }) { x, y in
     asked.append([x, y])
-    if delay > 0 { Thread.sleep(forTimeInterval: delay) }
-    return screen.first { e in
-        guard let f = fillRect(e) else { return false }
+    clock = clock.addingTimeInterval(delay)
+    // An element answers where its `at` says, else where its frame is, so a
+    // test can make a hit report a frame away from the point asked.
+    guard var e = screen.first(where: { e in
+        guard let f = fillRect((e["at"] as? [String: Any]).map { ["frame": $0] } ?? e)
+        else { return false }
         return f.contains(CGPoint(x: x, y: y))
-    }
+    }) else { return nil }
+    e.removeValue(forKey: "at")
+    return e
 }
 let out: [String: Any] = ["tree": result.tree, "stats": result.stats, "asked": asked]
 FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: out))
@@ -269,13 +277,20 @@ class TestStoppingEarly:
         result = fill(app(bar("Toolbar")), [tab(25, 77, "tab_0")], deadline_s=-1)
         stats = result["stats"]
         assert stats["probes"] == 0 and stats["timed_out"] is True
+        assert stats["swept"] == 0
         assert result["asked"] == []
+
+    def test_a_bar_the_cap_left_unprobed_is_not_counted_swept(self, fill):
+        stats = fill(app(bar("Toolbar")), [], max_probes=0)["stats"]
+        assert stats["probes"] == 0 and stats["swept"] == 0
+        assert stats["capped"] is True
 
     def test_a_last_hit_test_that_ran_past_the_deadline_is_timed_out(self, fill):
         # Asked in time, answered after: it reads as a miss, and no probe
         # after it is left to notice.
         one_point = bar("Toolbar", {"x": 0.0, "y": 795.0, "width": 20.0, "height": 54.0})
         result = fill(app(one_point), [], deadline_s=0.1, hit_delay_s=0.3)
+        assert result["asked"] == [[10.0, 822.0]]
         assert result["stats"]["probes"] == 1
         assert result["stats"]["timed_out"] is True
 
@@ -283,6 +298,30 @@ class TestStoppingEarly:
         stats = fill(app(bar("Toolbar")), [tab(25, 77, "tab_0")])["stats"]
         assert stats["capped"] is False and stats["timed_out"] is False
         assert stats["swept"] == 1
+
+
+class TestTheGeometry:
+    def test_a_container_the_walk_never_listed_is_left_alone(self, fill):
+        unlisted = el("Toolbar", **BAR)                  # no children key at all
+        result = fill(app(unlisted), [tab(25, 77, "tab_0")])
+        assert result["stats"]["candidates"] == 0
+        assert result["asked"] == []
+        assert "children" not in result["tree"]["children"][0]
+
+    def test_points_off_the_screen_are_not_asked(self, fill):
+        # Its centre is on screen, so it is a candidate; its left half is not.
+        overhanging = {"x": -200.0, "y": 795.0, "width": 500.0, "height": 54.0}
+        result = fill(app(bar("Toolbar", overhanging)), [tab(100, 40, "on_screen")],
+                      max_probes=15)
+        assert all(x >= 0 for x, _ in result["asked"])
+        assert "on_screen" in ids(kids(result))
+        assert result["stats"]["capped"] is False
+
+    def test_a_bar_narrower_than_a_step_is_asked_in_its_middle(self, fill):
+        narrow = {"x": 100.0, "y": 795.0, "width": 10.0, "height": 54.0}
+        result = fill(app(bar("Toolbar", narrow)), [el("Button", 102, 800, 6, 40, "dot")])
+        assert result["asked"] == [[105.0, 822.0]]
+        assert ids(kids(result)) == ["dot"]
 
 
 class TestTheSweep:
@@ -338,19 +377,30 @@ class TestTheSweep:
         assert len(kids(result)) == 5                  # four tabs and the background
 
     def test_a_hit_reported_away_from_its_point_skips_nothing(self, fill):
-        # The first point answers with an element elsewhere on the bar.
-        elsewhere = tab(350, 40, "elsewhere")
+        # x=10 answers with an element at the bar's far end: skipping past
+        # that frame would step over every tab.
+        answer = dict(tab(350, 40, "elsewhere"),
+                      at={"x": 0.0, "y": 795.0, "width": 15.0, "height": 54.0})
         items = [tab(x, 60, f"tab_{i}") for i, x in enumerate((20, 120, 220))]
-        decoy = dict(elsewhere, frame={"x": 0.0, "y": 795.0, "width": 15.0, "height": 54.0})
-        result = fill(app(bar("Toolbar")), [decoy, *items, elsewhere])
+        result = fill(app(bar("Toolbar")), [answer, *items])
         assert {"tab_0", "tab_1", "tab_2"} <= set(ids(kids(result)))
 
     def test_a_hit_on_another_row_skips_nothing(self, fill):
-        # A frame covering the x but not the probed row says nothing about it.
-        off_row = el("Other", 0, 0, 100, 20, "off_row")
-        reported = dict(off_row, frame={"x": 0.0, "y": 795.0, "width": 15.0, "height": 54.0})
-        result = fill(app(bar("Toolbar")), [reported, tab(40, 40, "on_row")])
+        # x=10 on the bar's row answers with a frame covering x but above the
+        # row, and reaching past a real control at x=40.
+        answer = dict(el("Button", 0, 0, 100, 20, "off_row"),
+                      at={"x": 0.0, "y": 795.0, "width": 15.0, "height": 54.0})
+        result = fill(app(bar("Toolbar")), [answer, tab(40, 40, "on_row")])
         assert "on_row" in ids(kids(result))
+
+    @pytest.mark.parametrize("kind", ["Group", "Other", "Image"])
+    def test_a_background_narrower_than_half_is_not_skipped_across(self, fill, kind):
+        # x=10 hits the background; a button drawn in front of it at 20-60
+        # answers x=30, which a skip to the background's right edge passes.
+        screen = [tab(20, 40, "front"), el(kind, 0, 795, 100, 54, "behind")]
+        result = fill(app(bar("Toolbar")), screen)
+        assert "front" in ids(kids(result))
+        assert set(ids(kids(result))) == fixed_sweep(screen)
 
     def test_the_container_answering_for_itself_is_neither_found_nor_skipped(self, fill):
         screen = [tab(200, 60, "tab_mid"), el("Toolbar", **BAR)]
