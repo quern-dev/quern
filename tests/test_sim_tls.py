@@ -919,6 +919,21 @@ class TestEveryFlowResultCarriesTheNote:
                              headers=store.headers)
         assert r.json()["simulator_tls_note"] is None
 
+    def test_query_flows_keeps_only_the_scheme_asked(self, store):
+        import asyncio
+        from datetime import UTC, datetime
+
+        from server.models import FlowRecord, FlowRequest
+        for fid, url in [("f_http", "http://a.example/x"), ("f_https", "https://a.example/x")]:
+            asyncio.run(store.app.state.flow_store.add(FlowRecord(
+                id=fid, timestamp=datetime.now(UTC), simulator_udid=B,
+                request=FlowRequest(method="GET", url=url, host="a.example", path="/x"))))
+        r = store.client.get("/api/v1/proxy/flows",
+                             params={"simulator_udid": B, "scheme": "http"},
+                             headers=store.headers)
+        assert r.status_code == 200, r.text
+        assert [f["id"] for f in r.json()["flows"]] == ["f_http"]
+
     def test_an_unknown_scheme_is_refused(self, store):
         r = store.client.get("/api/v1/proxy/flows", params={"scheme": "ftp"},
                              headers=store.headers)
