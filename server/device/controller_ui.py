@@ -25,7 +25,12 @@ from server.device.ios.coredevice_ax import (
 from server.device.ios.coredevice_input import types_on_us_keys
 from server.device.ios.hinge import DEFAULT_SWEEP_MS, POSES
 from server.device.media.screenshots import annotate_screenshot
-from server.device.probing import SKIPPED_CONTAINERS, frame_key
+from server.device.probing import (
+    FILL_REPORT,
+    SKIPPED_CONTAINERS,
+    fill_incomplete_note,
+    frame_key,
+)
 from server.device.ui_elements import (
     _INTERACTIVE_TYPES,
     find_children_of,
@@ -1311,6 +1316,7 @@ class DeviceControllerUI:
     - self.simctl: SimctlBackend
     - self._ui_cache: dict[str, tuple[list[UIElement], float]]
     - self._ui_cache_backend: dict[str, str]
+    - self._ui_cache_fill: dict[str, dict]
     - self._cache_ttl: float
     - self._cache_hits: int
     - self._cache_misses: int
@@ -1538,6 +1544,11 @@ class DeviceControllerUI:
     def read_by(self) -> str | None:
         """Which reader made this request's last read, if one was made."""
         return _READ_BY.get()
+
+    def fill_report(self) -> dict | None:
+        """What filling childless containers did on this request's last read
+        (#817), where sim-bridge filled them; None where none was filled."""
+        return FILL_REPORT.get()
 
     #: Backend name per device, written by `get_ui_elements` when it selects
     #: one. Read by the error paths that follow a read, so the label names the
@@ -4076,6 +4087,7 @@ class DeviceControllerUI:
         # Cleared first, so a cache hit or a backend that never probes reads as
         # nothing skipped, not as an earlier read's count (#196).
         SKIPPED_CONTAINERS.set(None)
+        FILL_REPORT.set(None)
 
         # Bypass cache when snapshot_depth is provided (different depth = different tree shape)
         if snapshot_depth is not None:
@@ -4101,6 +4113,9 @@ class DeviceControllerUI:
                 if cached_by:
                     self._last_read_backend[resolved] = cached_by
                 _READ_BY.set(cached_by)
+                FILL_REPORT.set(self._ui_cache_fill.get(resolved))
+                if unfilled := fill_incomplete_note(FILL_REPORT.get()):
+                    _READ_NOTE.set(_joined(_READ_NOTE.get(), unfilled))
 
                 # If filters provided, apply them to cached elements (in-memory filtering is fast)
                 if has_filters:
@@ -4343,6 +4358,10 @@ class DeviceControllerUI:
         # Who made it, after any fallback: a lookup's matches are read by it.
         pushed = reader is not None and backend is reader
         _READ_BY.set(getattr(backend, "TOOL_NAME", "unknown"))
+        # A fill that stopped early changes what a miss means (#817), so it is
+        # said on the answer, not only in the report.
+        if unfilled := fill_incomplete_note(FILL_REPORT.get()):
+            _READ_NOTE.set(_joined(_READ_NOTE.get(), unfilled))
         self._remember_screen(resolved, raw)
         # The app on screen, by name, whichever backend read it: what decides
         # whether the next whole-screen read may use the push (#669).
@@ -4384,6 +4403,10 @@ class DeviceControllerUI:
                 # This read's own backend: `_last_read_backend` is shared, and a
                 # concurrent WDA lookup can rewrite it while this read awaits.
                 self._ui_cache_backend[resolved] = getattr(backend, "TOOL_NAME", "unknown")
+                if (report := FILL_REPORT.get()) is not None:
+                    self._ui_cache_fill[resolved] = report
+                else:
+                    self._ui_cache_fill.pop(resolved, None)
 
             # Apply filters in memory if needed
             if has_filters:

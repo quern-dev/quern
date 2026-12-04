@@ -260,8 +260,8 @@ class TestSimBridgeNestedHealsToo:
         backend = SimBridgeBackend(SimBridgeManager())
         seq = [WEDGED, HEALTHY_NESTED]
 
-        async def fetch(self, _udid):
-            return seq.pop(0)
+        async def fetch(self, _udid, *, fill=False):
+            return seq.pop(0), None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)
         state = _respawning_pids(monkeypatch)
@@ -288,8 +288,8 @@ class TestSimBridgeNestedHealsToo:
         SIGKILLs of CoreSimulatorBridge before a tripwire stopped it."""
         backend = SimBridgeBackend(SimBridgeManager())
 
-        async def fetch(self, _udid):
-            return WEDGED
+        async def fetch(self, _udid, *, fill=False):
+            return WEDGED, None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)
         monkeypatch.setattr(ax_recovery, "_RESPAWN_BUDGET", 0.3)
@@ -311,8 +311,8 @@ class TestSimBridgeNestedHealsToo:
     async def test_a_healthy_nested_read_resets_nothing(self, monkeypatch):
         backend = SimBridgeBackend(SimBridgeManager())
 
-        async def fetch(self, _udid):
-            return HEALTHY_NESTED
+        async def fetch(self, _udid, *, fill=False):
+            return HEALTHY_NESTED, None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)
         resets = []

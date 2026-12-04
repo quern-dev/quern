@@ -485,6 +485,11 @@ async def get_ui_elements(
             }
             if occlusion_report is not None:
                 body["occlusion"] = occlusion_report
+            # What filling childless containers did, on a read that filled
+            # them (#817): the elements it added carry `probed`.
+            fill_report = controller.fill_report()
+            if isinstance(fill_report, dict):
+                body["probing"] = fill_report
             # `element_count` here has the same problem it has on the summary:
             # a tree read that timed out falls back to a container skeleton,
             # and a small count is indistinguishable from a simple screen.

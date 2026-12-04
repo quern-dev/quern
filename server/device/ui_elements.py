@@ -137,6 +137,7 @@ def parse_elements(raw: list[dict], filter_label: str | None = None,
             custom_actions=custom_actions_val,
             extra_attrs=item.get("extra_attrs"),
             depth=_depth_of(item),
+            probed=True if item.get("probed") is True else None,
         ))
         parsed_count += 1
 

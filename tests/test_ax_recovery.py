@@ -99,9 +99,9 @@ async def test_recovery_is_attempted_once_and_not_looped():
     backend = SimBridgeBackend(SimBridgeManager())
     calls = {"fetch": 0}
 
-    async def always_poisoned(_udid):
+    async def always_poisoned(_udid, *, fill=False):
         calls["fetch"] += 1
-        return [_app()]
+        return [_app()], {"candidates": 0}
 
     # No replacement bridge ever appears, so the budget runs out watching and
     # exactly one read follows the reset. Shortened, because nothing here is
@@ -124,8 +124,8 @@ async def test_a_healthy_tree_after_recovery_is_returned(healthy_second_read):
     backend = SimBridgeBackend(SimBridgeManager())
     reads = iter([[_app()], [_app(width=393.0, height=852.0, label="Probe")]])
 
-    async def two_reads(_udid):
-        return next(reads)
+    async def two_reads(_udid, *, fill=False):
+        return next(reads), {"candidates": 0}
 
     # The bridge is replaced after the reset. Faked, like every lookup here:
     # the real `pgrep` and `lsof` made this test depend on the machine, and on

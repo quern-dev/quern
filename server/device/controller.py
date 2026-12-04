@@ -229,6 +229,9 @@ class DeviceController(DeviceControllerUI):
         self._ui_cache: dict[str, tuple[list[UIElement], float]] = {}
         #: Which backend made each cached tree, so a hit reports it (#664).
         self._ui_cache_backend: dict[str, str] = {}
+        #: The fill report of the read that made each cached tree (#817), so a
+        #: hit says how its probed elements were found.
+        self._ui_cache_fill: dict[str, dict] = {}
         #: Apps a tree-push read crashed, per device, and the app each device
         #: last showed (#669): together they keep the push off a known crasher.
         self._push_crashed_apps: dict[str, set[str]] = {}
@@ -957,6 +960,7 @@ class DeviceController(DeviceControllerUI):
         if udid:
             self._ui_cache.pop(udid, None)
             self._ui_cache_backend.pop(udid, None)
+            self._ui_cache_fill.pop(udid, None)
             # The actions that change the screen come through here (tap, swipe,
             # type, launch, terminate, buttons, the hardware keyboard), which
             # makes it the one place to note that it just changed.
@@ -969,6 +973,7 @@ class DeviceController(DeviceControllerUI):
         else:
             self._ui_cache.clear()
             self._ui_cache_backend.clear()
+            self._ui_cache_fill.clear()
             self._web_overlay.clear()
             logger.debug("UI cache cleared for all devices")
 
