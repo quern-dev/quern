@@ -53,6 +53,10 @@ For an Android emulator, filter by device_serial (e.g. emulator-5554): its traff
         .coerce.boolean()
         .optional()
         .describe("Filter to flows with connection errors"),
+      scheme: z
+        .enum(["http", "https"])
+        .optional()
+        .describe("Only http or https requests. http also lets an empty answer for a simulator whose HTTPS is passed through stand: the proxy sees its plain-http requests either way, so no simulator_tls_note is attached"),
       simulator_udid: z
         .string()
         .optional()
@@ -95,6 +99,7 @@ For an Android emulator, filter by device_serial (e.g. emulator-5554): its traff
     status_min,
     status_max,
     has_error,
+    scheme,
     simulator_udid,
     device_serial,
     client_ip,
@@ -116,6 +121,7 @@ For an Android emulator, filter by device_serial (e.g. emulator-5554): its traff
         status_min,
         status_max,
         has_error,
+        scheme,
         simulator_udid,
         device_serial,
         client_ip,
@@ -226,6 +232,10 @@ Use this after triggering a UI action to observe the resulting network request w
         .coerce.boolean()
         .optional()
         .describe("Filter to flows with connection errors"),
+      scheme: z
+        .enum(["http", "https"])
+        .optional()
+        .describe("Only http or https requests. http also lets an empty answer for a simulator whose HTTPS is passed through stand: the proxy sees its plain-http requests either way, so no simulator_tls_note is attached"),
       simulator_udid: z
         .string()
         .optional()
@@ -262,6 +272,7 @@ Use this after triggering a UI action to observe the resulting network request w
     status_min,
     status_max,
     has_error,
+    scheme,
     simulator_udid,
     device_serial,
     client_ip,
@@ -278,6 +289,7 @@ Use this after triggering a UI action to observe the resulting network request w
       if (status_min !== undefined) body.status_min = status_min;
       if (status_max !== undefined) body.status_max = status_max;
       if (has_error !== undefined) body.has_error = has_error;
+      if (scheme !== undefined) body.scheme = scheme;
       if (simulator_udid !== undefined)
         body.simulator_udid = simulator_udid;
       if (device_serial !== undefined) body.device_serial = device_serial;

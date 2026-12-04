@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A `scheme` filter on `query_flows`, `wait_for_flow` and a flow check** (#850): `http` or `https`. On a simulator whose HTTPS is passed through, a flow check that didn't match always read "could not tell", even for a plain-http request the proxy sees either way. A check or query filtered to `http` now reads absence as an answer, and carries no `simulator_tls_note`. Found live-testing #849 on an iOS 27.2 simulator: with the CA not installed, a replay whose http request never came said `inconclusive`, and `fixed` once it was.
 - **A stripped build's own functions are named in its profile** (#616). xctrace names the app's frames while recording, from the binary's symbols or, for a stripped build (an archive's, a TestFlight build's), from a dSYM Spotlight has indexed. Otherwise every one is a bare address, and the profile can't say where the app spent its time.
   - **quern names them with `atos`,** in the summary's CPU functions and hang stacks, and in `query_profile`'s call trees and leak stacks. The dSYM is found by the binary's UUID in quern's build records or by Spotlight, or given as `dsym_path` on `start_profile` or `query_profile` (owner key only).
   - **The summary's `symbols` says what happened:** how many frames were bare, how many were named, from which dSYM, and what to do when no dSYM was found.
