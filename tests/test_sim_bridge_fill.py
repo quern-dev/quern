@@ -17,6 +17,7 @@ import json
 import math
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,8 +27,9 @@ SWIFT = ROOT / "tools" / "sim-bridge.swift"
 BEGIN = "// MARK: - Filling childless containers (#817)"
 END = "// MARK: - End of container filling"
 
-pytestmark = pytest.mark.skipif(shutil.which("swiftc") is None,
-                                reason="needs swiftc, as sim-bridge does")
+# The Linux runner has a swiftc, but no CoreGraphics; sim-bridge runs on macOS only.
+pytestmark = pytest.mark.skipif(sys.platform != "darwin" or shutil.which("swiftc") is None,
+                                reason="needs macOS and swiftc, as sim-bridge does")
 
 DRIVER = r'''
 import Foundation
