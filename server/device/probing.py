@@ -30,8 +30,10 @@ SKIPPED_CONTAINERS: contextvars.ContextVar[int | None] = contextvars.ContextVar(
 
 #: What filling childless containers did on the last tree read in this
 #: context, where sim-bridge filled them (#817): the bridge's own report --
-#: candidates, swept, probes, added, capped, timed_out, ms. None where no read
-#: filled: idb, WDA, the push, a cache hit, or a read made without probing.
+#: candidates, swept, probes, added, capped, timed_out, ms. A cache hit
+#: restores the report of the read that made the cached tree. None where no
+#: read filled: idb, WDA, the push, a read made without probing, or a cache
+#: hit on a tree cached without a report.
 FILL_REPORT: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "quern_fill_report", default=None)
 

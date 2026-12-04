@@ -99,7 +99,7 @@ async def test_recovery_is_attempted_once_and_not_looped():
     backend = SimBridgeBackend(SimBridgeManager())
     calls = {"fetch": 0}
 
-    async def always_poisoned(_udid, *, fill=False):
+    async def always_poisoned(_udid: str, *, fill: bool = False) -> tuple[list[dict], dict | None]:
         calls["fetch"] += 1
         return [_app()], {"candidates": 0}
 
@@ -124,7 +124,7 @@ async def test_a_healthy_tree_after_recovery_is_returned(healthy_second_read):
     backend = SimBridgeBackend(SimBridgeManager())
     reads = iter([[_app()], [_app(width=393.0, height=852.0, label="Probe")]])
 
-    async def two_reads(_udid, *, fill=False):
+    async def two_reads(_udid: str, *, fill: bool = False) -> tuple[list[dict], dict | None]:
         return next(reads), {"candidates": 0}
 
     # The bridge is replaced after the reset. Faked, like every lookup here:

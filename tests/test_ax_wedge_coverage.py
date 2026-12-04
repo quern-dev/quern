@@ -23,6 +23,9 @@ from server.device.ios import ax_recovery
 from server.device.ios.idb import IdbBackend
 from server.device.ios.sim_bridge import SimBridgeBackend, SimBridgeManager
 
+#: What `_fetch_nested` answers: the nested tree, and the fill report.
+NestedRead = tuple[list[dict], dict | None]
+
 FIXTURES = Path(__file__).parent / "fixtures" / "ax-wedge"
 WEDGED = json.loads((FIXTURES / "wedged-idb-describe-all.json").read_text())
 HEALTHY = json.loads((FIXTURES / "healthy-idb-describe-all.json").read_text())
@@ -260,7 +263,7 @@ class TestSimBridgeNestedHealsToo:
         backend = SimBridgeBackend(SimBridgeManager())
         seq = [WEDGED, HEALTHY_NESTED]
 
-        async def fetch(self, _udid, *, fill=False):
+        async def fetch(self: object, _udid: str, *, fill: bool = False) -> NestedRead:
             return seq.pop(0), None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)
@@ -288,7 +291,7 @@ class TestSimBridgeNestedHealsToo:
         SIGKILLs of CoreSimulatorBridge before a tripwire stopped it."""
         backend = SimBridgeBackend(SimBridgeManager())
 
-        async def fetch(self, _udid, *, fill=False):
+        async def fetch(self: object, _udid: str, *, fill: bool = False) -> NestedRead:
             return WEDGED, None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)
@@ -311,7 +314,7 @@ class TestSimBridgeNestedHealsToo:
     async def test_a_healthy_nested_read_resets_nothing(self, monkeypatch):
         backend = SimBridgeBackend(SimBridgeManager())
 
-        async def fetch(self, _udid, *, fill=False):
+        async def fetch(self: object, _udid: str, *, fill: bool = False) -> NestedRead:
             return HEALTHY_NESTED, None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)

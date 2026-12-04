@@ -1019,6 +1019,15 @@ func axChildren(of element: NSObject) -> [NSObject] {
 
 // MARK: - AX Frame Transform
 
+/// The process a translation belongs to, or nil when it cannot be read.
+func translationPid(_ t: NSObject) -> Int32? {
+    let pidSel = NSSelectorFromString("pid")
+    guard t.responds(to: pidSel) else { return nil }
+    typealias PidFn = @convention(c) (AnyObject, Selector) -> Int32
+    let pid = unsafeBitCast(t.method(for: pidSel), to: PidFn.self)(t, pidSel)
+    return pid > 0 ? pid : nil
+}
+
 /// Whether the front process is SpringBoard, by its executable's path: a
 /// simulator's processes are the Mac's own, so the translation's pid names
 /// one. Nil when the pid or path cannot be read.
@@ -1368,11 +1377,16 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
         sharedDispatcher.register(device: device, token: token, deadline: fillDeadline)
     }
     let displayId = lit?.screenID ?? 0
+    let walkedPid = translationPid(translation)
     let filled = fillContainers(tree, options: fill, deadline: fillDeadline) { x, y in
         // The lit panel's own display, as probePoint asks (#536).
         let mac = transform.unmap(CGPoint(x: x, y: y))
         guard let t = objectAtPointOnTranslator(translator: translator, point: mac,
                                                 displayId: displayId, token: token) else { return nil }
+        // A point asks the screen, not the walked app: one brought forward
+        // since the walk answers with its own elements, which are not this
+        // tree's. A pid either side cannot read is not a mismatch.
+        guard fillSameProcess(walkedPid, translationPid(t)) else { return nil }
         stampTranslation(token: token, on: t)
         guard let e = macPlatformElement(translator: translator, translation: t) else { return nil }
         stampElementTranslation(token: token, on: e)
@@ -1539,11 +1553,18 @@ func fillRect(_ d: [String: Any]) -> CGRect? {
 
 /// An element's identity for de-duplication: type, label, identifier and frame.
 /// Not the frame alone: a button that exactly fills its group is a new element.
-func fillKey(_ d: [String: Any]) -> String {
+/// Fields, not one joined string, so no label can collide with another split.
+struct FillKey: Hashable {
+    let type: String, label: String, id: String
+    let x: Int, y: Int, width: Int, height: Int
+}
+
+func fillKey(_ d: [String: Any]) -> FillKey {
     let f = fillRect(d) ?? .zero
-    return "\(d["type"] ?? "")|\(d["AXLabel"] ?? "")|\(d["AXUniqueId"] ?? "")|"
-        + "\(Int(f.minX.rounded())),\(Int(f.minY.rounded())),"
-        + "\(Int(f.width.rounded())),\(Int(f.height.rounded()))"
+    return FillKey(type: d["type"] as? String ?? "", label: d["AXLabel"] as? String ?? "",
+                   id: d["AXUniqueId"] as? String ?? "",
+                   x: Int(f.minX.rounded()), y: Int(f.minY.rounded()),
+                   width: Int(f.width.rounded()), height: Int(f.height.rounded()))
 }
 
 /// A bar known to hide its items: swept even when its centre answers as
@@ -1560,6 +1581,13 @@ func isKnownBar(_ d: [String: Any]) -> Bool {
         return f.minY < 120 && f.height > 0 && f.height <= 80
     }
     return false
+}
+
+/// Whether a hit belongs to the walked app: false only for two pids that
+/// were both read and differ.
+func fillSameProcess(_ walked: Int32?, _ hit: Int32?) -> Bool {
+    guard let walked, let hit else { return true }
+    return walked == hit
 }
 
 func isFillCandidate(_ d: [String: Any]) -> Bool {
@@ -1599,7 +1627,13 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
         return screen.contains(CGPoint(x: f.midX, y: f.midY))
     }
     var stats: [String: Any] = ["candidates": candidates.count]
-    guard options.enabled, !candidates.isEmpty else { return (tree, stats) }
+    guard options.enabled else { return (tree, stats) }
+    guard !candidates.isEmpty else {
+        // A pass that had nothing to do finished: the same report, all zero.
+        stats.merge(["swept": 0, "probes": 0, "added": 0, "capped": false,
+                     "timed_out": false, "ms": 0]) { $1 }
+        return (tree, stats)
+    }
 
     let started = now()
     let ordered = candidates.filter { isKnownBar($0.d) } + candidates.filter { !isKnownBar($0.d) }
@@ -1614,7 +1648,12 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
         if now() >= deadline { timedOut = true; return .stop }
         budget -= 1
         probes += 1
-        guard let h = hit(x, y) else { return .miss }
+        // A hit test cut short by the deadline answers nothing, like a miss:
+        // that one was not answered, whether or not another point follows.
+        guard let h = hit(x, y) else {
+            if now() >= deadline { timedOut = true }
+            return .miss
+        }
         return .hit(h)
     }
 
@@ -1697,10 +1736,6 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
             return ra != rb ? ra < rb : fa.minX < fb.minX
         }
     }
-    // A hit test cut short by the deadline answers nothing, like a miss, and
-    // may have been the last one asked.
-    if now() >= deadline { timedOut = true }
-
     stats["swept"] = swept
     stats["probes"] = probes
     stats["added"] = added
