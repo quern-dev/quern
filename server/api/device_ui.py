@@ -469,6 +469,11 @@ async def get_ui_elements(
 
             act.udid = resolved_udid
             act.detail += f", {len(elements)} elements"
+            # This read's own report and note, taken before anything reads
+            # again: the occlusion check re-reads the screen, and that read
+            # would replace them with its own (#817).
+            fill_report = controller.fill_report()
+            note = controller.read_note()
             # Before the dump, so the elements carry what it set (#816), and on
             # copies: the read may be the cached list, and a later read served
             # from the cache must not carry marks from this one.
@@ -485,6 +490,10 @@ async def get_ui_elements(
             }
             if occlusion_report is not None:
                 body["occlusion"] = occlusion_report
+            # What filling childless containers did, on a read that filled
+            # them (#817): the elements it added carry `probed`.
+            if isinstance(fill_report, dict):
+                body["probing"] = fill_report
             # `element_count` here has the same problem it has on the summary:
             # a tree read that timed out falls back to a container skeleton,
             # and a small count is indistinguishable from a simple screen.
@@ -511,7 +520,6 @@ async def get_ui_elements(
                     "so this is a partial fallback rather than the tree. Retry "
                     "with a larger source_timeout."
                 )
-            note = controller.read_note()
             if note:
                 body["warning"] = note
             if as_text:

@@ -80,6 +80,11 @@ def _outcome_unknown(cmd: dict, what: str) -> CommandOutcomeUnknownError:
 
 QUERN_BIN_DIR = CONFIG_DIR / "bin"
 BINARY_NAME = "sim-bridge"
+
+#: Hit tests one read may spend filling childless containers (#817). The
+#: Photos spike used 32; a screen of plain childless groups could ask for
+#: hundreds, each of which a leaf answers in one.
+MAX_FILL_PROBES = 96
 _SOURCE_CANDIDATES = [
     Path(__file__).resolve().parents[3] / "tools" / "sim-bridge.swift",
 ]
@@ -694,76 +699,50 @@ class SimBridgeBackend:
     ) -> list[dict]:
         """Return flat list of UI elements.
 
-        Fetches the nested tree, finds containers that the static walk
-        reports as childless (tab bars, nav bars, toolbars with hidden
-        SwiftUI subviews), probes each via server-side AXPTranslator
-        hit-tests, then flattens and merges. Mirrors the behavior of
-        `IdbBackend.describe_all` so downstream consumers don't need to
-        care which backend is active.
+        With `probe`, sim-bridge fills the containers its walk reports as
+        childless -- tab bars, nav bars, toolbars, and any visible childless
+        Group or TabGroup -- by hit-testing along them inside the bridge, in
+        the same command as the read (#817). Their items come back as the
+        containers' children, marked ``probed``, and the bridge's report of
+        the pass is left in `probing.FILL_REPORT`.
 
-        `probe=False` skips the container probing and returns the static tree
-        alone. That is not a small saving: measured on an 8-tab app, the probe
-        was **92% of the call** -- fetch 164-310ms against probe ~3.55s -- and
-        the reason is structural rather than incidental. `send()` is
-        serialised behind a lock because the wire protocol carries no request
-        IDs, so each hit-test waits its turn. The sweep is adaptive (#196): it
-        skips the rest of an element it has hit, which took a 5-tab bar from 20
-        hit-tests to 8 (2.1-7.1 s to 0.8-1.7 s on iOS 27) with the same
-        elements found.
+        Before #817 the server probed, one `describe_point` request per hit
+        test, each waiting its turn behind the bridge's lock: measured on an
+        8-tab app, probing was 92% of the call (#196), and 2.2 s of a Photos
+        read. In the bridge a hit test is about 3 ms. It is capped
+        (`MAX_FILL_PROBES`) and has its own deadline; a pass stopped by either
+        says so in the report.
 
-        Skip it when the caller knows its target is in the static tree. A
-        recycling list's rows are; a tab bar's hidden SwiftUI children are
-        exactly what probing exists to find. Defaulting to True keeps every
-        existing caller's answer identical.
+        `probe=False` reads the tree alone, and the report's candidate count
+        becomes `SKIPPED_CONTAINERS`, so a lookup that missed knows to read
+        again with probing. Skip it when the caller knows its target is in the
+        static tree; defaulting to True keeps every existing caller's answer.
         """
         async with self._mgr.admit():
             start = time.perf_counter()
 
-            nested = await self._fetch_nested(udid)
-            fetched_at = time.perf_counter()
-            empty_containers = probing.find_empty_containers(nested)
+            nested, fill = await self._fetch_nested(udid, fill=probe)
+            candidates = fill.get("candidates") if fill else None
+            if not isinstance(candidates, int):
+                # The bridge is built from this tree's source, so a read with
+                # no count is one it could not make whole -- counted by the
+                # server's rule rather than read as nothing left out.
+                logger.warning("sim-bridge sent no fill report; counting containers itself")
+                candidates = len(probing.find_empty_containers(nested))
+                fill = None
             flat = probing.flatten_nested(nested)
 
             # What this read left out, for a lookup deciding whether a miss is
-            # final (#196): every empty container when it did not probe.
-            probing.SKIPPED_CONTAINERS.set(0 if probe else len(empty_containers))
-            if empty_containers and not probe:
-                logger.debug(
-                    "[PERF] sim-bridge.describe_all: skipping %d container probe(s) "
-                    "at the caller's request",
-                    len(empty_containers),
-                )
-            if empty_containers and probe:
-                logger.info(
-                    "[PERF] sim-bridge.describe_all: probing %d empty containers",
-                    len(empty_containers),
-                )
-                # Adaptive: `describe_point` is serialised behind the send lock,
-                # so a fixed 20-point fan-out bought no concurrency, only the
-                # 3-4 redundant hits inside every tab (#196).
-                probe_tasks = [
-                    probing.probe_container(udid, c, self.describe_point, adaptive=True)
-                    for c in empty_containers
-                ]
-                probe_results = await asyncio.gather(*probe_tasks)
-                probed = [el for batch in probe_results for el in batch]
-                probing.merge_probed_into_flat(flat, probed)
+            # final (#196): every candidate when nothing filled them, which a
+            # probing read without a report is too.
+            filled = probe and fill is not None
+            probing.SKIPPED_CONTAINERS.set(0 if filled else candidates)
+            probing.FILL_REPORT.set(fill if filled else None)
 
-            # Split reported, not just the total. The probe fan-out is a
-            # 20-hit-test horizontal sweep per container and `send()` is
-            # lock-serialised -- the wire protocol has no request IDs -- so the
-            # `asyncio.gather` above looks parallel and executes one at a time.
-            # A single total hides which half to optimise; measured here, the
-            # probe is most of it.
             now = time.perf_counter()
             logger.info(
-                "[PERF] sim-bridge.describe_all COMPLETE: total=%.1fms "
-                "(fetch=%.1fms probe=%.1fms over %d container(s)) elements=%d",
-                (now - start) * 1000,
-                (fetched_at - start) * 1000,
-                (now - fetched_at) * 1000,
-                len(empty_containers) if probe else 0,
-                len(flat),
+                "[PERF] sim-bridge.describe_all COMPLETE: total=%.1fms elements=%d fill=%s",
+                (now - start) * 1000, len(flat), fill,
             )
 
             # An XCUITest or WDA run leaves this simulator's accessibility
@@ -803,7 +782,7 @@ class SimBridgeBackend:
     ) -> list[dict]:
         """Return nested tree with children arrays preserved (no probing)."""
         async with self._mgr.admit():
-            nested = await self._fetch_nested(udid)
+            nested, _ = await self._fetch_nested(udid)
             # A wedge reaches this read as readily as the flat one -- same
             # bridge, same stale cache. Inside `admit()` for the same reason as
             # `describe_all` above: the bound is re-entrant, so the re-read
@@ -817,20 +796,24 @@ class SimBridgeBackend:
                 ),
             )
 
-    async def _fetch_nested(self, udid: str) -> list[dict]:
-        result = await self._send(
-            {
-                "cmd": "describe-ui",
-                "udid": udid,
-                "nested": True,
-            }
-        )
+    async def _fetch_nested(
+        self, udid: str, *, fill: bool = False,
+    ) -> tuple[list[dict], dict | None]:
+        """The nested tree, and the bridge's report of filling its childless
+        containers (#817): None if it sent none."""
+        cmd: dict = {"cmd": "describe-ui", "udid": udid, "nested": True}
+        if fill:
+            cmd["fill"] = True
+            cmd["max_fill_probes"] = MAX_FILL_PROBES
+        result = await self._send(cmd)
+        report = result.get("fill")
+        report = report if isinstance(report, dict) else None
         tree = result.get("tree")
         if isinstance(tree, dict):
-            return [tree]
+            return [tree], report
         if isinstance(tree, list):
-            return tree
-        return []
+            return tree, report
+        return [], report
 
     async def describe_all_flat(
         self,

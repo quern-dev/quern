@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import pathlib
@@ -71,18 +72,25 @@ class TestDescribePoint:
 
 class TestDescribeAllWithProbing:
     async def test_probes_empty_tab_bar(self):
-        """describe_all should probe a childless tab bar and merge its hits."""
+        """The bridge fills a childless tab bar in the read itself (#817): the
+        server asks once, sends no hit test of its own, and flattens what came
+        back."""
         tab_button = {
             "type": "RadioButton",
             "AXLabel": "Timelines",
+            "probed": True,
             "frame": {"x": 0, "y": 770, "width": 80, "height": 48},
         }
+        commands: list = []
 
         async def send(cmd):
+            commands.append(cmd["cmd"])
             if cmd["cmd"] == "describe-ui":
-                # Nested tree with an empty tab bar group
+                filled = bool(cmd.get("fill"))
                 return {
                     "ok": True,
+                    "fill": {"candidates": 1, "swept": 1, "probes": 4,
+                             "added": int(filled), "capped": False, "timed_out": False},
                     "tree": [
                         {
                             "type": "Application",
@@ -94,20 +102,18 @@ class TestDescribeAllWithProbing:
                                     "AXLabel": "Tab Bar",
                                     "role_description": "group",
                                     "frame": {"x": 0, "y": 769, "width": 393, "height": 83},
-                                    "children": [],
+                                    "children": [tab_button] if filled else [],
                                 }
                             ],
                         }
                     ],
                 }
-            if cmd["cmd"] == "probe-point":
-                # Every grid hit returns the single tab button
-                return {"ok": True, "tree": [tab_button]}
             raise AssertionError(f"unexpected cmd: {cmd}")
 
         backend, _ = _backend_with_send(send)
         result = await backend.describe_all("X")
 
+        assert commands == ["describe-ui"]
         labels = [item.get("AXLabel") for item in result]
         assert "App" in labels
         assert "Tab Bar" in labels
@@ -593,62 +599,86 @@ class TestTheTwoHalvesAgreeOnSymlinkedDeveloperDirs:
 
 
 class TestDescribeAllProbeSkip:
-    """`probe=False` is a performance escape hatch with a correctness cost.
+    """With `probe`, sim-bridge fills childless containers itself, in the same
+    command as the read (#817); `probe=False` reads the tree alone.
 
-    The probe finds hidden children of containers the static walk reports as
-    childless. Skipping it is right only when the caller knows its target is in
-    the static tree, so the flag has to actually reach the probing decision --
-    and it has to survive the poisoned-tree retry, or a caller that opted out
-    silently pays again on recovery.
+    The flag has to reach the bridge command, and what the bridge reports has
+    to reach `SKIPPED_CONTAINERS` -- the count a lookup reads to decide whether
+    a miss is final -- or a skipped container reads as an empty one.
     """
 
-    def _backend(self, nested, probe_calls):
-        mgr = SimBridgeManager()
-        backend = SimBridgeBackend(mgr)
-        backend._fetch_nested = AsyncMock(return_value=nested)  # type: ignore[method-assign]
-
-        async def _describe_point(udid, x, y):
-            probe_calls.append((x, y))
-            return None
-
-        backend.describe_point = _describe_point  # type: ignore[method-assign]
-        return backend
-
-    #: A container the static walk reports as childless, so it gets probed.
-    #: Shaped to match `is_probeable_container`: a Group whose label names it a
-    #: tab bar, with no enumerated children. This is the real tab-bar case, not
-    #: an invented one -- an invented shape would make the default-probing test
-    #: pass or fail for reasons unrelated to the flag.
-    PROBEABLE = [{
+    #: A container the walk reports as childless, as the bridge's own rule
+    #: counts it.
+    PROBEABLE = {
         "type": "Group", "AXLabel": "Tab Bar", "children": [],
         "frame": {"x": 0, "y": 800, "width": 400, "height": 80},
-    }]
+    }
+    FILLED = {"candidates": 1, "swept": 1, "probes": 4, "added": 1,
+              "capped": False, "timed_out": False, "ms": 9}
+
+    def _backend(self, commands, *, tree=None, report="bridge"):
+        """A backend whose bridge answers describe-ui with `tree`, reporting
+        as the real one does: candidates always, the rest when it filled.
+        `report=None` is a bridge that sends no report."""
+        backend = SimBridgeBackend(SimBridgeManager())
+        tree = tree if tree is not None else {
+            "type": "Application", "AXLabel": "App",
+            "frame": {"x": 0, "y": 0, "width": 400, "height": 880},
+            "children": [dict(self.PROBEABLE)]}
+
+        async def send(cmd):
+            commands.append(cmd)
+            out = {"ok": True, "tree": copy.deepcopy(tree)}
+            if report == "bridge":
+                out["fill"] = dict(self.FILLED) if cmd.get("fill") else {"candidates": 1}
+            return out
+
+        backend._send = send  # type: ignore[method-assign]
+        return backend
 
     @pytest.mark.asyncio
-    async def test_probing_happens_by_default(self):
-        calls: list = []
-        backend = self._backend(self.PROBEABLE, calls)
-        await backend.describe_all("udid")
-        assert calls, "the default call did not probe an empty container"
+    async def test_probing_asks_the_bridge_to_fill_in_the_read(self):
+        from server.device.ios.sim_bridge import MAX_FILL_PROBES
+        from server.device.probing import FILL_REPORT, SKIPPED_CONTAINERS
+
+        commands: list = []
+        await self._backend(commands).describe_all("udid")
+        assert [c["cmd"] for c in commands] == ["describe-ui"], "probed point by point"
+        assert commands[0]["fill"] is True
+        assert commands[0]["max_fill_probes"] == MAX_FILL_PROBES
+        assert SKIPPED_CONTAINERS.get() == 0
+        assert FILL_REPORT.get() == self.FILLED
 
     @pytest.mark.asyncio
-    async def test_probe_false_skips_the_hit_tests(self):
-        calls: list = []
-        backend = self._backend(self.PROBEABLE, calls)
-        await backend.describe_all("udid", probe=False)
-        assert calls == [], (
-            f"probe=False still issued {len(calls)} describe_point call(s); "
-            "this is 92% of the cost the flag exists to avoid"
-        )
+    async def test_probe_false_does_not_fill_and_counts_what_it_left(self):
+        from server.device.probing import FILL_REPORT, SKIPPED_CONTAINERS
+
+        commands: list = []
+        result = await self._backend(commands).describe_all("udid", probe=False)
+        assert "fill" not in commands[0]
+        assert SKIPPED_CONTAINERS.get() == 1
+        assert FILL_REPORT.get() is None
+        assert [e["type"] for e in result] == ["Application", "Group"]
 
     @pytest.mark.asyncio
-    async def test_the_static_tree_is_still_returned_when_probing_is_skipped(self):
-        """Skipping the probe must not skip the answer."""
-        calls: list = []
-        backend = self._backend(self.PROBEABLE, calls)
-        result = await backend.describe_all("udid", probe=False)
-        assert len(result) == 1
-        assert result[0]["type"] == "Group"
+    async def test_a_probing_read_with_no_report_counts_its_containers_as_skipped(self):
+        # Nothing says they were filled, so a lookup's miss there is not final.
+        from server.device.probing import FILL_REPORT, SKIPPED_CONTAINERS
+
+        await self._backend([], report=None).describe_all("udid")
+        assert SKIPPED_CONTAINERS.get() == 1
+        assert FILL_REPORT.get() is None
+
+    @pytest.mark.asyncio
+    async def test_filled_children_come_back_marked_and_placed(self):
+        tree = {"type": "Application", "AXLabel": "App",
+                "frame": {"x": 0, "y": 0, "width": 400, "height": 880},
+                "children": [dict(self.PROBEABLE, children=[{
+                    "type": "Button", "AXLabel": "Library", "probed": True,
+                    "frame": {"x": 20, "y": 800, "width": 80, "height": 80}}])]}
+        result = await self._backend([], tree=tree).describe_all("udid")
+        button = next(e for e in result if e["type"] == "Button")
+        assert button["probed"] is True and button["depth"] == 2
 
 
 class TestCancellationIsNotSwallowed:
@@ -764,14 +794,13 @@ class TestProbeFlagIsHonouredOnEveryPath:
         is already struggling.
         """
         backend = SimBridgeBackend(SimBridgeManager())
-        backend._fetch_nested = AsyncMock(side_effect=lambda *_a, **_k: [dict(self.TAB_BAR[0])])  # type: ignore[method-assign]
-        hits: list = []
+        commands: list = []
 
-        async def _describe_point(*_a, **_k):
-            hits.append(_a)
-            return None
+        async def send(cmd):
+            commands.append(cmd)
+            return {"ok": True, "tree": dict(self.TAB_BAR[0]), "fill": {"candidates": 1}}
 
-        backend.describe_point = _describe_point  # type: ignore[method-assign]
+        backend._send = send  # type: ignore[method-assign]
 
         poisoned = iter([True, False])
         with (
@@ -782,9 +811,9 @@ class TestProbeFlagIsHonouredOnEveryPath:
         ):
             await backend.describe_all("udid", probe=False)
 
-        assert backend._fetch_nested.await_count == 2, "the retry did not run"
-        assert hits == [], (
-            f"probe=False, yet {len(hits)} hit-test(s) ran — the retry after a "
+        assert len(commands) == 2, "the retry did not run"
+        assert not any(c.get("fill") for c in commands), (
+            "probe=False, yet the bridge was asked to fill -- the retry after a "
             "bridge reset dropped the caller's choice"
         )
 

@@ -217,8 +217,15 @@ TAB_BAR = {
 class TestSimBridgeReportsWhatItSkipped:
     def _backend(self):
         backend = SimBridgeBackend(SimBridgeManager())
-        backend._fetch_nested = AsyncMock(return_value=[dict(TAB_BAR)])  # type: ignore[method-assign]
-        backend.describe_point = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        # As the bridge reports (#817): its candidates always, and having
+        # filled them when asked to.
+        async def fetch(_udid, *, fill=False):
+            report = {"candidates": 1}
+            if fill:
+                report.update(swept=1, probes=4, added=0, capped=False, timed_out=False)
+            return [dict(TAB_BAR)], report
+
+        backend._fetch_nested = fetch  # type: ignore[method-assign]
         return backend
 
     @pytest.mark.parametrize("probe,expected", [(False, 1), (True, 0)])

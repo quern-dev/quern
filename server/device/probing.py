@@ -6,18 +6,17 @@ interactive subviews visible on screen. The workaround is to issue a series
 of hit-test queries across the container's bounds and treat each unique
 result as a discovered child.
 
-The probing logic here is backend-agnostic — it takes a `describe_point`
-callable so the caller can plug in either `IdbBackend.describe_point`
-(subprocess to `idb ui describe-point`) or
-`SimBridgeBackend.describe_point` (AXPTranslator's `objectAtPoint:` via
-the sim-bridge subprocess).
+The sweep here takes a `describe_point` callable, and idb is what uses it
+(`IdbBackend.describe_point`, a subprocess per point). sim-bridge fills its
+containers itself, inside the bridge, in the same command as the read (#817):
+asked from here one point at a time, each hit test waited its turn behind the
+bridge's lock. Its report of the pass is `FILL_REPORT`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextvars
-import math
 from collections.abc import Awaitable, Callable
 
 #: How many childless containers the last tree read in this context left
@@ -28,6 +27,33 @@ from collections.abc import Awaitable, Callable
 #: probing; one that skipped none has its answer.
 SKIPPED_CONTAINERS: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "quern_skipped_containers", default=None)
+
+#: What filling childless containers did on the last tree read in this
+#: context, where sim-bridge filled them (#817): the bridge's own report --
+#: candidates, swept, probes, added, capped, timed_out, ms. A cache hit
+#: restores the report of the read that made the cached tree. None where no
+#: read filled: idb, WDA, the push, a read made without probing, or a cache
+#: hit on a tree cached without a report.
+FILL_REPORT: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "quern_fill_report", default=None)
+
+
+def fill_incomplete_note(report: dict | None) -> str | None:
+    """What a fill that stopped early left out, or None for one that finished.
+
+    A container the pass did not reach was not found empty: its items are
+    simply not in the tree, so a lookup's miss there is not an answer.
+    """
+    if not report or not (report.get("capped") or report.get("timed_out")):
+        return None
+    why = "its time limit" if report.get("timed_out") else "its cap on hit tests"
+    return (
+        f"Filling childless containers stopped at {why} after "
+        f"{report.get('probes', 0)} hit tests, having reached "
+        f"{report.get('swept', 0)} of {report.get('candidates', 0)}: items "
+        "inside the one it was sweeping, or one it did not reach, may be "
+        "missing from this tree.")
+
 
 # Container role_descriptions whose children are often missing from describe-all
 PROBEABLE_ROLES = frozenset({
@@ -122,15 +148,8 @@ _frame_key = frame_key
 DescribePointFn = Callable[[str, float, float], Awaitable[dict | None]]
 
 
-#: A hit wider than this share of its container is not skipped across. A
-#: background group or the bar's own content view answers every point; jumping
-#: its right edge would step over every item inside it.
-SKIP_MAX_FRACTION = 0.5
-
-
 async def probe_container(
     udid: str, container: dict, describe_point: DescribePointFn,
-    *, adaptive: bool = False,
 ) -> list[dict]:
     """Probe a single container's interior to discover hidden children.
 
@@ -138,18 +157,8 @@ async def probe_container(
     width (at its vertical center) and returns deduplicated hits, excluding
     the container itself.
 
-    `adaptive` probes one point at a time and skips the rest of an element it
-    has hit: the next point is the first point of the fixed sweep's own grid
-    at or past the hit's right edge. So every point it probes is one the fixed
-    sweep probes, and every fixed point outside an element already hit is
-    still probed -- gaps are crossed PROBE_STEP at a time, which #196 measured
-    is what 22 pt toolbar gaps need. Only an element lying wholly within the
-    span of one already hit can be missed. Nothing is skipped past a hit wider
-    than SKIP_MAX_FRACTION of the container, or one whose frame does not cover
-    the point it answered for. For a backend whose
-    `describe_point` calls are serialised anyway (sim-bridge's lock) it costs
-    no concurrency; one whose calls overlap (idb's subprocesses) keeps the
-    fixed fan-out.
+    idb's backend uses it; sim-bridge fills containers itself, inside the
+    bridge (#817), with the adaptive sweep this module used to carry for it.
     """
     frame = container.get("frame")
     if not frame:
@@ -158,9 +167,6 @@ async def probe_container(
     x_start = float(frame.get("x", 0))
     width = float(frame.get("width", 0))
     y_center = float(frame.get("y", 0)) + float(frame.get("height", 0)) / 2
-
-    if adaptive:
-        return await _probe_adaptively(udid, frame, x_start, width, y_center, describe_point)
 
     probe_xs: list[float] = []
     x = x_start + PROBE_STEP / 2
@@ -186,48 +192,6 @@ async def probe_container(
     return discovered
 
 
-async def _probe_adaptively(
-    udid: str, frame: dict, x_start: float, width: float, y_center: float,
-    describe_point: DescribePointFn,
-) -> list[dict]:
-    """`probe_container(adaptive=True)`: one point at a time, skipping the
-    rest of each element hit."""
-    container_key = _frame_key(frame)
-    seen: set[tuple[int, int, int, int]] = set()
-    discovered: list[dict] = []
-    end = x_start + width
-    first = x_start + PROBE_STEP / 2
-    x = first
-    while x < end:
-        element = await describe_point(udid, x, y_center)
-        step_to = x + PROBE_STEP
-        if element is not None:
-            hit = element.get("frame") or {}
-            key = _frame_key(hit)
-            if key is not None and key != container_key:
-                if key not in seen:
-                    seen.add(key)
-                    discovered.append(element)
-                left = float(hit.get("x", 0))
-                hit_width = float(hit.get("width", 0))
-                right = left + hit_width
-                top = float(hit.get("y", 0))
-                bottom = top + float(hit.get("height", 0))
-                # Only an element actually under this point -- across and down:
-                # a frame on another row says nothing about this one
-                # (CodeRabbit on #801) -- and narrow enough to be one item
-                # rather than something spanning the bar.
-                if (0 < hit_width <= width * SKIP_MAX_FRACTION
-                        and left <= x < right and top <= y_center < bottom):
-                    # Back onto the fixed sweep's grid, at or past the right
-                    # edge (CodeRabbit on #801): the same points as the fixed
-                    # sweep in every gap, not a grid shifted by each skip.
-                    steps = math.ceil((right - first) / PROBE_STEP)
-                    step_to = max(step_to, first + steps * PROBE_STEP)
-        x = step_to
-    return discovered
-
-
 def merge_probed_into_flat(flat: list[dict], probed: list[dict]) -> None:
     """Append probed elements to `flat`, skipping ones whose frame already exists."""
     if not probed:
@@ -241,5 +205,6 @@ def merge_probed_into_flat(flat: list[dict], probed: list[dict]) -> None:
         key = _frame_key(el.get("frame"))
         if key is None or key in existing:
             continue
+        el["probed"] = True
         flat.append(el)
         existing.add(key)

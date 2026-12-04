@@ -2828,12 +2828,16 @@ class UIElement(BaseModel):
     #: What covers it, when `occluded`: {"type", "label", "identifier"}, or
     #: "off_screen" when its tap point is outside the app's frame.
     occluded_by: dict[str, str | None] | str | None = None
+    #: True for an element the tree walk did not list, found by hit-testing a
+    #: container it reported as childless (#817) -- a tab bar's tabs, a nav
+    #: bar's buttons. Absent otherwise.
+    probed: bool | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_on_screen(self, handler):
         data = handler(self)
         if isinstance(data, dict):
-            for key in ("on_screen", "occluded", "occluded_by"):
+            for key in ("on_screen", "occluded", "occluded_by", "probed"):
                 if key in data and data[key] is None:
                     data.pop(key)
         return data

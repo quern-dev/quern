@@ -1019,6 +1019,15 @@ func axChildren(of element: NSObject) -> [NSObject] {
 
 // MARK: - AX Frame Transform
 
+/// The process a translation belongs to, or nil when it cannot be read.
+func translationPid(_ t: NSObject) -> Int32? {
+    let pidSel = NSSelectorFromString("pid")
+    guard t.responds(to: pidSel) else { return nil }
+    typealias PidFn = @convention(c) (AnyObject, Selector) -> Int32
+    let pid = unsafeBitCast(t.method(for: pidSel), to: PidFn.self)(t, pidSel)
+    return pid > 0 ? pid : nil
+}
+
 /// Whether the front process is SpringBoard, by its executable's path: a
 /// simulator's processes are the Mac's own, so the translation's pid names
 /// one. Nil when the pid or path cannot be read.
@@ -1314,14 +1323,17 @@ func objectAtPointOnTranslator(
     ) as? NSObject
 }
 
-func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? = nil) -> Any? {
+/// The tree, as describeUI walked it, and what filling its childless
+/// containers did (#817): nil where the read was a hit test.
+func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? = nil,
+                fill: FillOptions = FillOptions()) -> (tree: Any?, fill: [String: Any]?) {
     guard sharedTranslator != nil else {
         logErr("[ax] translator not available")
-        return nil
+        return (nil, nil)
     }
     guard let device = resolveDevice(udid: udid) else {
         logErr("[ax] device not found: \(udid)")
-        return nil
+        return (nil, nil)
     }
 
     let token = UUID().uuidString
@@ -1333,29 +1345,54 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
         currentToken = ""
     }
 
-    guard let translator = sharedTranslator else { return nil }
+    guard let translator = sharedTranslator else { return (nil, nil) }
     guard let translation = frontmostApplication(translator: translator, token: token) else {
         logErr("[ax] no frontmost application for udid=\(udid)")
-        return nil
+        return (nil, nil)
     }
     stampTranslation(token: token, on: translation)
 
     guard let rootElement = macPlatformElement(translator: translator, translation: translation) else {
         logErr("[ax] no mac platform element from translation")
-        return nil
+        return (nil, nil)
     }
     stampElementTranslation(token: token, on: rootElement)
     stampSubtree(rootElement, token: token)
 
+    let lit = litPanel(udid: udid, device: device)
     let transform = axTransform(udid: udid, device: device, root: rootElement,
-                                front: translation, lit: litPanel(udid: udid, device: device))
+                                front: translation, lit: lit)
 
     var tree = walkElement(rootElement, transform: transform, depth: 0,
                           deadline: deadline, nested: true)
 
     if let hx = hitX, let hy = hitY {
-        return hitTest(tree, x: hx, y: hy) ?? tree
+        return (hitTest(tree, x: hx, y: hy) ?? tree, nil)
     }
+    // Filled before the root's extra attributes go on, and with a deadline of
+    // its own: the walk may have used most of the read's, and a probe asked
+    // past a deadline answers nothing, which would read as an empty bar.
+    let fillDeadline = Date().addingTimeInterval(fillTimeout)
+    if fill.enabled {
+        sharedDispatcher.register(device: device, token: token, deadline: fillDeadline)
+    }
+    let displayId = lit?.screenID ?? 0
+    let walkedPid = translationPid(translation)
+    let filled = fillContainers(tree, options: fill, deadline: fillDeadline) { x, y in
+        // The lit panel's own display, as probePoint asks (#536).
+        let mac = transform.unmap(CGPoint(x: x, y: y))
+        guard let t = objectAtPointOnTranslator(translator: translator, point: mac,
+                                                displayId: displayId, token: token) else { return nil }
+        // A point asks the screen, not the walked app: one brought forward
+        // since the walk answers with its own elements, which are not this
+        // tree's. A pid either side cannot read is not a mismatch.
+        guard fillSameProcess(walkedPid, translationPid(t)) else { return nil }
+        stampTranslation(token: token, on: t)
+        guard let e = macPlatformElement(translator: translator, translation: t) else { return nil }
+        stampElementTranslation(token: token, on: e)
+        return walkElement(e, transform: transform, depth: 0, deadline: fillDeadline, nested: false)
+    }
+    tree = filled.tree
     // On the root only, and not on a hit-test's answer: it says whose tree
     // the whole read is, which one element does not.
     if let front = frontProcessAttrs(translation) {
@@ -1363,9 +1400,9 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
     }
 
     if nested {
-        return tree
+        return (tree, filled.stats)
     } else {
-        return flattenTree(tree)
+        return (flattenTree(tree), filled.stats)
     }
 }
 
@@ -1445,6 +1482,270 @@ func probePoint(udid: String, x: Double, y: Double, nested: Bool) -> Any? {
         return flattenTree(subtree)
     }
 }
+
+// MARK: - Filling childless containers (#817)
+//
+// The walk reports some bars with no children although their items are on
+// screen: Photos' nav and tab bars, Safari's Start Page tab group and its tab
+// overview's top bar. They are filled by hit-testing along them, here in the
+// bridge with the read's own token. Measured on Photos, a hit test is about
+// 3 ms in this process; asked one at a time from the server, each waited its
+// turn behind the bridge's lock, and probing was 2.2 s of the read. The
+// approach follows loupe's simcap (Apache-2.0); the code is quern's.
+
+struct FillOptions {
+    var enabled = false
+    /// Hit tests one read may spend, across every container.
+    var maxProbes = 96
+}
+
+/// Subroles of bars the walk is known to leave empty (the rule quern applied
+/// server-side before #817).
+let fillBarSubroles: Set<String> = ["Nav bar", "Tab bar", "Toolbar", "Navigation bar"]
+/// Types a childless container is filled for, whatever its label.
+let fillTypes: Set<String> = ["Group", "Toolbar", "TabGroup"]
+/// Between hit tests along a row: under the 44 pt minimum tap target, and
+/// what toolbar gaps of 22 pt need (#196).
+let fillStep = 20.0
+/// Between rows in a container taller than two of them.
+let fillRow = 44.0
+/// The pass's own deadline. The walk may have used most of the read's, and a
+/// hit test asked after it answers nothing, which would read as an empty bar.
+let fillTimeout = 2.0
+/// A hit wider than this share of its container is not skipped across: a
+/// background view answering every point would step over every item in it.
+let fillSkipMaxFraction = 0.5
+/// Hits never skipped across, whatever their width: a container or a
+/// background answers the points around an item drawn in front of it, so the
+/// points it spans may each answer something else.
+let fillNoSkipTypes: Set<String> = fillTypes.union(["Other", "Image", "ScrollView"])
+
+/// The walked tree as objects, so a container's children can be added in place.
+final class FillNode {
+    var d: [String: Any]
+    var kids: [FillNode]
+    /// Whether the walk listed children at all: one cut short by the deadline
+    /// or the depth limit has no `children` key, which is kept as it was.
+    let listed: Bool
+    init(_ dict: [String: Any]) {
+        var own = dict
+        let children = own.removeValue(forKey: "children") as? [[String: Any]]
+        d = own
+        listed = children != nil
+        kids = (children ?? []).map(FillNode.init)
+    }
+    var json: [String: Any] {
+        var out = d
+        if listed || !kids.isEmpty { out["children"] = kids.map(\.json) }
+        return out
+    }
+    func collect(_ into: inout [FillNode]) {
+        into.append(self)
+        for k in kids { k.collect(&into) }
+    }
+}
+
+func fillRect(_ d: [String: Any]) -> CGRect? {
+    guard let f = d["frame"] as? [String: Double], let x = f["x"], let y = f["y"],
+          let w = f["width"], let h = f["height"] else { return nil }
+    return CGRect(x: x, y: y, width: w, height: h)
+}
+
+/// An element's identity for de-duplication: type, label, identifier and frame.
+/// Not the frame alone: a button that exactly fills its group is a new element.
+/// Fields, not one joined string, so no label can collide with another split.
+struct FillKey: Hashable {
+    let type: String, label: String, id: String
+    let x: Int, y: Int, width: Int, height: Int
+}
+
+func fillKey(_ d: [String: Any]) -> FillKey {
+    let f = fillRect(d) ?? .zero
+    return FillKey(type: d["type"] as? String ?? "", label: d["AXLabel"] as? String ?? "",
+                   id: d["AXUniqueId"] as? String ?? "",
+                   x: Int(f.minX.rounded()), y: Int(f.minY.rounded()),
+                   width: Int(f.width.rounded()), height: Int(f.height.rounded()))
+}
+
+/// A bar known to hide its items: swept even when its centre answers as
+/// itself, since a nav bar with no title has nothing at its centre.
+func isKnownBar(_ d: [String: Any]) -> Bool {
+    let type = d["type"] as? String ?? ""
+    if type == "Toolbar" || type == "TabGroup" { return true }
+    if fillBarSubroles.contains(d["role_description"] as? String ?? "") { return true }
+    guard type == "Group" else { return false }
+    if (d["AXLabel"] as? String ?? "").lowercased().contains("tab bar") { return true }
+    // A SwiftUI pushed screen's nav bar: a plain group named for the screen,
+    // where a nav bar sits.
+    if let id = d["AXUniqueId"] as? String, !id.isEmpty, let f = fillRect(d) {
+        return f.minY < 120 && f.height > 0 && f.height <= 80
+    }
+    return false
+}
+
+/// Whether a hit belongs to the walked app: false only for two pids that
+/// were both read and differ.
+func fillSameProcess(_ walked: Int32?, _ hit: Int32?) -> Bool {
+    guard let walked, let hit else { return true }
+    return walked == hit
+}
+
+func isFillCandidate(_ d: [String: Any]) -> Bool {
+    fillTypes.contains(d["type"] as? String ?? "")
+        || fillBarSubroles.contains(d["role_description"] as? String ?? "")
+}
+
+/// Fill the tree's childless containers by hit test, and say what that did.
+///
+/// A candidate is a childless Group, Toolbar or TabGroup (or a bar by subrole)
+/// whose centre is on screen. Known bars go first, so a cap spent on plain
+/// groups never starves them. A plain group answering at its centre as itself
+/// is a leaf, and costs that one probe. Every element found inside a container
+/// is added as its child, marked `probed`.
+///
+/// The report counts the candidates whether or not it fills them, so a read
+/// that did not fill can say how many it left. `capped` and `timed_out` say
+/// the pass stopped with candidates or points left unprobed: what it did not
+/// reach was not found empty.
+///
+/// Pure: `hit` is the hit test, in device points, and this section touches
+/// nothing else, so `tests/test_sim_bridge_fill.py` compiles it on its own and
+/// drives it with fake screens.
+func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
+                    now: () -> Date = Date.init,
+                    hit: (Double, Double) -> [String: Any]?)
+    -> (tree: [String: Any], stats: [String: Any]) {
+    let root = FillNode(tree)
+    var all: [FillNode] = []
+    root.collect(&all)
+    let screen = fillRect(root.d) ?? .zero
+    let candidates = all.filter { n in
+        // Listed as empty, not cut short: a container the walk never
+        // enumerated would be given a partial list as if it were the whole.
+        guard n !== root, n.listed, n.kids.isEmpty, isFillCandidate(n.d), let f = fillRect(n.d),
+              f.width > 0, f.height > 0 else { return false }
+        return screen.contains(CGPoint(x: f.midX, y: f.midY))
+    }
+    var stats: [String: Any] = ["candidates": candidates.count]
+    guard options.enabled else { return (tree, stats) }
+    guard !candidates.isEmpty else {
+        // A pass that had nothing to do finished: the same report, all zero.
+        stats.merge(["swept": 0, "probes": 0, "added": 0, "capped": false,
+                     "timed_out": false, "ms": 0]) { $1 }
+        return (tree, stats)
+    }
+
+    let started = now()
+    let ordered = candidates.filter { isKnownBar($0.d) } + candidates.filter { !isKnownBar($0.d) }
+    var seen = Set(all.map { fillKey($0.d) })
+    var budget = options.maxProbes
+    var probes = 0, added = 0, swept = 0
+    var capped = false, timedOut = false
+
+    enum Probe { case stop, miss, hit([String: Any]) }
+    func probe(_ x: Double, _ y: Double) -> Probe {
+        if budget <= 0 { capped = true; return .stop }
+        if now() >= deadline { timedOut = true; return .stop }
+        budget -= 1
+        probes += 1
+        // A hit test cut short by the deadline answers nothing, like a miss:
+        // that one was not answered, whether or not another point follows.
+        guard let h = hit(x, y) else {
+            if now() >= deadline { timedOut = true }
+            return .miss
+        }
+        return .hit(h)
+    }
+
+    var stopped = false
+    for c in ordered where !stopped {
+        guard let f = fillRect(c.d) else { continue }
+        let own = fillKey(c.d)
+        // Inside by its centre, not its whole frame: Photos' "Library, 6
+        // Photos" heading overhangs its nav bar above and below, and is the
+        // bar's title all the same.
+        func take(_ h: [String: Any]) {
+            let key = fillKey(h)
+            guard key != own, !seen.contains(key), let hf = fillRect(h),
+                  hf.width > 0, hf.height > 0, f.contains(CGPoint(x: hf.midX, y: hf.midY))
+            else { return }
+            seen.insert(key)
+            var found = h
+            found["probed"] = true
+            c.kids.append(FillNode(found))
+            added += 1
+        }
+        // Swept once a hit test has run on it, not when it was reached: a
+        // stop before the first counts it among those left.
+        let probesBefore = probes
+        defer { if probes > probesBefore { swept += 1 } }
+        // A plain group is asked at its centre first. Answering as itself, it
+        // is a leaf. Answering nothing, it is not hit-testable, which a
+        // wrapper of items is not either -- Safari's tab overview bar has
+        // nothing at its centre -- so a bar-height one is swept; a taller one
+        // is not, or one blank panel could spend the cap on every read.
+        if !isKnownBar(c.d) {
+            switch probe(f.midX, f.midY) {
+            case .stop: stopped = true; continue
+            case .miss:
+                if f.height > 2 * fillRow { continue }
+            case .hit(let h):
+                if fillKey(h) == own { continue }
+                take(h)
+            }
+        }
+        // One row through the middle of a bar; one per 44 pt in anything taller.
+        let rows = f.height <= 2 * fillRow
+            ? [f.midY] : Array(stride(from: f.minY + fillRow / 2, to: f.maxY, by: fillRow))
+        rowLoop: for y in rows {
+            let first = f.minX + fillStep / 2
+            // A bar narrower than one step has no grid point: ask its middle.
+            var x = first < f.maxX ? first : f.midX
+            while x < f.maxX {
+                var next = x + fillStep
+                // A container is a candidate by its centre, and may overhang
+                // the screen: a point off it answers nothing and spends budget.
+                if !screen.contains(CGPoint(x: x, y: y)) {
+                    x = next
+                    continue
+                }
+                switch probe(x, y) {
+                case .stop:
+                    stopped = true
+                    break rowLoop
+                case .miss:
+                    break
+                case .hit(let h):
+                    take(h)
+                    // Past the rest of an item actually under this point, back
+                    // onto the row's own grid: the same points in every gap.
+                    if let hf = fillRect(h), fillKey(h) != own, hf.width > 0,
+                       !fillNoSkipTypes.contains(h["type"] as? String ?? ""),
+                       hf.width <= f.width * fillSkipMaxFraction,
+                       hf.minX <= x, x < hf.maxX, hf.minY <= y, y < hf.maxY {
+                        let steps = ((hf.maxX - first) / fillStep).rounded(.up)
+                        next = max(next, first + steps * fillStep)
+                    }
+                }
+                x = next
+            }
+        }
+        c.kids.sort { a, b in
+            let fa = fillRect(a.d) ?? .zero, fb = fillRect(b.d) ?? .zero
+            let ra = Int((fa.midY - f.minY) / fillRow), rb = Int((fb.midY - f.minY) / fillRow)
+            return ra != rb ? ra < rb : fa.minX < fb.minX
+        }
+    }
+    stats["swept"] = swept
+    stats["probes"] = probes
+    stats["added"] = added
+    stats["capped"] = capped
+    stats["timed_out"] = timedOut
+    stats["ms"] = Int(now().timeIntervalSince(started) * 1000)
+    return (added > 0 ? root.json : tree, stats)
+}
+
+// MARK: - End of container filling
 
 // MARK: - HID Input Injection
 
@@ -2559,9 +2860,16 @@ func handleCommand(_ dict: [String: Any]) {
         let hitX = dict["x"] as? Double
         let hitY = dict["y"] as? Double
 
-        if let result = describeUI(udid: udid, nested: nested, hitX: hitX, hitY: hitY) {
+        var fill = FillOptions()
+        fill.enabled = dict["fill"] as? Bool ?? false
+        if let cap = dict["max_fill_probes"] as? Int, cap >= 0 { fill.maxProbes = cap }
+
+        let read = describeUI(udid: udid, nested: nested, hitX: hitX, hitY: hitY, fill: fill)
+        if let result = read.tree {
             if hitX != nil && hitY != nil {
                 respond(["ok": true, "element": result])
+            } else if let stats = read.fill {
+                respond(["ok": true, "tree": result, "fill": stats])
             } else {
                 respond(["ok": true, "tree": result])
             }
