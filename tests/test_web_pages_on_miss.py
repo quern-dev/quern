@@ -144,11 +144,18 @@ class TestGetElementState:
         assert bridge.forced() == 0
 
     async def test_a_backend_that_is_not_sim_bridge_is_not_asked(self):
-        """idb has no web pass: a second read would be the same read."""
-        bridge = _Bridge()
+        """idb has no web pass, and sets no report: a second read would be
+        the same read."""
+        reads: list[dict] = []
+
+        async def idb(udid, **kw):
+            reads.append(kw)
+            return [dict(e) for e in NATIVE]
+        ctrl = _controller(_Bridge(), via_bridge=False)
+        ctrl.idb.describe_all = idb  # type: ignore[method-assign]
         with pytest.raises(DeviceError):
-            await _controller(bridge, via_bridge=False).get_element(label="Search", udid=SIM)
-        assert bridge.forced() == 0
+            await ctrl.get_element(label="Search", udid=SIM)
+        assert len(reads) == 1, f"read {len(reads)} times"
 
 
 class TestWaitForElement:

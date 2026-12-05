@@ -262,8 +262,11 @@ class TestStoppingEarly:
         assert out["stats"]["timed_out"] is True
 
     def test_a_hit_that_answered_nothing_past_the_deadline_is_not_a_miss(self, web: Web):
-        out = web(screen=[], hit_delay_s=1.0, deadline_s=1.0)
-        assert out["asked"] == [[50.0, 50.0]]
+        # The grid's last point, so no later point's own check can say it.
+        rows = [el("Button", 0, y, 400, 100, f"row {y}") for y in range(0, 700, 100)]
+        last = [el("Button", x, 700, 100, 100, f"cell {x}") for x in (0, 100, 200)]
+        out = web(tree=app(*rows, *last), screen=[], hit_delay_s=1.0, deadline_s=1.0)
+        assert out["asked"] == [[350.0, 750.0]]
         assert out["stats"]["timed_out"] is True
 
     def test_a_pass_that_finished_did_not_time_out(self, web: Web):
