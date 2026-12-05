@@ -473,6 +473,7 @@ async def get_ui_elements(
             # again: the occlusion check re-reads the screen, and that read
             # would replace them with its own (#817).
             fill_report = controller.fill_report()
+            web_report = controller.web_report()
             note = controller.read_note()
             # Before the dump, so the elements carry what it set (#816), and on
             # copies: the read may be the cached list, and a later read served
@@ -494,6 +495,11 @@ async def get_ui_elements(
             # them (#817): the elements it added carry `probed`.
             if isinstance(fill_report, dict):
                 body["probing"] = fill_report
+            # Whether this read looked for web pages, and what it found (#817):
+            # `ran` false is a read that did not look, so a page's absence from
+            # it is no answer. The elements it added carry `web_page`.
+            if isinstance(web_report, dict):
+                body["web_pages"] = web_report
             # `element_count` here has the same problem it has on the summary:
             # a tree read that timed out falls back to a container skeleton,
             # and a small count is indistinguishable from a simple screen.
@@ -542,6 +548,13 @@ async def _ui_text_response(
         notes.append(("occlusion", occ.get("note") or (
             f"{occ['checked']} checked, {occ['occluded']} occluded, "
             f"{occ['could_not_check']} could not be checked")))
+    if isinstance(web := body.get("web_pages"), dict):
+        # The same fields the JSON answer carries, `ran` first: a read that
+        # did not look for pages is no answer about them (#817).
+        order = ["ran"] + [k for k in web if k != "ran"]
+        notes.append(("web_pages", ", ".join(
+            f"{k} {str(web[k]).lower() if isinstance(web[k], bool) else web[k]}"
+            for k in order if k in web)))
     text = render_ui_text(
         elements, udid=udid, backend=body.get("backend"),
         orientation=orientation, orientation_note=why,

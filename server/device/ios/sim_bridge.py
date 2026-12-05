@@ -695,6 +695,7 @@ class SimBridgeBackend:
         snapshot_depth: int | None = None,
         source_timeout: float | None = None,
         probe: bool = True,
+        web_pages: bool = False,
         _recovered: bool = False,
     ) -> list[dict]:
         """Return flat list of UI elements.
@@ -717,11 +718,18 @@ class SimBridgeBackend:
         becomes `SKIPPED_CONTAINERS`, so a lookup that missed knows to read
         again with probing. Skip it when the caller knows its target is in the
         static tree; defaulting to True keeps every existing caller's answer.
+
+        A probing read also adds the web pages on screen where one is likely
+        (#817): in Safari, and in an app where the last such pass found one.
+        `web_pages` asks for the pass whatever is in front -- a lookup that
+        missed. Page nodes come back as the root's children, marked
+        ``web_page``, and the report is left in `probing.WEB_REPORT`.
         """
         async with self._mgr.admit():
             start = time.perf_counter()
 
-            nested, fill = await self._fetch_nested(udid, fill=probe)
+            web = "force" if web_pages else ("auto" if probe else "off")
+            nested, fill, web_report = await self._fetch_nested(udid, fill=probe, web=web)
             candidates = fill.get("candidates") if fill else None
             if not isinstance(candidates, int):
                 # The bridge is built from this tree's source, so a read with
@@ -738,6 +746,7 @@ class SimBridgeBackend:
             filled = probe and fill is not None
             probing.SKIPPED_CONTAINERS.set(0 if filled else candidates)
             probing.FILL_REPORT.set(fill if filled else None)
+            probing.WEB_REPORT.set(web_report)
 
             now = time.perf_counter()
             logger.info(
@@ -769,6 +778,7 @@ class SimBridgeBackend:
                     snapshot_depth=snapshot_depth,
                     source_timeout=source_timeout,
                     probe=probe,
+                    web_pages=web_pages,
                     _recovered=True,
                 ),
             )
@@ -782,7 +792,7 @@ class SimBridgeBackend:
     ) -> list[dict]:
         """Return nested tree with children arrays preserved (no probing)."""
         async with self._mgr.admit():
-            nested, _ = await self._fetch_nested(udid)
+            nested, _, _ = await self._fetch_nested(udid)
             # A wedge reaches this read as readily as the flat one -- same
             # bridge, same stale cache. Inside `admit()` for the same reason as
             # `describe_all` above: the bound is re-entrant, so the re-read
@@ -797,23 +807,28 @@ class SimBridgeBackend:
             )
 
     async def _fetch_nested(
-        self, udid: str, *, fill: bool = False,
-    ) -> tuple[list[dict], dict | None]:
-        """The nested tree, and the bridge's report of filling its childless
-        containers (#817): None if it sent none."""
+        self, udid: str, *, fill: bool = False, web: str = "off",
+    ) -> tuple[list[dict], dict | None, dict | None]:
+        """The nested tree, and the bridge's reports of filling its childless
+        containers and of adding web pages (#817): None for one it sent none
+        of. `web` is "off", "auto" or "force"."""
         cmd: dict = {"cmd": "describe-ui", "udid": udid, "nested": True}
         if fill:
             cmd["fill"] = True
             cmd["max_fill_probes"] = MAX_FILL_PROBES
+        if web != "off":
+            cmd["web"] = web
         result = await self._send(cmd)
         report = result.get("fill")
         report = report if isinstance(report, dict) else None
+        web_report = result.get("web")
+        web_report = web_report if isinstance(web_report, dict) else None
         tree = result.get("tree")
         if isinstance(tree, dict):
-            return [tree], report
+            return [tree], report, web_report
         if isinstance(tree, list):
-            return tree, report
-        return [], report
+            return tree, report, web_report
+        return [], report, web_report
 
     async def describe_all_flat(
         self,
