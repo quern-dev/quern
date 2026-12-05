@@ -893,11 +893,21 @@ final class TokenDispatcher: NSObject, @unchecked Sendable {
                 return TokenDispatcher.emptyResponse()
             }
             let remaining = max(0, deadline.timeIntervalSinceNow)
-            if remaining <= 0 { return TokenDispatcher.emptyResponse() }
+            if remaining <= 0 {
+                axRequestCutByDeadline = true
+                return TokenDispatcher.emptyResponse()
+            }
             let timeout = min(remaining, 10.0)
-            return self.sendAccessibilityRequest(
+            guard let response = self.sendAccessibilityRequest(
                 request, to: device, timeout: timeout
-            ) ?? TokenDispatcher.emptyResponse()
+            ) else {
+                // Timed out against the deadline rather than its own cap:
+                // the answer is empty because time ran out, not because
+                // there was nothing (CodeRabbit on #854).
+                if remaining <= 10.0 { axRequestCutByDeadline = true }
+                return TokenDispatcher.emptyResponse()
+            }
+            return response
         }
         return block
     }
@@ -1050,6 +1060,7 @@ func isWebContentPid(_ pid: Int32?) -> Bool {
 func webArea(from hit: NSObject, token: String, transform: AXFrameTransform,
              deadline: Date) -> (area: [String: Any], complete: Bool) {
     walkStoppedAtDeadline = false
+    axRequestCutByDeadline = false
     let pid = (hit.value(forKey: "translation") as? NSObject).flatMap(translationPid)
     var area = hit
     for _ in 0..<maxDepth {
@@ -1074,7 +1085,7 @@ func webArea(from hit: NSObject, token: String, transform: AXFrameTransform,
         stampElementTranslation(token: token, on: kid)
         return walkElement(kid, transform: transform, depth: 1, deadline: deadline, nested: true)
     }
-    return (walked, !walkStoppedAtDeadline)
+    return (walked, !walkStoppedAtDeadline && !axRequestCutByDeadline)
 }
 
 /// Per simulator, the app whose last web pass found a page (#817), so the
@@ -1291,6 +1302,14 @@ func walkElement(
 /// `webArea`, so a page is known cut short by what the walk did rather than
 /// by the clock after it (CodeRabbit on #854).
 nonisolated(unsafe) var walkStoppedAtDeadline = false
+
+/// Set by the token dispatcher when a request came back empty because the
+/// deadline ran out -- asked past it, or still in flight when it passed --
+/// which reads exactly like an element with nothing to say: no children, no
+/// label. Cleared and read by `webArea`, beside `walkStoppedAtDeadline`: a
+/// request that finished in time never sets it, so a page read in full and
+/// returned late stays complete (CodeRabbit on #854).
+nonisolated(unsafe) var axRequestCutByDeadline = false
 
 /// Flatten a nested tree into a flat list of element dicts (no children key).
 func flattenTree(_ dict: [String: Any]) -> [[String: Any]] {
