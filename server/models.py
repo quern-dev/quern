@@ -2832,12 +2832,18 @@ class UIElement(BaseModel):
     #: container it reported as childless (#817) -- a tab bar's tabs, a nav
     #: bar's buttons. Absent otherwise.
     probed: bool | None = None
+    #: True for an element of a web page on a simulator, which the tree walk
+    #: never reaches: found by hit test and added under the app, with the page
+    #: itself (#817). An ordinary element otherwise -- tapped and found by
+    #: label like any other, and read fresh with the tree, unlike the elements
+    #: `get_web_content` keeps. Absent otherwise.
+    web_page: bool | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_on_screen(self, handler):
         data = handler(self)
         if isinstance(data, dict):
-            for key in ("on_screen", "occluded", "occluded_by", "probed"):
+            for key in ("on_screen", "occluded", "occluded_by", "probed", "web_page"):
                 if key in data and data[key] is None:
                     data.pop(key)
         return data

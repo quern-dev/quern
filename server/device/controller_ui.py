@@ -28,6 +28,7 @@ from server.device.media.screenshots import annotate_screenshot
 from server.device.probing import (
     FILL_REPORT,
     SKIPPED_CONTAINERS,
+    WEB_REPORT,
     fill_incomplete_note,
     frame_key,
 )
@@ -1134,6 +1135,14 @@ PUSHED_MISS_DETAIL = (
     "holds what VoiceOver can reach, with a row's texts merged into one label; "
     "pass snapshot_depth to look through WDA instead")
 
+#: Said on a wait that timed out while the last poll's web page search was
+#: cut short (#817): a not_exists wait does not pass on such a poll, so its
+#: timeout says why, rather than reading as an element it kept seeing.
+WEB_CUT_SHORT_NOTE = (
+    "The last poll's search for web pages on screen ran out of time before "
+    "reading every page, retry included, so an element it did not find there "
+    "was not shown to be absent. A not_exists wait does not pass on such a poll.")
+
 
 #: Below the header's last control, an upward swipe starts this far down:
 #: the bar itself, which the push does not list, ends below its controls.
@@ -1317,6 +1326,7 @@ class DeviceControllerUI:
     - self._ui_cache: dict[str, tuple[list[UIElement], float]]
     - self._ui_cache_backend: dict[str, str]
     - self._ui_cache_fill: dict[str, dict]
+    - self._ui_cache_web: dict[str, dict]
     - self._cache_ttl: float
     - self._cache_hits: int
     - self._cache_misses: int
@@ -1549,6 +1559,11 @@ class DeviceControllerUI:
         """What filling childless containers did on this request's last read
         (#817), where sim-bridge filled them; None where none was filled."""
         return FILL_REPORT.get()
+
+    def web_report(self) -> dict | None:
+        """What adding web pages did on this request's last read (#817),
+        where sim-bridge was asked whether to; None otherwise."""
+        return WEB_REPORT.get()
 
     #: Backend name per device, written by `get_ui_elements` when it selects
     #: one. Read by the error paths that follow a read, so the label names the
@@ -4010,6 +4025,7 @@ class DeviceControllerUI:
         deepen_on_miss: bool = False,
         whole_screen: bool = False,
         lookup: bool = False,
+        web_pages: bool = False,
     ) -> tuple[list[UIElement], str]:
         """Native UI elements, plus any web content read by get_web_content.
 
@@ -4028,7 +4044,7 @@ class DeviceControllerUI:
             udid, use_cache, filter_label, filter_identifier, filter_type,
             snapshot_depth, source_timeout, mode,
             probe_containers=probe_containers, deepen_on_miss=deepen_on_miss,
-            whole_screen=whole_screen, lookup=lookup,
+            whole_screen=whole_screen, lookup=lookup, web_pages=web_pages,
         )
         # Not on a CoreDevice read: the push holds only what is on screen, and
         # marking asks WDA for the viewport, which would start it for nothing.
@@ -4055,6 +4071,7 @@ class DeviceControllerUI:
         deepen_on_miss: bool = False,
         whole_screen: bool = False,
         lookup: bool = False,
+        web_pages: bool = False,
     ) -> tuple[list[UIElement], str]:
         """Get UI accessibility elements with TTL-based caching and optional filtering.
 
@@ -4088,9 +4105,13 @@ class DeviceControllerUI:
         # nothing skipped, not as an earlier read's count (#196).
         SKIPPED_CONTAINERS.set(None)
         FILL_REPORT.set(None)
+        WEB_REPORT.set(None)
 
         # Bypass cache when snapshot_depth is provided (different depth = different tree shape)
         if snapshot_depth is not None:
+            use_cache = False
+        # Asked for the web pass (#817): a cached tree may be one made without it.
+        if web_pages:
             use_cache = False
 
         # Check cache (unless explicitly bypassed)
@@ -4114,6 +4135,7 @@ class DeviceControllerUI:
                     self._last_read_backend[resolved] = cached_by
                 _READ_BY.set(cached_by)
                 FILL_REPORT.set(self._ui_cache_fill.get(resolved))
+                WEB_REPORT.set(self._ui_cache_web.get(resolved))
                 if unfilled := fill_incomplete_note(FILL_REPORT.get()):
                     _READ_NOTE.set(_joined(_READ_NOTE.get(), unfilled))
 
@@ -4338,17 +4360,23 @@ class DeviceControllerUI:
         )
         if pushed_raw is not None:
             raw = pushed_raw
-        elif mode == "flat" and hasattr(backend, "describe_all_flat"):
+        elif (mode == "flat" and hasattr(backend, "describe_all_flat")
+              # sim-bridge's flat read is its nested one, which alone takes
+              # the page search: a lookup's forced look must not lose it to
+              # the flat path (CodeRabbit on #854).
+              and not (web_pages and backend is self.sim_bridge)):
             raw = await backend.describe_all_flat(
                 resolved, snapshot_depth=snapshot_depth,
                 source_timeout=source_timeout,
             )
             use_cache = False  # flat mode returns different elements
         else:
+            # Only sim-bridge adds web pages (#817); no other backend takes it.
+            web = {"web_pages": True} if web_pages and backend is self.sim_bridge else {}
             try:
                 raw = await backend.describe_all(
                     resolved, snapshot_depth=snapshot_depth,
-                    source_timeout=source_timeout, probe=probe_containers,
+                    source_timeout=source_timeout, probe=probe_containers, **web,
                 )
             except DeviceError as e:
                 if bare is None:
@@ -4407,6 +4435,10 @@ class DeviceControllerUI:
                     self._ui_cache_fill[resolved] = report
                 else:
                     self._ui_cache_fill.pop(resolved, None)
+                if (report := WEB_REPORT.get()) is not None:
+                    self._ui_cache_web[resolved] = report
+                else:
+                    self._ui_cache_web.pop(resolved, None)
 
             # Apply filters in memory if needed
             if has_filters:
@@ -4509,6 +4541,14 @@ class DeviceControllerUI:
             label_prefix=label_prefix, identifier=identifier,
             element_type=element_type, merged_labels=pushed,
         )
+        if not matches and (web := await self._web_pages_on_miss(
+                resolved, source_timeout=source_timeout,
+                snapshot_depth=shallow)) is not None:
+            elements = web
+            matches = find_element(
+                elements, label=label, label_contains=label_contains,
+                label_prefix=label_prefix, identifier=identifier,
+                element_type=element_type)
         deepened = None
         if (not matches and _deepen_allowed(snapshot_depth, deepen)
                 and not pushed and self._served_by_wda(resolved)):
@@ -4790,6 +4830,35 @@ class DeviceControllerUI:
                     element_type=element_type,
                     merged_labels=_READ_BY.get() == self.coredevice_ax.TOOL_NAME,
                 )
+            # Every poll that misses, not once a wait: a page may appear
+            # after the first poll, and a not_exists wait that never looked
+            # in the page would pass on an element that is there (#817).
+            if not matches:
+                try:
+                    web = await self._web_pages_on_miss(
+                        resolved, filter_label=filter_label, filter_identifier=identifier,
+                        filter_type=element_type, mode=mode, snapshot_depth=poll_depth)
+                except DeviceError as e:
+                    left = timeout - (time.time() - start_time)
+                    if not screen_not_ready(e) or left <= 0:
+                        raise
+                    await asyncio.sleep(min(interval, left))
+                    continue
+                if web is not None:
+                    matches = find_element(
+                        web, label=label, label_contains=label_contains,
+                        label_prefix=label_prefix, identifier=identifier,
+                        element_type=element_type)
+
+            # Measured again after the reads: a page search can take its
+            # full 2 s, and a poll that started inside the timeout must not
+            # buy another past it (CodeRabbit on #854).
+            elapsed = time.time() - start_time
+
+            # A miss on a page search that was cut short, retry included,
+            # is not an absence: the element may be on the part it did not
+            # read (CodeRabbit on #854). Per poll, so the next may finish.
+            web_cut_short = not matches and self._web_search_incomplete()
 
             # Get first match (or None if no matches)
             current_element = matches[0] if matches else None
@@ -4815,7 +4884,8 @@ class DeviceControllerUI:
             ever_found = ever_found or current_element is not None
 
             # Check condition
-            if checker(current_element):
+            if checker(current_element) and not (
+                    condition == WaitCondition.NOT_EXISTS and web_cut_short):
                 result = {
                     "matched": True,
                     "elapsed_seconds": round(elapsed, 2),
@@ -4871,6 +4941,8 @@ class DeviceControllerUI:
                     result["match_count"] = last_count
                 if hint:
                     result["web_content_hint"] = hint
+                if web_cut_short:
+                    result["web_pages_note"] = WEB_CUT_SHORT_NOTE
                 if note := self.read_note():
                     result["warning"] = note
                 if pushed:
@@ -5360,6 +5432,14 @@ class DeviceControllerUI:
             label_prefix=label_prefix, identifier=identifier,
             element_type=element_type, merged_labels=pushed,
         )
+        if not matches and (web := await self._web_pages_on_miss(
+                depth_for, filter_label=filter_label, filter_identifier=identifier,
+                filter_type=element_type, source_timeout=source_timeout)) is not None:
+            elements = web
+            matches = find_element(
+                elements, label=label, label_contains=label_contains,
+                label_prefix=label_prefix, identifier=identifier,
+                element_type=element_type)
         # Through WDA, a match is not yet a tap target: WDA reports every cell
         # of a table, on screen or not, and elements under the keyboard. Only
         # one whose centre is on screen and that XCUITest calls hittable is
@@ -7250,6 +7330,45 @@ class DeviceControllerUI:
                 "it (auto-capitalization, auto-correction or smart punctuation), or "
                 "keystrokes were lost.")
 
+    async def _web_pages_on_miss(self, resolved: str, **read) -> list[UIElement] | None:
+        """One more read, adding the web pages on screen, for a lookup whose
+        read found nothing (#817): its elements, or None where it would add
+        nothing.
+
+        Nothing in a simulator's tree says a screen has a page -- a WKWebView
+        is missing from it, identifier and all -- so a read adds pages only
+        where one is likely, and a miss is the other place to look. Measured on
+        iOS 27.2, the pass costs 12-28 hit tests (36-254 ms) on a screen with
+        no page, which is why it is not on every read. None where sim-bridge
+        did not make the read, and where its pass already ran: that read has
+        its answer -- unless it was cut short: a pass that timed out did not
+        read every page it covers, so it is run again (CodeRabbit on #854).
+        Whether the read made here was cut short too is
+        `_web_search_incomplete`. `read` is the lookup's own read's arguments.
+        """
+        if _READ_BY.get() != self.sim_bridge.TOOL_NAME:
+            return None
+        report = WEB_REPORT.get()
+        if report is not None and report.get("ran") and not report.get("timed_out"):
+            return None
+        elements, _ = await self.get_ui_elements(
+            resolved, lookup=True, web_pages=True, **read)
+        if _READ_BY.get() != self.sim_bridge.TOOL_NAME and report is not None:
+            # sim-bridge went away between the reads, and the backend that
+            # took over has no page search and sets no report: the first
+            # read's own still says what is known -- a look cut short stays
+            # cut short, never an absence (CodeRabbit on #854).
+            WEB_REPORT.set(report)
+        return elements
+
+    @staticmethod
+    def _web_search_incomplete() -> bool:
+        """Whether this request's last read looked for web pages and was cut
+        short (#817): an element it did not find there was not found absent,
+        so a not_exists wait must not pass on it."""
+        report = WEB_REPORT.get()
+        return bool(report and report.get("ran") and report.get("timed_out"))
+
     def _web_hint_for(self, udid: str, elements: list[UIElement]) -> str | None:
         """`_web_content_hint`, where get_web_content can act on it: an iOS
         simulator not served by WDA, whose web content was not already part
@@ -7257,6 +7376,10 @@ class DeviceControllerUI:
         if self._device_type(udid) != DeviceType.SIMULATOR or self._served_by_wda(udid):
             return None
         if self._web_overlay.get(udid):
+            return None
+        # The page is in the tree already (#817): get_web_content would add
+        # nothing a lookup could find.
+        if any(e.web_page for e in elements):
             return None
         return _web_content_hint(elements)
 
@@ -7285,6 +7408,11 @@ class DeviceControllerUI:
             whole_screen=whole_screen,
         )
         matches = self._matching_fields(elements, label, identifier)
+        if not matches and (web := await self._web_pages_on_miss(
+                read_udid, use_cache=False, snapshot_depth=snapshot_depth,
+                whole_screen=whole_screen)) is not None:
+            elements = web
+            matches = self._matching_fields(elements, label, identifier)
         if not matches:
             hint = self._web_hint_for(read_udid, elements)
             raise DeviceError(

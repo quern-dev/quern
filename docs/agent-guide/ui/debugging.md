@@ -59,7 +59,12 @@ native tree has collapsed to a bare `Application` (a presented web modal), a
 miss from `tap_element`, `type_text`, `get_element_state`, `clear_text` or a
 `wait_for_element` timeout tells you to call `get_web_content` first, and
 `tap_element` and `wait_for_element` also carry it as `web_content_hint`. Read
-that as "not visible to the tree yet", not "the field does not exist".
+that as "not visible to the tree yet", not "the field does not exist". On a
+simulator through sim-bridge the hint is left off once the page's elements are
+in the tree. A page search that was cut short (`timed_out: true` in
+`web_pages`) can leave part of a page out, though, so when that is the case
+`get_web_content` can still find what is missing, through the Web Inspector,
+for later lookups to use.
 
 If the response reports `anchored: false`, the page was found but its position
 on screen could not be confirmed, and the elements are withheld rather than

@@ -23,8 +23,9 @@ from server.device.ios import ax_recovery
 from server.device.ios.idb import IdbBackend
 from server.device.ios.sim_bridge import SimBridgeBackend, SimBridgeManager
 
-#: What `_fetch_nested` answers: the nested tree, and the fill report.
-NestedRead = tuple[list[dict], dict | None]
+#: What `_fetch_nested` answers: the nested tree, the fill report and the
+#: web-page report.
+NestedRead = tuple[list[dict], dict | None, dict | None]
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ax-wedge"
 WEDGED = json.loads((FIXTURES / "wedged-idb-describe-all.json").read_text())
@@ -263,8 +264,9 @@ class TestSimBridgeNestedHealsToo:
         backend = SimBridgeBackend(SimBridgeManager())
         seq = [WEDGED, HEALTHY_NESTED]
 
-        async def fetch(self: object, _udid: str, *, fill: bool = False) -> NestedRead:
-            return seq.pop(0), None
+        async def fetch(self: object, _udid: str, *, fill: bool = False,
+                        web: str = "off") -> NestedRead:
+            return seq.pop(0), None, None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)
         state = _respawning_pids(monkeypatch)
@@ -291,8 +293,9 @@ class TestSimBridgeNestedHealsToo:
         SIGKILLs of CoreSimulatorBridge before a tripwire stopped it."""
         backend = SimBridgeBackend(SimBridgeManager())
 
-        async def fetch(self: object, _udid: str, *, fill: bool = False) -> NestedRead:
-            return WEDGED, None
+        async def fetch(self: object, _udid: str, *, fill: bool = False,
+                        web: str = "off") -> NestedRead:
+            return WEDGED, None, None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)
         monkeypatch.setattr(ax_recovery, "_RESPAWN_BUDGET", 0.3)
@@ -314,8 +317,9 @@ class TestSimBridgeNestedHealsToo:
     async def test_a_healthy_nested_read_resets_nothing(self, monkeypatch):
         backend = SimBridgeBackend(SimBridgeManager())
 
-        async def fetch(self: object, _udid: str, *, fill: bool = False) -> NestedRead:
-            return HEALTHY_NESTED, None
+        async def fetch(self: object, _udid: str, *, fill: bool = False,
+                        web: str = "off") -> NestedRead:
+            return HEALTHY_NESTED, None, None
 
         monkeypatch.setattr(SimBridgeBackend, "_fetch_nested", fetch)
         resets = []
