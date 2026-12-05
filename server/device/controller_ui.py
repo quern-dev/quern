@@ -28,6 +28,7 @@ from server.device.media.screenshots import annotate_screenshot
 from server.device.probing import (
     FILL_REPORT,
     SKIPPED_CONTAINERS,
+    WEB_REPORT,
     fill_incomplete_note,
     frame_key,
 )
@@ -1317,6 +1318,7 @@ class DeviceControllerUI:
     - self._ui_cache: dict[str, tuple[list[UIElement], float]]
     - self._ui_cache_backend: dict[str, str]
     - self._ui_cache_fill: dict[str, dict]
+    - self._ui_cache_web: dict[str, dict]
     - self._cache_ttl: float
     - self._cache_hits: int
     - self._cache_misses: int
@@ -1549,6 +1551,11 @@ class DeviceControllerUI:
         """What filling childless containers did on this request's last read
         (#817), where sim-bridge filled them; None where none was filled."""
         return FILL_REPORT.get()
+
+    def web_report(self) -> dict | None:
+        """What adding web pages did on this request's last read (#817),
+        where sim-bridge was asked whether to; None otherwise."""
+        return WEB_REPORT.get()
 
     #: Backend name per device, written by `get_ui_elements` when it selects
     #: one. Read by the error paths that follow a read, so the label names the
@@ -4010,6 +4017,7 @@ class DeviceControllerUI:
         deepen_on_miss: bool = False,
         whole_screen: bool = False,
         lookup: bool = False,
+        web_pages: bool = False,
     ) -> tuple[list[UIElement], str]:
         """Native UI elements, plus any web content read by get_web_content.
 
@@ -4028,7 +4036,7 @@ class DeviceControllerUI:
             udid, use_cache, filter_label, filter_identifier, filter_type,
             snapshot_depth, source_timeout, mode,
             probe_containers=probe_containers, deepen_on_miss=deepen_on_miss,
-            whole_screen=whole_screen, lookup=lookup,
+            whole_screen=whole_screen, lookup=lookup, web_pages=web_pages,
         )
         # Not on a CoreDevice read: the push holds only what is on screen, and
         # marking asks WDA for the viewport, which would start it for nothing.
@@ -4055,6 +4063,7 @@ class DeviceControllerUI:
         deepen_on_miss: bool = False,
         whole_screen: bool = False,
         lookup: bool = False,
+        web_pages: bool = False,
     ) -> tuple[list[UIElement], str]:
         """Get UI accessibility elements with TTL-based caching and optional filtering.
 
@@ -4088,9 +4097,13 @@ class DeviceControllerUI:
         # nothing skipped, not as an earlier read's count (#196).
         SKIPPED_CONTAINERS.set(None)
         FILL_REPORT.set(None)
+        WEB_REPORT.set(None)
 
         # Bypass cache when snapshot_depth is provided (different depth = different tree shape)
         if snapshot_depth is not None:
+            use_cache = False
+        # Asked for the web pass (#817): a cached tree may be one made without it.
+        if web_pages:
             use_cache = False
 
         # Check cache (unless explicitly bypassed)
@@ -4114,6 +4127,7 @@ class DeviceControllerUI:
                     self._last_read_backend[resolved] = cached_by
                 _READ_BY.set(cached_by)
                 FILL_REPORT.set(self._ui_cache_fill.get(resolved))
+                WEB_REPORT.set(self._ui_cache_web.get(resolved))
                 if unfilled := fill_incomplete_note(FILL_REPORT.get()):
                     _READ_NOTE.set(_joined(_READ_NOTE.get(), unfilled))
 
@@ -4345,10 +4359,12 @@ class DeviceControllerUI:
             )
             use_cache = False  # flat mode returns different elements
         else:
+            # Only sim-bridge adds web pages (#817); no other backend takes it.
+            web = {"web_pages": True} if web_pages and backend is self.sim_bridge else {}
             try:
                 raw = await backend.describe_all(
                     resolved, snapshot_depth=snapshot_depth,
-                    source_timeout=source_timeout, probe=probe_containers,
+                    source_timeout=source_timeout, probe=probe_containers, **web,
                 )
             except DeviceError as e:
                 if bare is None:
@@ -4407,6 +4423,10 @@ class DeviceControllerUI:
                     self._ui_cache_fill[resolved] = report
                 else:
                     self._ui_cache_fill.pop(resolved, None)
+                if (report := WEB_REPORT.get()) is not None:
+                    self._ui_cache_web[resolved] = report
+                else:
+                    self._ui_cache_web.pop(resolved, None)
 
             # Apply filters in memory if needed
             if has_filters:
@@ -4509,6 +4529,14 @@ class DeviceControllerUI:
             label_prefix=label_prefix, identifier=identifier,
             element_type=element_type, merged_labels=pushed,
         )
+        if not matches and (web := await self._web_pages_on_miss(
+                resolved, source_timeout=source_timeout,
+                snapshot_depth=shallow)) is not None:
+            elements = web
+            matches = find_element(
+                elements, label=label, label_contains=label_contains,
+                label_prefix=label_prefix, identifier=identifier,
+                element_type=element_type)
         deepened = None
         if (not matches and _deepen_allowed(snapshot_depth, deepen)
                 and not pushed and self._served_by_wda(resolved)):
@@ -4790,6 +4818,25 @@ class DeviceControllerUI:
                     element_type=element_type,
                     merged_labels=_READ_BY.get() == self.coredevice_ax.TOOL_NAME,
                 )
+            # Every poll that misses, not once a wait: a page may appear
+            # after the first poll, and a not_exists wait that never looked
+            # in the page would pass on an element that is there (#817).
+            if not matches:
+                try:
+                    web = await self._web_pages_on_miss(
+                        resolved, filter_label=filter_label, filter_identifier=identifier,
+                        filter_type=element_type, mode=mode, snapshot_depth=poll_depth)
+                except DeviceError as e:
+                    left = timeout - (time.time() - start_time)
+                    if not screen_not_ready(e) or left <= 0:
+                        raise
+                    await asyncio.sleep(min(interval, left))
+                    continue
+                if web is not None:
+                    matches = find_element(
+                        web, label=label, label_contains=label_contains,
+                        label_prefix=label_prefix, identifier=identifier,
+                        element_type=element_type)
 
             # Get first match (or None if no matches)
             current_element = matches[0] if matches else None
@@ -5360,6 +5407,14 @@ class DeviceControllerUI:
             label_prefix=label_prefix, identifier=identifier,
             element_type=element_type, merged_labels=pushed,
         )
+        if not matches and (web := await self._web_pages_on_miss(
+                depth_for, filter_label=filter_label, filter_identifier=identifier,
+                filter_type=element_type, source_timeout=source_timeout)) is not None:
+            elements = web
+            matches = find_element(
+                elements, label=label, label_contains=label_contains,
+                label_prefix=label_prefix, identifier=identifier,
+                element_type=element_type)
         # Through WDA, a match is not yet a tap target: WDA reports every cell
         # of a table, on screen or not, and elements under the keyboard. Only
         # one whose centre is on screen and that XCUITest calls hittable is
@@ -7250,6 +7305,28 @@ class DeviceControllerUI:
                 "it (auto-capitalization, auto-correction or smart punctuation), or "
                 "keystrokes were lost.")
 
+    async def _web_pages_on_miss(self, resolved: str, **read) -> list[UIElement] | None:
+        """One more read, adding the web pages on screen, for a lookup whose
+        read found nothing (#817): its elements, or None where it would add
+        nothing.
+
+        Nothing in a simulator's tree says a screen has a page -- a WKWebView
+        is missing from it, identifier and all -- so a read adds pages only
+        where one is likely, and a miss is the other place to look. Measured on
+        iOS 27.2, the pass costs 12-28 hit tests (36-254 ms) on a screen with
+        no page, which is why it is not on every read. None where sim-bridge
+        did not make the read, and where its pass already ran: that read has
+        its answer. `read` is the lookup's own read's arguments.
+        """
+        if _READ_BY.get() != self.sim_bridge.TOOL_NAME:
+            return None
+        report = WEB_REPORT.get()
+        if report is not None and report.get("ran"):
+            return None
+        elements, _ = await self.get_ui_elements(
+            resolved, lookup=True, web_pages=True, **read)
+        return elements
+
     def _web_hint_for(self, udid: str, elements: list[UIElement]) -> str | None:
         """`_web_content_hint`, where get_web_content can act on it: an iOS
         simulator not served by WDA, whose web content was not already part
@@ -7257,6 +7334,10 @@ class DeviceControllerUI:
         if self._device_type(udid) != DeviceType.SIMULATOR or self._served_by_wda(udid):
             return None
         if self._web_overlay.get(udid):
+            return None
+        # The page is in the tree already (#817): get_web_content would add
+        # nothing a lookup could find.
+        if any(e.web_page for e in elements):
             return None
         return _web_content_hint(elements)
 
@@ -7285,6 +7366,11 @@ class DeviceControllerUI:
             whole_screen=whole_screen,
         )
         matches = self._matching_fields(elements, label, identifier)
+        if not matches and (web := await self._web_pages_on_miss(
+                read_udid, use_cache=False, snapshot_depth=snapshot_depth,
+                whole_screen=whole_screen)) is not None:
+            elements = web
+            matches = self._matching_fields(elements, label, identifier)
         if not matches:
             hint = self._web_hint_for(read_udid, elements)
             raise DeviceError(

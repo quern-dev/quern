@@ -16,6 +16,10 @@ import pytest
 
 from server.device.ios import ax_recovery
 
+#: What `_fetch_nested` answers: the nested tree, the fill report and the
+#: web-page report.
+NestedRead = tuple[list[dict], dict | None, dict | None]
+
 # Canonical simctl UDIDs: the code refuses anything else, because a loose match
 # against a short placeholder is exactly how it would kill the wrong bridge.
 SIM_A = "F5AF3736-C05F-493F-AA52-CA883B13B18C"
@@ -99,9 +103,10 @@ async def test_recovery_is_attempted_once_and_not_looped():
     backend = SimBridgeBackend(SimBridgeManager())
     calls = {"fetch": 0}
 
-    async def always_poisoned(_udid: str, *, fill: bool = False) -> tuple[list[dict], dict | None]:
+    async def always_poisoned(_udid: str, *, fill: bool = False,
+                         web: str = "off") -> NestedRead:
         calls["fetch"] += 1
-        return [_app()], {"candidates": 0}
+        return [_app()], {"candidates": 0}, None
 
     # No replacement bridge ever appears, so the budget runs out watching and
     # exactly one read follows the reset. Shortened, because nothing here is
@@ -124,8 +129,9 @@ async def test_a_healthy_tree_after_recovery_is_returned(healthy_second_read):
     backend = SimBridgeBackend(SimBridgeManager())
     reads = iter([[_app()], [_app(width=393.0, height=852.0, label="Probe")]])
 
-    async def two_reads(_udid: str, *, fill: bool = False) -> tuple[list[dict], dict | None]:
-        return next(reads), {"candidates": 0}
+    async def two_reads(_udid: str, *, fill: bool = False,
+                         web: str = "off") -> NestedRead:
+        return next(reads), {"candidates": 0}, None
 
     # The bridge is replaced after the reset. Faked, like every lookup here:
     # the real `pgrep` and `lsof` made this test depend on the machine, and on

@@ -37,6 +37,15 @@ SKIPPED_CONTAINERS: contextvars.ContextVar[int | None] = contextvars.ContextVar(
 FILL_REPORT: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "quern_fill_report", default=None)
 
+#: What adding web pages did on the last tree read in this context, where
+#: sim-bridge was asked whether to (#817): the bridge's report -- `ran`, and
+#: where it ran `reason` ("safari", "remembered" or "asked"), probes, pages,
+#: added, timed_out, ms. A cache hit restores the report of the read that made
+#: the cached tree. None where no read asked: any other backend, or a read
+#: made without probing.
+WEB_REPORT: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "quern_web_report", default=None)
+
 
 def fill_incomplete_note(report: dict | None) -> str | None:
     """What a fill that stopped early left out, or None for one that finished.

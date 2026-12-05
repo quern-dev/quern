@@ -219,11 +219,11 @@ class TestSimBridgeReportsWhatItSkipped:
         backend = SimBridgeBackend(SimBridgeManager())
         # As the bridge reports (#817): its candidates always, and having
         # filled them when asked to.
-        async def fetch(_udid, *, fill=False):
+        async def fetch(_udid, *, fill=False, web="off"):
             report = {"candidates": 1}
             if fill:
                 report.update(swept=1, probes=4, added=0, capped=False, timed_out=False)
-            return [dict(TAB_BAR)], report
+            return [dict(TAB_BAR)], report, None
 
         backend._fetch_nested = fetch  # type: ignore[method-assign]
         return backend

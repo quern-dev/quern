@@ -1028,6 +1028,59 @@ func translationPid(_ t: NSObject) -> Int32? {
     return pid > 0 ? pid : nil
 }
 
+/// Whether a pid is a WebKit WebContent process -- one drawing a web page --
+/// by its executable's name. A simulator's processes are the Mac's own.
+func isWebContentPid(_ pid: Int32?) -> Bool {
+    guard let pid else { return false }
+    var path = [CChar](repeating: 0, count: 4096)
+    guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+    return (String(cString: path) as NSString).lastPathComponent == "com.apple.WebKit.WebContent"
+}
+
+/// The page an element hit in a WebContent process belongs to: its web area,
+/// walked with its children (#817).
+///
+/// Climbed by parent while the parent is in the same WebContent process.
+/// Measured on iOS 27.2, the chain ends at the web area -- Safari's page
+/// `Group 'Example Domain'`, a WKWebView's unlabelled one -- and the app the
+/// page sits in is never reached; the process check keeps it that way if a
+/// release links them. A web area whose children list empty is asked by
+/// search predicate, as loupe's simcap does, and only a WebKit element is
+/// asked: UIKit throws from that search on an application element.
+func webArea(from hit: NSObject, token: String, transform: AXFrameTransform,
+             deadline: Date) -> [String: Any] {
+    let pid = (hit.value(forKey: "translation") as? NSObject).flatMap(translationPid)
+    var area = hit
+    for _ in 0..<maxDepth {
+        guard let parent = area.value(forKey: "accessibilityParent") as? NSObject else { break }
+        stampElementTranslation(token: token, on: parent)
+        let parentPid = (parent.value(forKey: "translation") as? NSObject).flatMap(translationPid)
+        guard parentPid != nil, parentPid == pid else { break }
+        area = parent
+    }
+    var walked = walkElement(area, transform: transform, depth: 0, deadline: deadline, nested: false)
+    var kids = axChildren(of: area)
+    if kids.isEmpty {
+        let search: [String: Any] = [
+            "AXSearchKey": "AXAnyTypeSearchKey", "AXDirection": "AXDirectionNext",
+            "AXImmediateDescendantsOnly": true, "AXResultsLimit": 1000,
+        ]
+        kids = (area.perform(NSSelectorFromString("accessibilityAttributeValue:forParameter:"),
+                             with: "AXUIElementsForSearchPredicate", with: search)?
+            .takeUnretainedValue() as? [NSObject]) ?? []
+    }
+    walked["children"] = kids.map { kid -> [String: Any] in
+        stampElementTranslation(token: token, on: kid)
+        return walkElement(kid, transform: transform, depth: 1, deadline: deadline, nested: true)
+    }
+    return walked
+}
+
+/// Per simulator, the app whose last web pass found a page (#817), so the
+/// next read of it looks again without being asked. Forgotten when a pass
+/// there that finished finds none.
+nonisolated(unsafe) var webPageHosts: [String: Int32] = [:]
+
 /// Whether the front process is SpringBoard, by its executable's path: a
 /// simulator's processes are the Mac's own, so the translation's pid names
 /// one. Nil when the pid or path cannot be read.
@@ -1326,14 +1379,15 @@ func objectAtPointOnTranslator(
 /// The tree, as describeUI walked it, and what filling its childless
 /// containers did (#817): nil where the read was a hit test.
 func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? = nil,
-                fill: FillOptions = FillOptions()) -> (tree: Any?, fill: [String: Any]?) {
+                fill: FillOptions = FillOptions(), web: WebOptions = WebOptions())
+    -> (tree: Any?, fill: [String: Any]?, web: [String: Any]?) {
     guard sharedTranslator != nil else {
         logErr("[ax] translator not available")
-        return (nil, nil)
+        return (nil, nil, nil)
     }
     guard let device = resolveDevice(udid: udid) else {
         logErr("[ax] device not found: \(udid)")
-        return (nil, nil)
+        return (nil, nil, nil)
     }
 
     let token = UUID().uuidString
@@ -1345,16 +1399,16 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
         currentToken = ""
     }
 
-    guard let translator = sharedTranslator else { return (nil, nil) }
+    guard let translator = sharedTranslator else { return (nil, nil, nil) }
     guard let translation = frontmostApplication(translator: translator, token: token) else {
         logErr("[ax] no frontmost application for udid=\(udid)")
-        return (nil, nil)
+        return (nil, nil, nil)
     }
     stampTranslation(token: token, on: translation)
 
     guard let rootElement = macPlatformElement(translator: translator, translation: translation) else {
         logErr("[ax] no mac platform element from translation")
-        return (nil, nil)
+        return (nil, nil, nil)
     }
     stampElementTranslation(token: token, on: rootElement)
     stampSubtree(rootElement, token: token)
@@ -1367,7 +1421,7 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
                           deadline: deadline, nested: true)
 
     if let hx = hitX, let hy = hitY {
-        return (hitTest(tree, x: hx, y: hy) ?? tree, nil)
+        return (hitTest(tree, x: hx, y: hy) ?? tree, nil, nil)
     }
     // Filled before the root's extra attributes go on, and with a deadline of
     // its own: the walk may have used most of the read's, and a probe asked
@@ -1393,16 +1447,53 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
         return walkElement(e, transform: transform, depth: 0, deadline: fillDeadline, nested: false)
     }
     tree = filled.tree
+    let front = frontProcessAttrs(translation)
+
+    // After filling, so the grid skips the bars' items too (#817).
+    var webStats: [String: Any]? = nil
+    if web.mode != .off {
+        let reason = webPassReason(web.mode, bundle: front?["front_bundle_id"],
+                                   remembered: walkedPid != nil && webPageHosts[udid] == walkedPid)
+        webStats = ["ran": false]
+        if let reason {
+            let webDeadline = Date().addingTimeInterval(webTimeout)
+            sharedDispatcher.register(device: device, token: token, deadline: webDeadline)
+            let found = addWebPages(tree, reason: reason, options: web,
+                                    deadline: webDeadline) { x, y in
+                let mac = transform.unmap(CGPoint(x: x, y: y))
+                guard let t = objectAtPointOnTranslator(translator: translator, point: mac,
+                                                        displayId: displayId, token: token)
+                else { return nil }
+                guard isWebContentPid(translationPid(t)) else { return .native }
+                stampTranslation(token: token, on: t)
+                guard let e = macPlatformElement(translator: translator, translation: t)
+                else { return nil }
+                stampElementTranslation(token: token, on: e)
+                return .page(webArea(from: e, token: token, transform: transform,
+                                     deadline: webDeadline))
+            }
+            tree = found.tree
+            webStats = found.stats
+            if let pid = walkedPid {
+                if (found.stats["pages"] as? Int ?? 0) > 0 {
+                    webPageHosts[udid] = pid
+                } else if found.stats["timed_out"] as? Bool != true, webPageHosts[udid] == pid {
+                    webPageHosts[udid] = nil
+                }
+            }
+        }
+    }
+
     // On the root only, and not on a hit-test's answer: it says whose tree
     // the whole read is, which one element does not.
-    if let front = frontProcessAttrs(translation) {
+    if let front {
         tree["extra_attrs"] = front
     }
 
     if nested {
-        return (tree, filled.stats)
+        return (tree, filled.stats, webStats)
     } else {
-        return (flattenTree(tree), filled.stats)
+        return (flattenTree(tree), filled.stats, webStats)
     }
 }
 
@@ -1746,6 +1837,169 @@ func fillContainers(_ tree: [String: Any], options: FillOptions, deadline: Date,
 }
 
 // MARK: - End of container filling
+
+// MARK: - Web pages (#817)
+//
+// On a simulator the walk never reaches a web view's page. Safari's tree is
+// its toolbar, and a WKWebView in any other app is missing altogether, its
+// own accessibility identifier included. A hit test does reach the page: it
+// answers from the WebKit WebContent process, and climbing that element's
+// parents arrives at the page's web area, whose children are the page. One
+// hit anywhere in a page is enough, so the pass asks a coarse grid of points
+// that no native element covers.
+//
+// Measured on iOS 27.2: Safari's example.com page gave 15 nodes from 5 hit
+// tests, and a WKWebView in a third-party app gave 10 from 5, in 21-36 ms. On
+// screens with no page the same grid cost 12-28 hit tests (36-254 ms; Settings,
+// Photos, the home screen) to find nothing, and nothing in the tree says which
+// screens have one -- nor does the WebContent process name its app. So the
+// pass runs where a page is likely: Safari, an app where the last pass found
+// one, and a lookup that missed (`force`). The approach follows loupe's simcap
+// (Apache-2.0); the code is quern's.
+//
+// Uses the fill section's FillNode, fillRect and fillKey.
+
+enum WebMode: String {
+    case off
+    /// In Safari, and in an app where the last pass found a page.
+    case auto
+    /// Whatever is in front: a lookup that missed asks for this.
+    case force
+}
+
+struct WebOptions {
+    var mode = WebMode.off
+    var columns = 4
+    var rows = 8
+}
+
+/// What a point answered: a page, as its web area walked with its children,
+/// or something that is not a page. A point that answered nothing is nil.
+enum WebHit {
+    case page([String: Any])
+    case native
+}
+
+let webSafariBundle = "com.apple.mobilesafari"
+/// The pass's own deadline, as the fill pass has one.
+let webTimeout = 2.0
+/// A native element marks its frame as already known only below this share
+/// of the screen: a full-screen background would otherwise hide a page drawn
+/// in front of it.
+let webCoverMaxShare = 0.6
+
+/// Why a read runs the pass, or nil for one that does not.
+func webPassReason(_ mode: WebMode, bundle: String?, remembered: Bool) -> String? {
+    switch mode {
+    case .off: return nil
+    case .force: return "asked"
+    case .auto:
+        if bundle == webSafariBundle { return "safari" }
+        return remembered ? "remembered" : nil
+    }
+}
+
+/// Add the pages on screen to the tree, as children of its root, and say
+/// what that did.
+///
+/// The grid's points are asked in rows, top to bottom, skipping a point inside
+/// a native leaf -- it is that leaf -- or inside a page already found. Every
+/// node of a page is marked `web_page`. A page is added once, however many
+/// points land in it.
+///
+/// `timed_out` says the pass stopped with points left: a page it did not
+/// reach was not found absent.
+///
+/// Pure: `hit` is the hit test, in device points, so
+/// `tests/test_sim_bridge_web.py` compiles this section with the fill section
+/// and drives it with fake screens.
+func addWebPages(_ tree: [String: Any], reason: String, options: WebOptions,
+                 deadline: Date, now: () -> Date = Date.init,
+                 hit: (Double, Double) -> WebHit?)
+    -> (tree: [String: Any], stats: [String: Any]) {
+    let started = now()
+    let root = FillNode(tree)
+    var all: [FillNode] = []
+    root.collect(&all)
+    let screen = fillRect(root.d) ?? .zero
+    let screenArea = screen.width * screen.height
+    let leaves = all.compactMap { n -> CGRect? in
+        guard n !== root, n.kids.isEmpty, let f = fillRect(n.d), f.width > 0, f.height > 0,
+              f.width * f.height < screenArea * webCoverMaxShare else { return nil }
+        return f
+    }
+    var pagesFound: [CGRect] = []
+    var pageKeys = Set<FillKey>()
+    var probes = 0, added = 0
+    var timedOut = false
+
+    // WebKit gives a link or a heading a child of its own type and label
+    // inside it, its text run: measured, Link 'Learn more' holding Link
+    // 'Learn more' with the same frame. To a caller that is one element, and
+    // two made every tap on it ambiguous, so the child is replaced by its own
+    // children.
+    func ownRun(_ parent: [String: Any], _ kid: [String: Any]) -> Bool {
+        let label = parent["AXLabel"] as? String ?? ""
+        guard !label.isEmpty, kid["AXLabel"] as? String == label,
+              kid["type"] as? String == parent["type"] as? String,
+              let pf = fillRect(parent), let kf = fillRect(kid) else { return false }
+        return pf.insetBy(dx: -1, dy: -1).contains(kf)
+    }
+    func mark(_ d: [String: Any]) -> [String: Any] {
+        var out = d
+        out["web_page"] = true
+        if let kids = d["children"] as? [[String: Any]] {
+            var flat: [[String: Any]] = []
+            var queue = kids
+            while !queue.isEmpty {
+                let kid = queue.removeFirst()
+                if ownRun(d, kid) {
+                    queue.insert(contentsOf: (kid["children"] as? [[String: Any]]) ?? [], at: 0)
+                } else {
+                    flat.append(kid)
+                }
+            }
+            out["children"] = flat.map(mark)
+        }
+        return out
+    }
+    func count(_ d: [String: Any]) -> Int {
+        1 + ((d["children"] as? [[String: Any]]) ?? []).reduce(0) { $0 + count($1) }
+    }
+
+    grid: for r in 0..<options.rows {
+        for c in 0..<options.columns {
+            let x = screen.minX + screen.width * (Double(c) + 0.5) / Double(options.columns)
+            let y = screen.minY + screen.height * (Double(r) + 0.5) / Double(options.rows)
+            let p = CGPoint(x: x, y: y)
+            if leaves.contains(where: { $0.contains(p) })
+                || pagesFound.contains(where: { $0.contains(p) }) { continue }
+            if now() >= deadline { timedOut = true; break grid }
+            probes += 1
+            guard let h = hit(x, y) else {
+                // Cut short by the deadline, a hit answers nothing: not a miss.
+                if now() >= deadline { timedOut = true; break grid }
+                continue
+            }
+            guard case .page(let area) = h else { continue }
+            if let f = fillRect(area) { pagesFound.append(f) }
+            let key = fillKey(area)
+            guard !pageKeys.contains(key) else { continue }
+            pageKeys.insert(key)
+            let marked = mark(area)
+            root.kids.append(FillNode(marked))
+            added += count(marked)
+        }
+    }
+    let stats: [String: Any] = [
+        "ran": true, "reason": reason, "probes": probes, "pages": pageKeys.count,
+        "added": added, "timed_out": timedOut,
+        "ms": Int(now().timeIntervalSince(started) * 1000),
+    ]
+    return (added > 0 ? root.json : tree, stats)
+}
+
+// MARK: - End of web pages
 
 // MARK: - HID Input Injection
 
@@ -2864,14 +3118,20 @@ func handleCommand(_ dict: [String: Any]) {
         fill.enabled = dict["fill"] as? Bool ?? false
         if let cap = dict["max_fill_probes"] as? Int, cap >= 0 { fill.maxProbes = cap }
 
-        let read = describeUI(udid: udid, nested: nested, hitX: hitX, hitY: hitY, fill: fill)
+        // "off", "auto" or "force" (#817); anything else reads as off.
+        var web = WebOptions()
+        web.mode = (dict["web"] as? String).flatMap(WebMode.init(rawValue:)) ?? .off
+
+        let read = describeUI(udid: udid, nested: nested, hitX: hitX, hitY: hitY,
+                              fill: fill, web: web)
         if let result = read.tree {
             if hitX != nil && hitY != nil {
                 respond(["ok": true, "element": result])
-            } else if let stats = read.fill {
-                respond(["ok": true, "tree": result, "fill": stats])
             } else {
-                respond(["ok": true, "tree": result])
+                var reply: [String: Any] = ["ok": true, "tree": result]
+                if let stats = read.fill { reply["fill"] = stats }
+                if let stats = read.web { reply["web"] = stats }
+                respond(reply)
             }
         } else {
             respond(["ok": false, "error": "Failed to query accessibility tree. Is the simulator booted with a frontmost app?"])
