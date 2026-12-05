@@ -163,6 +163,25 @@ class TestGetElementState:
         assert element["label"] == "Search"
         assert bridge.forced() == 1
 
+    async def test_a_cut_short_look_stays_cut_short_when_the_backend_changes(self):
+        """sim-bridge drops out between the read and its retry: idb has no
+        page search and sets no report, and the retry must not erase that
+        the first look was cut short."""
+        bridge = _Bridge(auto_ran=True, auto_timed_out=True)
+        ctrl = _controller(bridge)
+        original = bridge.describe_all
+
+        async def then_gone(*args, **kw):
+            out = await original(*args, **kw)
+            ctrl._sim_bridge_ok = False
+            return out
+        ctrl.sim_bridge.describe_all = then_gone  # type: ignore[method-assign]
+        ctrl.idb.describe_all = AsyncMock(return_value=[dict(e) for e in NATIVE])
+        await ctrl.get_ui_elements(SIM, filter_label="Web Button", lookup=True)
+        await ctrl._web_pages_on_miss(SIM, filter_label="Web Button")
+        ctrl.idb.describe_all.assert_awaited()
+        assert ctrl._web_search_incomplete() is True
+
     async def test_a_backend_that_is_not_sim_bridge_is_not_asked(self):
         """idb has no web pass, and sets no report: a second read would be
         the same read."""

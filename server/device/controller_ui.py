@@ -7353,6 +7353,12 @@ class DeviceControllerUI:
             return None
         elements, _ = await self.get_ui_elements(
             resolved, lookup=True, web_pages=True, **read)
+        if _READ_BY.get() != self.sim_bridge.TOOL_NAME and report is not None:
+            # sim-bridge went away between the reads, and the backend that
+            # took over has no page search and sets no report: the first
+            # read's own still says what is known -- a look cut short stays
+            # cut short, never an absence (CodeRabbit on #854).
+            WEB_REPORT.set(report)
         return elements
 
     @staticmethod

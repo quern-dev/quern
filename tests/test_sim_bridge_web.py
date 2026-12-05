@@ -55,7 +55,9 @@ let result = addWebPages(input["tree"] as! [String: Any], reason: "asked",
     guard let e = screen.first(where: { e in
         fillRect(e)?.contains(CGPoint(x: x, y: y)) ?? false
     }) else { return nil }
-    if let page = e["page"] as? [String: Any] { return .page(page) }
+    if let page = e["page"] as? [String: Any] {
+        return .page(page, complete: e["cut_short"] as? Bool != true)
+    }
     return .native
 }
 // [mode, bundle or "", remembered] through the rule that decides whether a
@@ -274,21 +276,22 @@ class TestStoppingEarly:
         assert len(out["asked"]) == 32
         assert out["stats"]["timed_out"] is False
 
-    def test_a_page_that_answered_at_the_deadline_is_kept_and_reported_cut_short(
-            self, web: Web):
-        # The walk stops expanding children at the deadline without saying
-        # so, and the page covers every later point: without the check the
-        # pass would end with no points left and report itself complete
+    def test_a_page_whose_walk_was_cut_short_is_kept_and_reported(self, web: Web):
+        # The page covers every later point: without the check the pass
+        # would end with no points left and report itself complete
         # (CodeRabbit on #854).
         whole = page(0, 0, 400, 800, el("Button", 20, 300, 100, 44, "Search"),
                      label="Example")
-        out = web(screen=[showing(whole)], hit_delay_s=1.0, deadline_s=1.0)
+        out = web(screen=[{**showing(whole), "cut_short": True}], hit_delay_s=0.01)
         assert out["asked"] == [[50.0, 50.0]]
         assert "Search" in [n["AXLabel"] for n in nodes(out["tree"])]
         assert out["stats"]["timed_out"] is True
 
-    def test_a_page_that_answered_before_the_deadline_is_complete(self, web: Web):
+    def test_a_page_read_in_full_covers_its_points_even_past_the_deadline(
+            self, web: Web):
+        """The deadline passing after the walk finished is a late return,
+        not missing work: the page covers every remaining point."""
         whole = page(0, 0, 400, 800, el("Button", 20, 300, 100, 44, "Search"))
-        out = web(screen=[showing(whole)], hit_delay_s=1.0, deadline_s=2.0)
+        out = web(screen=[showing(whole)], hit_delay_s=1.0, deadline_s=1.0)
         assert out["asked"] == [[50.0, 50.0]]
         assert out["stats"]["timed_out"] is False

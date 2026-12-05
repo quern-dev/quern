@@ -1048,7 +1048,8 @@ func isWebContentPid(_ pid: Int32?) -> Bool {
 /// search predicate, as loupe's simcap does, and only a WebKit element is
 /// asked: UIKit throws from that search on an application element.
 func webArea(from hit: NSObject, token: String, transform: AXFrameTransform,
-             deadline: Date) -> [String: Any] {
+             deadline: Date) -> (area: [String: Any], complete: Bool) {
+    walkStoppedAtDeadline = false
     let pid = (hit.value(forKey: "translation") as? NSObject).flatMap(translationPid)
     var area = hit
     for _ in 0..<maxDepth {
@@ -1073,7 +1074,7 @@ func webArea(from hit: NSObject, token: String, transform: AXFrameTransform,
         stampElementTranslation(token: token, on: kid)
         return walkElement(kid, transform: transform, depth: 1, deadline: deadline, nested: true)
     }
-    return walked
+    return (walked, !walkStoppedAtDeadline)
 }
 
 /// Per simulator, the app whose last web pass found a page (#817), so the
@@ -1269,17 +1270,27 @@ func walkElement(
         "custom_actions": [] as [Any],
     ]
 
-    if nested && depth < maxDepth && Date() < deadline {
-        let kids = axChildren(of: element)
-        dict["children"] = kids.map { kid in
-            stampElementTranslation(token: currentToken, on: kid)
-            return walkElement(kid, transform: transform, depth: depth + 1,
-                             deadline: deadline, nested: true)
+    if nested && depth < maxDepth {
+        if Date() < deadline {
+            let kids = axChildren(of: element)
+            dict["children"] = kids.map { kid in
+                stampElementTranslation(token: currentToken, on: kid)
+                return walkElement(kid, transform: transform, depth: depth + 1,
+                                 deadline: deadline, nested: true)
+            }
+        } else {
+            walkStoppedAtDeadline = true
         }
     }
 
     return dict
 }
+
+/// Set by `walkElement` when the deadline stopped it expanding an element's
+/// children, which it otherwise leaves unsaid. Cleared and read by
+/// `webArea`, so a page is known cut short by what the walk did rather than
+/// by the clock after it (CodeRabbit on #854).
+nonisolated(unsafe) var walkStoppedAtDeadline = false
 
 /// Flatten a nested tree into a flat list of element dicts (no children key).
 func flattenTree(_ dict: [String: Any]) -> [[String: Any]] {
@@ -1469,8 +1480,9 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
                 guard let e = macPlatformElement(translator: translator, translation: t)
                 else { return nil }
                 stampElementTranslation(token: token, on: e)
-                return .page(webArea(from: e, token: token, transform: transform,
-                                     deadline: webDeadline))
+                let read = webArea(from: e, token: token, transform: transform,
+                                   deadline: webDeadline)
+                return .page(read.area, complete: read.complete)
             }
             tree = found.tree
             webStats = found.stats
@@ -1873,10 +1885,12 @@ struct WebOptions {
     var rows = 8
 }
 
-/// What a point answered: a page, as its web area walked with its children,
-/// or something that is not a page. A point that answered nothing is nil.
+/// What a point answered: a page, as its web area walked with its children
+/// -- `complete` false where the deadline stopped the walk short of some of
+/// them -- or something that is not a page. A point that answered nothing is
+/// nil.
 enum WebHit {
-    case page([String: Any])
+    case page([String: Any], complete: Bool)
     case native
 }
 
@@ -1908,9 +1922,8 @@ func webPassReason(_ mode: WebMode, bundle: String?, remembered: Bool) -> String
 /// points land in it.
 ///
 /// `timed_out` says the pass did not read everything it covers: it stopped
-/// with points left, or a page answered at or past the deadline and its walk
-/// may be cut short. Either way an element it did not report was not found
-/// absent.
+/// with points left, or the deadline cut a page's walk short. Either way an
+/// element it did not report was not found absent.
 ///
 /// Pure: `hit` is the hit test, in device points, so
 /// `tests/test_sim_bridge_web.py` compiles this section with the fill section
@@ -1983,7 +1996,7 @@ func addWebPages(_ tree: [String: Any], reason: String, options: WebOptions,
                 if now() >= deadline { timedOut = true; break grid }
                 continue
             }
-            guard case .page(let area) = h else { continue }
+            guard case .page(let area, let complete) = h else { continue }
             if let f = fillRect(area) { pagesFound.append(f) }
             let key = fillKey(area)
             if !pageKeys.contains(key) {
@@ -1992,11 +2005,11 @@ func addWebPages(_ tree: [String: Any], reason: String, options: WebOptions,
                 root.kids.append(FillNode(marked))
                 added += count(marked)
             }
-            // The walk stops expanding children at the deadline without
-            // saying so, so a page that answered at or past it may be
-            // missing elements: kept, and the pass reported cut short --
-            // the points it covers were not all read (CodeRabbit on #854).
-            if now() >= deadline { timedOut = true; break grid }
+            // A page whose walk the deadline cut short is kept, and the pass
+            // reported cut short: the points it covers were not all read.
+            // One read in full is coverage, however late it returned
+            // (CodeRabbit on #854).
+            if !complete { timedOut = true; break grid }
         }
     }
     let stats: [String: Any] = [
