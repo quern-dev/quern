@@ -4360,7 +4360,11 @@ class DeviceControllerUI:
         )
         if pushed_raw is not None:
             raw = pushed_raw
-        elif mode == "flat" and hasattr(backend, "describe_all_flat"):
+        elif (mode == "flat" and hasattr(backend, "describe_all_flat")
+              # sim-bridge's flat read is its nested one, which alone takes
+              # the page search: a lookup's forced look must not lose it to
+              # the flat path (CodeRabbit on #854).
+              and not (web_pages and backend is self.sim_bridge)):
             raw = await backend.describe_all_flat(
                 resolved, snapshot_depth=snapshot_depth,
                 source_timeout=source_timeout,
@@ -4845,6 +4849,11 @@ class DeviceControllerUI:
                         web, label=label, label_contains=label_contains,
                         label_prefix=label_prefix, identifier=identifier,
                         element_type=element_type)
+
+            # Measured again after the reads: a page search can take its
+            # full 2 s, and a poll that started inside the timeout must not
+            # buy another past it (CodeRabbit on #854).
+            elapsed = time.time() - start_time
 
             # A miss on a page search that was cut short, retry included,
             # is not an absence: the element may be on the part it did not

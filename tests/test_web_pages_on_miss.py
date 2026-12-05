@@ -13,6 +13,7 @@ a read whose pass already ran.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -216,6 +217,38 @@ class TestWaitForElement:
         assert result["matched"] is True
         assert result["polls"] == 2
         assert "web_pages_note" not in result
+
+    async def test_a_slow_look_does_not_buy_a_poll_past_the_timeout(self):
+        """The page search can take its full 2 s: a wait whose timeout ran
+        out during it answers then, not after another poll."""
+        bridge = _Bridge(page=[], cut_short=1000)
+        ctrl = _controller(bridge)
+        original = bridge.describe_all
+
+        async def slow(*args, **kw):
+            if kw.get("web_pages"):
+                await asyncio.sleep(0.3)
+            return await original(*args, **kw)
+        ctrl.sim_bridge.describe_all = slow  # type: ignore[method-assign]
+        result = await self._wait(ctrl, condition=WaitCondition.NOT_EXISTS,
+                                  label="Web Button", timeout=0.1)
+        assert result["matched"] is False
+        assert result["polls"] == 1, result["polls"]
+
+    async def test_a_flat_wait_still_looks_in_the_page(self):
+        """sim-bridge's flat read is its nested one, without the forced look:
+        a forced look must not go through it."""
+        bridge = _Bridge()
+        ctrl = _controller(bridge)
+
+        async def flat(udid, *, snapshot_depth=None, source_timeout=None):
+            return await bridge.describe_all(udid, snapshot_depth=snapshot_depth,
+                                             source_timeout=source_timeout)
+        ctrl.sim_bridge.describe_all_flat = flat  # type: ignore[method-assign]
+        result = await self._wait(ctrl, condition=WaitCondition.NOT_EXISTS,
+                                  label="Web Button", mode="flat")
+        assert result["matched"] is False
+        assert bridge.forced() >= 1
 
     async def test_a_retry_that_finishes_finds_the_element(self):
         """The auto pass ran out of time; the retry reads the page."""
