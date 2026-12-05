@@ -1143,6 +1143,14 @@ WEB_CUT_SHORT_NOTE = (
     "reading every page, retry included, so an element it did not find there "
     "was not shown to be absent. A not_exists wait does not pass on such a poll.")
 
+#: Said on a lookup's miss -- tap_element, get_element_state, type_text --
+#: after a web page search that was cut short, retry included (#817): the
+#: element was not found, which is not the same as found absent.
+WEB_CUT_SHORT_MISS_NOTE = (
+    "The search for web pages on screen ran out of time before reading every "
+    "page, retry included, so this element was not shown to be absent: look "
+    "again, or read the page with get_web_content.")
+
 
 #: Below the header's last control, an upward swipe starts this far down:
 #: the bar itself, which the push does not list, ends below its controls.
@@ -4549,6 +4557,8 @@ class DeviceControllerUI:
                 elements, label=label, label_contains=label_contains,
                 label_prefix=label_prefix, identifier=identifier,
                 element_type=element_type)
+        # Read here, before the WDA look below can make reads of its own.
+        web_cut_short = not matches and self._web_search_incomplete()
         deepened = None
         if (not matches and _deepen_allowed(snapshot_depth, deepen)
                 and not pushed and self._served_by_wda(resolved)):
@@ -4601,7 +4611,8 @@ class DeviceControllerUI:
             note = self.read_note()
             raise DeviceError(
                 f"No element found matching {search_desc}{depth}"
-                + (f". {hint}" if hint else "") + (f". {note}" if note else ""),
+                + (f". {hint}" if hint else "") + (f". {note}" if note else "")
+                + (f". {WEB_CUT_SHORT_MISS_NOTE}" if web_cut_short else ""),
                 tool=self._last_read_backend.get(resolved, backend),
             )
 
@@ -5440,6 +5451,9 @@ class DeviceControllerUI:
                 elements, label=label, label_contains=label_contains,
                 label_prefix=label_prefix, identifier=identifier,
                 element_type=element_type)
+        # Read now: a sweep below reads again, without the page search, and
+        # would clear the report this is about.
+        web_cut_short = not matches and self._web_search_incomplete()
         # Through WDA, a match is not yet a tap target: WDA reports every cell
         # of a table, on screen or not, and elements under the keyboard. Only
         # one whose centre is on screen and that XCUITest calls hittable is
@@ -5623,6 +5637,9 @@ class DeviceControllerUI:
             if hint:
                 result["web_content_hint"] = hint
                 result["detail"] += f". {hint}"
+            if web_cut_short:
+                result["web_pages_note"] = WEB_CUT_SHORT_MISS_NOTE
+                result["detail"] += f". {WEB_CUT_SHORT_MISS_NOTE}"
             if note := self.read_note():
                 result["warning"] = note
             if pushed:
@@ -7415,11 +7432,13 @@ class DeviceControllerUI:
             matches = self._matching_fields(elements, label, identifier)
         if not matches:
             hint = self._web_hint_for(read_udid, elements)
+            cut = self._web_search_incomplete()
             raise DeviceError(
                 # Phrased for the 404 mapping: anything else surfaces as a 500,
                 # which reads as a broken server rather than a missing field.
                 f"No element found: no text field matching "
-                f"{label or identifier!r} to type into" + (f". {hint}" if hint else ""),
+                f"{label or identifier!r} to type into" + (f". {hint}" if hint else "")
+                + (f". {WEB_CUT_SHORT_MISS_NOTE}" if cut else ""),
                 tool=self._last_read_backend.get(read_udid, backend),
             )
         return matches[0]
