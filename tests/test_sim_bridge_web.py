@@ -68,7 +68,13 @@ let reasons: [Any] = (input["reasons"] as? [[Any]] ?? []).map { c in
     return webPassReason(mode, bundle: bundle.isEmpty ? nil : bundle,
                          remembered: c[2] as! Bool) ?? NSNull()
 }
-let out: [String: Any] = ["tree": result.tree, "stats": result.stats, "asked": asked,
+// "same_front": true, false or null applies the check that the app read is
+// still in front; absent, the pass's own result.
+let kept = input.keys.contains("same_front")
+    ? keepWebPass(result, original: input["tree"] as! [String: Any],
+                  sameFront: input["same_front"] as? Bool)
+    : result
+let out: [String: Any] = ["tree": kept.tree, "stats": kept.stats, "asked": asked,
                           "reasons": reasons]
 FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: out))
 '''
@@ -295,3 +301,23 @@ class TestStoppingEarly:
         out = web(screen=[showing(whole)], hit_delay_s=1.0, deadline_s=1.0)
         assert out["asked"] == [[50.0, 50.0]]
         assert out["stats"]["timed_out"] is False
+
+
+class TestTheAppInFront:
+    """The front is asked again after the pass (CodeRabbit on #854): a page
+    found while another app came to the front is not the walked app's."""
+
+    def test_the_same_app_keeps_its_pages(self, web: Web):
+        out = web(screen=[showing(ARTICLE)], same_front=True)
+        assert out["stats"]["pages"] == 1
+        assert "front_changed" not in out["stats"]
+
+    @pytest.mark.parametrize("same, said", [(False, "true"), (None, "unknown")])
+    def test_another_or_an_unknown_front_drops_the_pages_and_is_no_absence(
+            self, web: Web, same: bool | None, said: str):
+        out = web(screen=[showing(ARTICLE)], same_front=same)
+        assert out["tree"] == app()
+        assert out["stats"]["pages"] == 0
+        assert out["stats"]["added"] == 0
+        assert out["stats"]["timed_out"] is True
+        assert out["stats"]["front_changed"] == said

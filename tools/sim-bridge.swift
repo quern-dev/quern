@@ -1503,12 +1503,20 @@ func describeUI(udid: String, nested: Bool, hitX: Double? = nil, hitY: Double? =
                                    deadline: webDeadline)
                 return .page(read.area, complete: read.complete)
             }
-            tree = found.tree
-            webStats = found.stats
+            // A deadline of its own: the pass's may be spent, and a request
+            // asked past it answers nothing.
+            sharedDispatcher.register(device: device, token: token,
+                                      deadline: Date().addingTimeInterval(1.0))
+            let nowFront = frontmostApplication(translator: translator, token: token)
+                .flatMap(translationPid)
+            let kept = keepWebPass(found, original: tree,
+                                   sameFront: nowFront.map { $0 == walkedPid })
+            tree = kept.tree
+            webStats = kept.stats
             if let pid = walkedPid {
-                if (found.stats["pages"] as? Int ?? 0) > 0 {
+                if (kept.stats["pages"] as? Int ?? 0) > 0 {
                     webPageHosts[udid] = pid
-                } else if found.stats["timed_out"] as? Bool != true, webPageHosts[udid] == pid {
+                } else if kept.stats["timed_out"] as? Bool != true, webPageHosts[udid] == pid {
                     webPageHosts[udid] = nil
                 }
             }
@@ -2037,6 +2045,26 @@ func addWebPages(_ tree: [String: Any], reason: String, options: WebOptions,
         "ms": Int(now().timeIntervalSince(started) * 1000),
     ]
     return (added > 0 ? root.json : tree, stats)
+}
+
+/// The pass's result, kept only while the app it read is still in front
+/// (CodeRabbit on #854). A page answers from WebKit's own process, so the
+/// grid's hits cannot be checked against the walked app as the fill pass's
+/// are: an app that came to the front mid-pass would have its page put under
+/// the other's tree. So the front is asked again after the pass, and where it
+/// changed -- or could not be told (nil) -- the pages are dropped and the pass
+/// reported cut short rather than finding none: what was on screen was not
+/// read, which is not an absence.
+func keepWebPass(_ found: (tree: [String: Any], stats: [String: Any]),
+                 original: [String: Any], sameFront: Bool?)
+    -> (tree: [String: Any], stats: [String: Any]) {
+    if sameFront == true { return found }
+    var stats = found.stats
+    stats["pages"] = 0
+    stats["added"] = 0
+    stats["timed_out"] = true
+    stats["front_changed"] = sameFront == nil ? "unknown" : "true"
+    return (original, stats)
 }
 
 // MARK: - End of web pages
