@@ -47,9 +47,14 @@ class _Bridge:
     that is not Safari, with no page remembered. Records each read's
     (probe, web_pages)."""
 
-    def __init__(self, page: list[dict] | None = None, auto_ran: bool = False):
+    def __init__(self, page: list[dict] | None = None, auto_ran: bool = False,
+                 auto_timed_out: bool = False, cut_short: int = 0):
         self.page = PAGE if page is None else page
         self.auto_ran = auto_ran
+        #: The read's own pass ran out of time before reaching the page.
+        self.auto_timed_out = auto_timed_out
+        #: How many forced reads run out of time before reaching the page.
+        self.cut_short = cut_short
         self.calls: list[tuple[bool, bool]] = []
 
     async def describe_all(self, udid, *, snapshot_depth=None, source_timeout=None,
@@ -57,6 +62,12 @@ class _Bridge:
         self.calls.append((probe, web_pages))
         probing.SKIPPED_CONTAINERS.set(0)
         probing.FILL_REPORT.set({"candidates": 0} if probe else None)
+        if web_pages and self.cut_short > 0:
+            self.cut_short -= 1
+            probing.WEB_REPORT.set({"ran": True, "reason": "asked", "pages": 0,
+                                    "added": 0, "probes": 3, "timed_out": True,
+                                    "ms": 2000})
+            return [dict(e) for e in NATIVE]
         if web_pages:
             probing.WEB_REPORT.set({"ran": True, "reason": "asked", "pages": 1,
                                     "added": len(self.page), "probes": 5,
@@ -66,8 +77,8 @@ class _Bridge:
             probing.WEB_REPORT.set(None)
         elif self.auto_ran:
             probing.WEB_REPORT.set({"ran": True, "reason": "safari", "pages": 0,
-                                    "added": 0, "probes": 21, "timed_out": False,
-                                    "ms": 80})
+                                    "added": 0, "probes": 21,
+                                    "timed_out": self.auto_timed_out, "ms": 80})
         else:
             probing.WEB_REPORT.set({"ran": False})
         return [dict(e) for e in NATIVE]
@@ -143,6 +154,14 @@ class TestGetElementState:
             await _controller(bridge).get_element(label="Nowhere", udid=SIM)
         assert bridge.forced() == 0
 
+    async def test_a_miss_where_the_pass_ran_out_of_time_looks_again(self):
+        """A pass cut short did not read every page it covers: its miss is
+        no answer (CodeRabbit on #854)."""
+        bridge = _Bridge(auto_ran=True, auto_timed_out=True)
+        element, _ = await _controller(bridge).get_element(label="Search", udid=SIM)
+        assert element["label"] == "Search"
+        assert bridge.forced() == 1
+
     async def test_a_backend_that_is_not_sim_bridge_is_not_asked(self):
         """idb has no web pass, and sets no report: a second read would be
         the same read."""
@@ -178,6 +197,32 @@ class TestWaitForElement:
                                   label="Web Button")
         assert result["matched"] is False
         assert bridge.forced() >= 1
+
+    async def test_not_exists_does_not_pass_on_a_search_cut_short(self):
+        """Every look runs out of time, retry included, on a screen with no
+        such element: the wait times out and says why, rather than passing
+        on a page it never finished reading (CodeRabbit on #854)."""
+        bridge = _Bridge(page=[], cut_short=1000)
+        result = await self._wait(_controller(bridge), condition=WaitCondition.NOT_EXISTS,
+                                  label="Web Button")
+        assert result["matched"] is False
+        assert "ran out of time" in result["web_pages_note"]
+        assert bridge.forced() >= 2
+
+    async def test_not_exists_passes_once_a_search_finishes(self):
+        bridge = _Bridge(page=[], cut_short=1)
+        result = await self._wait(_controller(bridge), condition=WaitCondition.NOT_EXISTS,
+                                  label="Web Button", timeout=2.0)
+        assert result["matched"] is True
+        assert result["polls"] == 2
+        assert "web_pages_note" not in result
+
+    async def test_a_retry_that_finishes_finds_the_element(self):
+        """The auto pass ran out of time; the retry reads the page."""
+        bridge = _Bridge(auto_ran=True, auto_timed_out=True)
+        result = await self._wait(_controller(bridge), label="Web Button")
+        assert result["matched"] is True
+        assert bridge.forced() == 1
 
     async def test_a_page_that_appears_later_is_still_looked_in(self):
         """Every poll that misses looks, not only the first: a page loading
@@ -286,6 +331,18 @@ class TestGetUiTree:
         body = await self._get(self._app(_Bridge(auto_ran=True)))
         assert body["web_pages"]["ran"] is True
         assert body["web_pages"]["reason"] == "safari"
+
+    async def test_the_text_answer_carries_the_report(self):
+        from httpx import ASGITransport, AsyncClient
+
+        async with AsyncClient(transport=ASGITransport(app=self._app(_Bridge(auto_ran=True))),
+                               base_url="http://test") as client:
+            resp = await client.get(f"/api/v1/device/ui?udid={SIM}&format=text",
+                                    headers={"Authorization": "Bearer test-key-12345"})
+        assert resp.status_code == 200, resp.text
+        line = next(ln for ln in resp.text.splitlines() if "web_pages" in ln)
+        assert "ran true, reason safari" in line
+        assert "timed_out false" in line
 
     async def test_a_read_that_did_not_look_says_so(self):
         body = await self._get(self._app(_Bridge()))

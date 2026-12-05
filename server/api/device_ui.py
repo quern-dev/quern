@@ -548,6 +548,13 @@ async def _ui_text_response(
         notes.append(("occlusion", occ.get("note") or (
             f"{occ['checked']} checked, {occ['occluded']} occluded, "
             f"{occ['could_not_check']} could not be checked")))
+    if isinstance(web := body.get("web_pages"), dict):
+        # The same fields the JSON answer carries, `ran` first: a read that
+        # did not look for pages is no answer about them (#817).
+        order = ["ran"] + [k for k in web if k != "ran"]
+        notes.append(("web_pages", ", ".join(
+            f"{k} {str(web[k]).lower() if isinstance(web[k], bool) else web[k]}"
+            for k in order if k in web)))
     text = render_ui_text(
         elements, udid=udid, backend=body.get("backend"),
         orientation=orientation, orientation_note=why,

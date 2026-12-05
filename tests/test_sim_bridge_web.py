@@ -273,3 +273,22 @@ class TestStoppingEarly:
         out = web(screen=[], hit_delay_s=0.01, deadline_s=30.0)
         assert len(out["asked"]) == 32
         assert out["stats"]["timed_out"] is False
+
+    def test_a_page_that_answered_at_the_deadline_is_kept_and_reported_cut_short(
+            self, web: Web):
+        # The walk stops expanding children at the deadline without saying
+        # so, and the page covers every later point: without the check the
+        # pass would end with no points left and report itself complete
+        # (CodeRabbit on #854).
+        whole = page(0, 0, 400, 800, el("Button", 20, 300, 100, 44, "Search"),
+                     label="Example")
+        out = web(screen=[showing(whole)], hit_delay_s=1.0, deadline_s=1.0)
+        assert out["asked"] == [[50.0, 50.0]]
+        assert "Search" in [n["AXLabel"] for n in nodes(out["tree"])]
+        assert out["stats"]["timed_out"] is True
+
+    def test_a_page_that_answered_before_the_deadline_is_complete(self, web: Web):
+        whole = page(0, 0, 400, 800, el("Button", 20, 300, 100, 44, "Search"))
+        out = web(screen=[showing(whole)], hit_delay_s=1.0, deadline_s=2.0)
+        assert out["asked"] == [[50.0, 50.0]]
+        assert out["stats"]["timed_out"] is False

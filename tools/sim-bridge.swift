@@ -1907,8 +1907,10 @@ func webPassReason(_ mode: WebMode, bundle: String?, remembered: Bool) -> String
 /// node of a page is marked `web_page`. A page is added once, however many
 /// points land in it.
 ///
-/// `timed_out` says the pass stopped with points left: a page it did not
-/// reach was not found absent.
+/// `timed_out` says the pass did not read everything it covers: it stopped
+/// with points left, or a page answered at or past the deadline and its walk
+/// may be cut short. Either way an element it did not report was not found
+/// absent.
 ///
 /// Pure: `hit` is the hit test, in device points, so
 /// `tests/test_sim_bridge_web.py` compiles this section with the fill section
@@ -1984,11 +1986,17 @@ func addWebPages(_ tree: [String: Any], reason: String, options: WebOptions,
             guard case .page(let area) = h else { continue }
             if let f = fillRect(area) { pagesFound.append(f) }
             let key = fillKey(area)
-            guard !pageKeys.contains(key) else { continue }
-            pageKeys.insert(key)
-            let marked = mark(area)
-            root.kids.append(FillNode(marked))
-            added += count(marked)
+            if !pageKeys.contains(key) {
+                pageKeys.insert(key)
+                let marked = mark(area)
+                root.kids.append(FillNode(marked))
+                added += count(marked)
+            }
+            // The walk stops expanding children at the deadline without
+            // saying so, so a page that answered at or past it may be
+            // missing elements: kept, and the pass reported cut short --
+            // the points it covers were not all read (CodeRabbit on #854).
+            if now() >= deadline { timedOut = true; break grid }
         }
     }
     let stats: [String: Any] = [

@@ -1135,6 +1135,14 @@ PUSHED_MISS_DETAIL = (
     "holds what VoiceOver can reach, with a row's texts merged into one label; "
     "pass snapshot_depth to look through WDA instead")
 
+#: Said on a wait that timed out while the last poll's web page search was
+#: cut short (#817): a not_exists wait does not pass on such a poll, so its
+#: timeout says why, rather than reading as an element it kept seeing.
+WEB_CUT_SHORT_NOTE = (
+    "The last poll's search for web pages on screen ran out of time before "
+    "reading every page, retry included, so an element it did not find there "
+    "was not shown to be absent. A not_exists wait does not pass on such a poll.")
+
 
 #: Below the header's last control, an upward swipe starts this far down:
 #: the bar itself, which the push does not list, ends below its controls.
@@ -4838,6 +4846,11 @@ class DeviceControllerUI:
                         label_prefix=label_prefix, identifier=identifier,
                         element_type=element_type)
 
+            # A miss on a page search that was cut short, retry included,
+            # is not an absence: the element may be on the part it did not
+            # read (CodeRabbit on #854). Per poll, so the next may finish.
+            web_cut_short = not matches and self._web_search_incomplete()
+
             # Get first match (or None if no matches)
             current_element = matches[0] if matches else None
             if (condition == WaitCondition.VISIBLE and current_element is not None
@@ -4862,7 +4875,8 @@ class DeviceControllerUI:
             ever_found = ever_found or current_element is not None
 
             # Check condition
-            if checker(current_element):
+            if checker(current_element) and not (
+                    condition == WaitCondition.NOT_EXISTS and web_cut_short):
                 result = {
                     "matched": True,
                     "elapsed_seconds": round(elapsed, 2),
@@ -4918,6 +4932,8 @@ class DeviceControllerUI:
                     result["match_count"] = last_count
                 if hint:
                     result["web_content_hint"] = hint
+                if web_cut_short:
+                    result["web_pages_note"] = WEB_CUT_SHORT_NOTE
                 if note := self.read_note():
                     result["warning"] = note
                 if pushed:
@@ -7316,16 +7332,27 @@ class DeviceControllerUI:
         iOS 27.2, the pass costs 12-28 hit tests (36-254 ms) on a screen with
         no page, which is why it is not on every read. None where sim-bridge
         did not make the read, and where its pass already ran: that read has
-        its answer. `read` is the lookup's own read's arguments.
+        its answer -- unless it was cut short: a pass that timed out did not
+        read every page it covers, so it is run again (CodeRabbit on #854).
+        Whether the read made here was cut short too is
+        `_web_search_incomplete`. `read` is the lookup's own read's arguments.
         """
         if _READ_BY.get() != self.sim_bridge.TOOL_NAME:
             return None
         report = WEB_REPORT.get()
-        if report is not None and report.get("ran"):
+        if report is not None and report.get("ran") and not report.get("timed_out"):
             return None
         elements, _ = await self.get_ui_elements(
             resolved, lookup=True, web_pages=True, **read)
         return elements
+
+    @staticmethod
+    def _web_search_incomplete() -> bool:
+        """Whether this request's last read looked for web pages and was cut
+        short (#817): an element it did not find there was not found absent,
+        so a not_exists wait must not pass on it."""
+        report = WEB_REPORT.get()
+        return bool(report and report.get("ran") and report.get("timed_out"))
 
     def _web_hint_for(self, udid: str, elements: list[UIElement]) -> str | None:
         """`_web_content_hint`, where get_web_content can act on it: an iOS
