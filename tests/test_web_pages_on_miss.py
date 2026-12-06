@@ -331,6 +331,29 @@ class TestAMissAfterACutShortSearch:
         assert bridge.calls[-1] == (True, False), "the sweep read again last"
         assert "ran out of time" in result["web_pages_note"]
 
+    async def test_tap_element_says_so_when_the_sweep_finds_it_unreachable(self):
+        """A sweep match WDA calls unreachable replaces the detail with why;
+        the cut-short sentence must survive that, not only web_pages_note."""
+        bridge = _Bridge(page=[], cut_short=1)
+        ctrl = _controller(bridge)
+        found = UIElement(**parse_elements([_node("Button", "Web Button", 236)])[0].model_dump())
+        sweep = AsyncMock(return_value=found)
+        ctrl._ios_scroll_to_element = sweep  # type: ignore[method-assign]
+        # WDA registered while the sweep ran (start_driver): only the check
+        # after the sweep sees it, so every read before it is sim-bridge's.
+        ctrl._served_by_wda = MagicMock(  # type: ignore[method-assign]
+            side_effect=lambda *_a, **_k: sweep.await_count > 0)
+        ctrl._wda_reachable_only = AsyncMock(  # type: ignore[method-assign]
+            return_value=([], [{"why": "under the keyboard"}]))
+        result = await ctrl.tap_element(
+            label="Web Button", udid=SIM, skip_stability_check=True,
+            scroll_to_find=True)
+        assert result["status"] == "not_found", result
+        assert result["detail"].startswith("Found "), result["detail"]
+        assert "under the keyboard" in result["detail"]
+        assert "ran out of time" in result["detail"]
+        assert "ran out of time" in result["web_pages_note"]
+
     async def test_tap_element_after_a_finished_search_does_not(self):
         bridge = _Bridge(page=[])
         result = await _controller(bridge).tap_element(

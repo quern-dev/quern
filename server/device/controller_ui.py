@@ -5662,6 +5662,11 @@ class DeviceControllerUI:
                     f"Found {search_desc}, but not where a tap can reach it: "
                     + "; ".join(u["why"] for u in unreachable)
                 )
+                if web_cut_short:
+                    # Still true, and still the caller's to know: the page
+                    # search ran out before the sweep, so a reachable copy on a
+                    # page was not ruled out (CodeRabbit on #855).
+                    result["detail"] += f". {WEB_CUT_SHORT_MISS_NOTE}"
             return result
 
         # One control and its own parts -- an icon, a title -- are one match.
