@@ -20,6 +20,7 @@ tap.
 from __future__ import annotations
 
 import json
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -137,8 +138,9 @@ def test_no_page_root_is_no_viewport():
 # -- tap_element ------------------------------------------------------------------
 
 
-def _controller(target, page_answer, tree=TREE):
-    """`page_answer`: what the page says, or an exception the ask raises."""
+def _controller(target, page_answer, tree=TREE, *, full_read_fails=False):
+    """`page_answer`: what the page says, or an exception the ask raises.
+    `full_read_fails`: a read of the whole screen fails, a filtered one not."""
     ctrl = DeviceController()
     ctrl._device_type_cache[SIM] = DeviceType.SIMULATOR
     ctrl._screen_bounds[SIM] = (0.0, 0.0, 402.0, 874.0)
@@ -147,6 +149,8 @@ def _controller(target, page_answer, tree=TREE):
     async def read(udid=None, use_cache=True, filter_label=None, **_k):
         if filter_label:
             return [e for e in tree if e.label == filter_label], SIM
+        if full_read_fails:
+            raise RuntimeError("the read timed out")
         return list(tree), SIM
     ctrl.get_ui_elements = AsyncMock(side_effect=read)
     ctrl._warn_if_input_is_suppressed = AsyncMock()
@@ -254,6 +258,38 @@ async def test_an_unchecked_tap_refused_for_another_reason_leaves_no_warning_beh
     assert "landing_unchecked" not in mid and "warning" not in mid
 
 
+async def test_a_screen_that_cannot_be_read_taps_and_says_so():
+    """The target was found by a filtered read, and the whole screen could not
+    be read: whether Safari's bar is there is unknown, which is not clear
+    (CodeRabbit on #856)."""
+    ctrl, backend = _controller(UNDER, answer(), full_read_fails=True)
+    result = await _tap(ctrl, "Under")
+
+    assert result["status"] == "ok", result
+    assert result["landing_unchecked"] is True
+    assert "could not be read" in result["warning"]
+    backend.tap.assert_awaited_once()
+
+
+async def test_the_viewport_is_placed_by_a_read_taken_after_the_page_answered():
+    """The viewport's place on screen does not move as the page scrolls; the
+    root's y does, by the scroll. A root from a cached read taken before the
+    page scrolled 503 pt, added to the live scroll, put the viewport's top at
+    565 and refused a control at 100 that was in plain view (CodeRabbit on
+    #856)."""
+    fixed = el("Button", "Fixed", 40, 88, 160, 24, web=True)      # tap point 100
+    live = [APP, *TOOLBAR, ROOT.model_copy(update={"frame": {**ROOT.frame, "y": 62 - 503}}),
+            fixed]
+    stale = [APP, *TOOLBAR, ROOT, fixed]
+    ctrl, backend = _controller(fixed, answer(scroll_y=503), tree=live)
+    ctrl._ui_cache[SIM] = (stale, time.time())
+    result = await _tap(ctrl, "Fixed")
+
+    assert result["status"] == "ok", result
+    assert "landing_unchecked" not in result
+    backend.tap.assert_awaited_once()
+
+
 # -- get_ui_tree occlusion=true, and wait_for_element visible -----------------------
 
 
@@ -269,6 +305,16 @@ async def test_occlusion_marks_the_element_under_the_toolbar():
     assert by["Near"].occluded is not True
     assert report["occluded"] == 1
     ctrl._on_simulator_page.assert_awaited_once()  # once for the whole read
+
+
+async def test_occlusion_that_cannot_read_the_screen_does_not_call_it_clear():
+    ctrl, _ = _controller(UNDER, answer(), full_read_fails=True)
+    tree = [e.model_copy() for e in TREE]
+    report = await ctrl.mark_occlusion(SIM, tree)
+
+    by = {e.label: e for e in tree}
+    assert by["Under"].occluded is None and by["Near"].occluded is None
+    assert report["could_not_check"] >= 2
 
 
 async def test_occlusion_that_cannot_ask_the_page_does_not_call_it_clear():
@@ -288,8 +334,10 @@ class SafariPage(ListScreen):
     """ListScreen's rows as a Safari page: web elements, under a toolbar at
     the foot of the screen, with a viewport that ends above it."""
 
-    def __init__(self, viewport, *, bar_y=SCREEN["height"] - 82, **kw):
+    def __init__(self, viewport, *, bar_y=SCREEN["height"] - 82, strip_end=None, **kw):
         super().__init__(lazy=False, **kw)
+        #: Where a tab strip at the top ends, as in landscape; None for none.
+        self.strip_end = strip_end
         self._ui_cache = {}
         self._ui_cache_backend = {}
         self.coredevice_ax = MagicMock(TOOL_NAME="coredevice-ax")
@@ -320,9 +368,13 @@ class SafariPage(ListScreen):
                         frame={"x": 0, "y": 0, **SCREEN})
         bar = UIElement(type="Button", label="Back", identifier="BackButton",
                         frame={"x": 34, "y": self.bar_y, "width": 48, "height": 48})
-        return [app, bar, *rows], udid
+        chrome = [bar]
+        if self.strip_end is not None:
+            chrome.append(UIElement(type="RadioButton", label="", frame={
+                "x": 70, "y": self.strip_end - 32, "width": 120, "height": 32}))
+        return [app, *chrome, *rows], udid
 
-    async def _safari_viewport(self, udid, elements):
+    async def _safari_viewport(self, udid):
         self.asked += 1
         return self.viewport
 
@@ -353,6 +405,23 @@ async def test_the_sweep_never_drags_from_safaris_bar():
 
     assert screen.strokes, "the sweep did not swipe"
     assert all(max(a, b) <= 600.0 - 60.0 for a, b in screen.strokes), screen.strokes
+
+
+async def test_a_row_above_the_page_is_brought_down_into_it():
+    """In landscape the page began at y=110, under a tab strip, and the sweep's
+    own top bound is 50. A row between the two is refused as under the strip
+    -- and the swipe toward it was chosen by the bound of 50, which put the row
+    below the top already, so it was dragged up: further under the strip, on
+    every swipe until the budget ran out (CodeRabbit on #856).
+
+    Here the strip ends at 170 and the page begins at 180; row 10 rests at 130."""
+    screen = SafariPage(viewport=(180.0, 776.0), strip_end=170.0, offset=410.0)
+    assert TOP + 10 * ROW - 410.0 == 130
+    found = await screen._ios_scroll_to_element("SIM", None, "row_10", max_swipes=5)
+
+    assert screen.strokes and all(a < b for a, b in screen.strokes), screen.strokes
+    assert found is not None
+    assert found.frame["y"] + found.frame["height"] / 2 >= 180 + 3
 
 
 async def test_scroll_to_element_stops_on_a_row_inside_the_page():
