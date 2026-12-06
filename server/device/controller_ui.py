@@ -6114,27 +6114,31 @@ class DeviceControllerUI:
         from server.device.web.webinspector import HandshakeDropped, SimulatorWebInspector
 
         dead = None
-        async with self._web_inspector_lock:
-            if self._web_inspector is not None and getattr(self._web_inspector, "lost", False):
-                # Died since it was cached -- a simulator shut down under it.
-                # Every caller that sees the failure drops it; this is for the
-                # ones that swallow it, which otherwise kept a dead connection.
-                dead, self._web_inspector = self._web_inspector, None
-            if self._web_inspector is None:
-                inspector = SimulatorWebInspector()
-                try:
-                    await inspector.connect()
-                except HandshakeDropped:
-                    logger.info("webinspector: the handshake was dropped; connecting again",
-                                exc_info=True)
+        try:
+            async with self._web_inspector_lock:
+                if self._web_inspector is not None and getattr(self._web_inspector, "lost", False):
+                    # Died since it was cached -- a simulator shut down under
+                    # it. Every caller that sees the failure drops it; this is
+                    # for the ones that swallow it, which otherwise kept a dead
+                    # connection.
+                    dead, self._web_inspector = self._web_inspector, None
+                if self._web_inspector is None:
                     inspector = SimulatorWebInspector()
-                    await inspector.connect()
-                self._web_inspector = inspector
-            current = self._web_inspector
-        if dead is not None:
-            with contextlib.suppress(Exception):
-                await dead.close()
-        return current
+                    try:
+                        await inspector.connect()
+                    except HandshakeDropped:
+                        logger.info("webinspector: the handshake was dropped; connecting again",
+                                    exc_info=True)
+                        inspector = SimulatorWebInspector()
+                        await inspector.connect()
+                    self._web_inspector = inspector
+                return self._web_inspector
+        finally:
+            # Out of the cache by now, so nothing else will close it -- also
+            # when the replacement failed to connect (CodeRabbit on #858).
+            if dead is not None:
+                with contextlib.suppress(Exception):
+                    await dead.close()
 
     async def _close_web_inspector(self) -> None:
         async with self._web_inspector_lock:

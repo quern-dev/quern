@@ -866,6 +866,20 @@ async def test_a_lost_cached_connection_is_replaced(monkeypatch):
     assert fresh is not dead and made.made == 1 and dead.closed == 1
 
 
+async def test_a_lost_cached_connection_is_closed_when_its_replacement_fails(monkeypatch):
+    """Out of the cache, nothing else would close it (CodeRabbit on #858)."""
+    from server.device.controller import DeviceController
+
+    made = _Inspectors(OSError("no webinspectord"))
+    monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
+    ctrl = DeviceController()
+    dead = _Cached(lost=True)
+    ctrl._web_inspector = dead
+    with pytest.raises(OSError):
+        await ctrl._connected_web_inspector()
+    assert dead.closed == 1 and ctrl._web_inspector is None
+
+
 async def test_a_working_cached_connection_is_kept(monkeypatch):
     from server.device.controller import DeviceController
 
