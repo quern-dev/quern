@@ -424,6 +424,20 @@ async def test_a_row_above_the_page_is_brought_down_into_it():
     assert found.frame["y"] + found.frame["height"] / 2 >= 180 + 3
 
 
+async def test_a_target_taller_than_the_page_band_is_brought_to_rest_in_it():
+    """Aimed with its top just under the page's top, a 1350 pt target's centre
+    rests below the viewport, and the sweep swung it between two positions
+    both out of view until the budget ran out (CodeRabbit on #856). Its centre
+    has to land inside: the top is aimed high enough for that."""
+    screen = SafariPage(viewport=(180.0, 776.0), row=1350.0, offset=1320.0)
+    assert TOP + 1350.0 - 1320.0 == 130
+    found = await screen._ios_scroll_to_element("SIM", None, "row_1", max_swipes=6)
+
+    assert found is not None, screen.strokes
+    cy = found.frame["y"] + found.frame["height"] / 2
+    assert found.frame["y"] >= 50 and cy < 776 - 6
+
+
 async def test_scroll_to_element_stops_on_a_row_inside_the_page():
     screen = SafariPage(viewport=(62.0, 816.0))
     found = await screen._ios_scroll_to_element("SIM", None, "row_15", max_swipes=5)

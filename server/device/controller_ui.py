@@ -2373,8 +2373,11 @@ class DeviceControllerUI:
         if elements is None:
             _LANDING_UNCHECKED.set(
                 "This element is on a web page, and the screen could not be read "
-                "to tell whether Safari's toolbar or status bar covers it: if "
-                "nothing changed, scroll it into view (scroll_to_element) and tap again.")
+                "to tell whether Safari's toolbar or status bar covers it, so the tap may "
+                "not have reached it. Check what it should have done -- a request "
+                "sent, a value changed -- not only the screen, since a tap can act "
+                "without changing what is shown. Tap again, after scroll_to_element, "
+                "only if it did not act.")
             return None
         side = _safari_side(target, y, elements)
         if side is None:
@@ -2384,8 +2387,11 @@ class DeviceControllerUI:
             _LANDING_UNCHECKED.set(
                 "This element is on a Safari page, close enough to Safari's "
                 f"{'toolbar' if side == 'below' else 'status bar'} that it may be "
-                "under it, and the page could not be asked where it shows: if "
-                "nothing changed, scroll it into view (scroll_to_element) and tap again.")
+                "under it, and the page could not be asked where it shows, so the tap may "
+                "not have reached it. Check what it should have done -- a request "
+                "sent, a value changed -- not only the screen, since a tap can act "
+                "without changing what is shown. Tap again, after scroll_to_element, "
+                "only if it did not act.")
             return None
         if not _outside_viewport(side, y, viewport):
             return None
@@ -3551,13 +3557,19 @@ class DeviceControllerUI:
         #: is. A row between the sweep's own top bound and this is under
         #: Safari's top bar (in landscape, and on an iPad), so the swipe toward
         #: it is chosen by whichever is lower on the screen.
-        page_top: float | None = None
+        page_view: tuple[float, float] | None = None
 
         def _top_bound() -> float:
-            return top_safe if page_top is None else max(top_safe, page_top)
+            return top_safe if page_view is None else max(top_safe, page_view[0])
+
+        def _centre_bound() -> float:
+            # The lowest a target's tap point may rest and still be in view.
+            if page_view is None:
+                return bottom_safe
+            return min(bottom_safe, page_view[1] - _SAFARI_SLOP_BELOW)
 
         async def _visible(el: UIElement) -> bool:
-            nonlocal page_top
+            nonlocal page_view
             # In view = the top edge clears the top chrome (not scrolled under
             # the nav/status bar) AND the tap point clears the home indicator.
             # The iOS a11y tree lists occluded rows with in-bounds frames, so a
@@ -3584,7 +3596,7 @@ class DeviceControllerUI:
                 if side is not None:
                     viewport = await self._safari_viewport(resolved)
                     if viewport is not None:
-                        page_top = viewport[0]
+                        page_view = viewport
                     if viewport is not None and _outside_viewport(side, cy, viewport):
                         _note(f"  on the page but under Safari's chrome (viewport "
                               f"{viewport[0]:.0f}-{viewport[1]:.0f}, y={cy:.0f})")
@@ -3746,7 +3758,7 @@ class DeviceControllerUI:
             f"swipe y {y_far:.0f}->{y_near:.0f}"
         )
 
-        def _toward(y: float) -> tuple[float, float]:
+        def _toward(y: float, height: float = 0.0) -> tuple[float, float]:
             """A swipe that brings a located element's top to just below the
             top chrome, and no further than one step.
 
@@ -3756,6 +3768,11 @@ class DeviceControllerUI:
             The ~10% a controlled swipe loses to touch slop is added back.
             """
             aim = _top_bound() + 20
+            # A target too tall for that: its tap point, the centre, would rest
+            # below where it is in view, and the sweep swung between two
+            # positions both out of view until its budget ran out (CodeRabbit
+            # on #856). Its top is aimed high enough to keep the centre in view.
+            aim = max(top_safe, min(aim, _centre_bound() - 10 - height / 2))
             distance = min(max(abs(y - aim) / 0.9, 80.0), step)
             if y >= aim:
                 return y_far, y_far - distance
@@ -3879,7 +3896,7 @@ class DeviceControllerUI:
                     else:
                         stalls = 0
                     last_cy = cy
-                    y1, y2 = _toward(el.frame["y"])
+                    y1, y2 = _toward(el.frame["y"], el.frame["height"])
                     kind = "toward target"
                 else:
                     # Not located: sweep blind. If the target was located and
