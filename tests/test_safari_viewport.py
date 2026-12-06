@@ -218,6 +218,26 @@ async def test_an_element_clear_of_the_chrome_does_not_ask_the_page():
     ctrl._on_simulator_page.assert_not_called()
 
 
+#: Bars close together: a top bar ending at 400 and a bottom bar from 440, with
+#: the page between 410 and 430. A point at 405 is in reach of both.
+CLOSE = [APP, el("RadioButton", "Tab", 70, 360, 120, 40),
+         el("Button", "Back", 34, 440, 48, 48, identifier="BackButton"),
+         el("Group", "buttons", 0, 410, 402, 2000, web=True)]
+EDGE = el("Button", "Edge", 40, 395, 160, 20, web=True)       # tap point 405
+
+
+async def test_a_point_in_reach_of_both_bars_is_checked_at_both_edges():
+    """It was checked only at the bottom edge, and 405 is above the page's
+    top, under the top bar: tapped, the bar took it (CodeRabbit on #856)."""
+    assert _safari_side(EDGE, 405, [*CLOSE, EDGE]) == "both"
+    ctrl, backend = _controller(EDGE, answer(inner_h=20), tree=[*CLOSE, EDGE])
+    result = await _tap(ctrl, "Edge")
+
+    assert result["status"] == "obstructed", result
+    assert result["covered_by"]["label"] == "the status bar"
+    backend.tap.assert_not_called()
+
+
 async def test_a_page_that_cannot_be_asked_taps_and_says_so():
     """Could not ask is not "under the bar": the tap goes ahead, as it always
     did, and the answer says no check stood behind it."""
@@ -330,8 +350,23 @@ def test_a_read_pages_elements_are_not_taken_for_safaris_bars():
 # -- get_ui_tree occlusion=true, and wait_for_element visible -----------------------
 
 
+def _hit_test(tree):
+    """The hit-test as measured: it sees through Safari's bars to the page,
+    answering the smallest element whose frame holds the point."""
+    def describe(_u, x, y):
+        holding = [e for e in tree if e.frame
+                   and e.frame["x"] <= x <= e.frame["x"] + e.frame["width"]
+                   and e.frame["y"] <= y <= e.frame["y"] + e.frame["height"]]
+        if not holding:
+            return None
+        e = min(holding, key=lambda e: e.frame["width"] * e.frame["height"])
+        return {"type": e.type, "AXLabel": e.label, "frame": e.frame}
+    return describe
+
+
 async def test_occlusion_marks_the_element_under_the_toolbar():
-    ctrl, _ = _controller(UNDER, answer())
+    ctrl, backend = _controller(UNDER, answer())
+    backend.describe_point.side_effect = _hit_test(TREE)
     tree = [e.model_copy() for e in TREE]
     report = await ctrl.mark_occlusion(SIM, tree)
 
@@ -339,7 +374,9 @@ async def test_occlusion_marks_the_element_under_the_toolbar():
     assert by["Under"].occluded is True
     assert by["Under"].occluded_by == {"type": "Other", "label": "Safari's toolbar",
                                        "identifier": None}
-    assert by["Near"].occluded is not True
+    # Inside the page, and shown clear by its own hit-test -- not merely
+    # left unchecked (CodeRabbit on #856).
+    assert by["Near"].occluded is False
     assert report["occluded"] == 1
     ctrl._on_simulator_page.assert_awaited_once()  # once for the whole read
 
@@ -483,6 +520,20 @@ async def test_with_no_room_between_safaris_bars_the_sweep_does_not_drag():
     found = await screen._ios_scroll_to_element("SIM", None, "row_40", max_swipes=5)
     assert found is None
     assert screen.strokes == []
+
+
+async def test_the_least_swipe_does_not_carry_a_target_across_its_band():
+    """A 1350 pt target at 100: its tap point (775) is under the bar, and
+    its top may rest between 50 and 95. The least swipe moved it 72 pt, to
+    28, and the next back to 100, until the budget ran out (CodeRabbit on
+    #856)."""
+    screen = SafariPage(viewport=(180.0, 776.0), row=1350.0, offset=1350.0)
+    assert TOP + 1350.0 - 1350.0 == 100
+    found = await screen._ios_scroll_to_element("SIM", None, "row_1", max_swipes=6)
+
+    assert found is not None, screen.strokes
+    assert 50 <= found.frame["y"] < 95
+    assert len(screen.strokes) == 1, screen.strokes
 
 
 async def test_scroll_to_element_stops_on_a_row_inside_the_page():

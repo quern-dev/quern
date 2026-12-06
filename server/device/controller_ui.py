@@ -1036,9 +1036,15 @@ def _safari_side(target: UIElement, y: float, elements: list[UIElement]) -> str 
     if bars is None:
         return None
     oy, top_bar, bar = bars
-    if y >= bar - _SAFARI_BAR_REACH:
+    below = y >= bar - _SAFARI_BAR_REACH
+    above = y <= max(oy + _SAFARI_TOP_REACH, top_bar + _SAFARI_BAR_REACH)
+    if below and above:
+        # Bars close enough together that the point is in reach of both:
+        # either edge may be the one it is past (CodeRabbit on #856).
+        return "both"
+    if below:
         return "below"
-    if y <= max(oy + _SAFARI_TOP_REACH, top_bar + _SAFARI_BAR_REACH):
+    if above:
         return "above"
     return None
 
@@ -1071,13 +1077,21 @@ def _page_viewport(elements: list[UIElement], answer: dict | None) -> tuple[floa
     return viewport_top, viewport_top + inner_h
 
 
-def _outside_viewport(side: str, y: float, viewport: tuple[float, float]) -> bool:
-    """Whether a tap at `y` misses the page: the chrome on `side` takes it,
-    including the few points inside the edge it reaches (`_SAFARI_SLOP_*`)."""
+def _outside_viewport(side: str, y: float,
+                      viewport: tuple[float, float]) -> str | None:
+    """Which chrome takes a tap at `y`, "below" or "above", or None when it
+    lands on the page; each takes the few points inside the edge it reaches
+    (`_SAFARI_SLOP_*`). `side` is `_safari_side`'s: the edges to check."""
     top, bottom = viewport
-    if side == "below":
-        return y >= bottom - _SAFARI_SLOP_BELOW
-    return y < top + _SAFARI_SLOP_ABOVE
+    if side in ("below", "both") and y >= bottom - _SAFARI_SLOP_BELOW:
+        return "below"
+    if side in ("above", "both") and y < top + _SAFARI_SLOP_ABOVE:
+        return "above"
+    return None
+
+
+#: The chrome `_safari_side` names, as the unchecked warning says it.
+_BAR_NAMES = {"below": "toolbar", "above": "status bar", "both": "toolbar or status bar"}
 
 
 def _safari_cover(side: str) -> dict:
@@ -2410,17 +2424,18 @@ class DeviceControllerUI:
         if viewport is None:
             _LANDING_UNCHECKED.set(
                 "This element is on a Safari page, close enough to Safari's "
-                f"{'toolbar' if side == 'below' else 'status bar'} that it may be "
+                f"{_BAR_NAMES[side]} that it may be "
                 "under it, and the page could not be asked where it shows, so the tap may "
                 "not have reached it. Check what it should have done -- a request "
                 "sent, a value changed -- not only the screen, since a tap can act "
                 "without changing what is shown. Tap again, after scroll_to_element, "
                 "only if it did not act.")
             return None
-        if not _outside_viewport(side, y, viewport):
+        crossed = _outside_viewport(side, y, viewport)
+        if crossed is None:
             return None
         name = target.label or target.identifier or target.type
-        cover = _safari_cover(side)
+        cover = _safari_cover(crossed)
         top, bottom = viewport
         return {
             "reason": "covered",
@@ -2581,8 +2596,8 @@ class DeviceControllerUI:
                         if safari_viewport is False:
                             unknown += 1  # the page could not say: not clear
                             continue
-                        if _outside_viewport(side, y, safari_viewport):
-                            cover = _safari_cover(side)
+                        if crossed := _outside_viewport(side, y, safari_viewport):
+                            cover = _safari_cover(crossed)
                             el.occluded = True
                             el.occluded_by = {k: cover[k] for k in ("type", "label", "identifier")}
                             continue
@@ -3804,6 +3819,22 @@ class DeviceControllerUI:
             # on #856). Its top is aimed high enough to keep the centre in view.
             aim = max(top_safe, min(aim, _centre_bound() - 10 - height / 2))
             distance = min(max(abs(y - aim) / 0.9, 80.0), step)
+            # Where its top may rest and be in view. The 80 pt minimum can
+            # carry a target clean across a band narrower than that, and back
+            # on the next swipe: a 1350 pt target at 100, with the band 50-95
+            # in a page from 180, went to 28 and back to 100 until the budget
+            # ran out (CodeRabbit on #856). Short of the band's far edge, it
+            # is aimed at the middle instead.
+            lo = top_safe if page_view is None else max(
+                top_safe, page_view[0] + _SAFARI_SLOP_ABOVE - height / 2)
+            hi = _centre_bound() - height / 2
+            if lo < hi:
+                up = y >= aim
+                rest = y - 0.9 * distance if up else y + 0.9 * distance
+                if (up and rest < lo) or (not up and rest > hi):
+                    # A target outside the band, so its middle is the way
+                    # the swipe was already going.
+                    distance = min(max(abs(y - (lo + hi) / 2) / 0.9, 20.0), step)
             if y >= aim:
                 return y_far, y_far - distance
             return y_near, y_near + distance
@@ -7012,10 +7043,11 @@ class DeviceControllerUI:
             return inspector, app, page
 
         lock = self._web_inspector_op_lock
-        if wait is None:
+        # In this task, not wait_for's: on Python 3.11 wait_for can return an
+        # acquire that finished as the caller was cancelled, and the call then
+        # went on for a client that had gone (CodeRabbit on #856).
+        async with asyncio.timeout(wait):
             await lock.acquire()
-        else:
-            await asyncio.wait_for(lock.acquire(), wait)
         try:
             try:
                 try:
