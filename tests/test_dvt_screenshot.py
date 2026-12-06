@@ -30,6 +30,9 @@ class _Phone:
         self.close_gate: asyncio.Event | None = None
         #: Seconds each exit of the channel and the provider takes.
         self.exit_delay = 0.0
+        #: Channel exits under way now, and the most there have been at once.
+        self.exiting = 0
+        self.most_exiting = 0
         self.rsds: list = []
         self.dvts: list = []
         self.shots: list = []
@@ -76,7 +79,12 @@ class _Phone:
                 return self
 
             async def __aexit__(self, *a):
-                await asyncio.sleep(phone.exit_delay)
+                phone.exiting += 1
+                phone.most_exiting = max(phone.most_exiting, phone.exiting)
+                try:
+                    await asyncio.sleep(phone.exit_delay)
+                finally:
+                    phone.exiting -= 1
                 self.exited = True
 
             async def get_screenshot(self):
@@ -242,15 +250,20 @@ class TestHeldChannel:
     async def test_shutdown_closes_every_phone_at_once(self, monkeypatch):
         # One at a time, three phones at three slow steps each overran the
         # 5 s quern stop allows (CodeRabbit on #800).
+        #
+        # Judged by overlap, not by the clock: this asserted the close took
+        # under 0.9 s, and a CI runner that stalled 42 s around it measured
+        # 3.17 s for closes that ran at once -- no sequential close takes
+        # longer than 1.2 s here. Three channel exits under way together is
+        # the property, and no stall changes it.
         monkeypatch.setattr(dvt_screenshot, "CLOSE_ALL_S", 5.0)
         phone = _Phone()
         held, _ = _held(phone)
         for udid in ("A", "B", "C"):
             await held.capture(udid)
-        phone.exit_delay = 0.2                    # 0.4 s a phone: channel then provider
-        start = asyncio.get_running_loop().time()
+        phone.exit_delay = 0.05
         await held.close()
-        assert asyncio.get_running_loop().time() - start < 0.9   # not 1.2 s
+        assert phone.most_exiting == 3, "the phones were closed one at a time"
         assert all(r.closed for r in phone.rsds) and len(phone.rsds) == 3
 
     async def test_an_idle_channel_is_closed(self, monkeypatch):
