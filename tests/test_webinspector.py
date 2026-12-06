@@ -671,7 +671,7 @@ async def test_a_dropped_handshake_is_connected_again_once(monkeypatch):
     made = _Inspectors(webinspector.HandshakeDropped("dropped"), None)
     monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
     ctrl = DeviceController()
-    assert await ctrl._connected_web_inspector() is ctrl._web_inspector
+    assert await asyncio.wait_for(ctrl._connected_web_inspector(), 10) is ctrl._web_inspector
     assert made.made == 2
 
 
@@ -682,7 +682,7 @@ async def test_a_second_dropped_handshake_is_reported(monkeypatch):
     monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
     ctrl = DeviceController()
     with pytest.raises(webinspector.HandshakeDropped, match="two"):
-        await ctrl._connected_web_inspector()
+        await asyncio.wait_for(ctrl._connected_web_inspector(), 10)
     assert ctrl._web_inspector is None and made.made == 2
 
 
@@ -693,7 +693,7 @@ async def test_other_connect_failures_are_not_retried(monkeypatch):
     monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
     ctrl = DeviceController()
     with pytest.raises(webinspector.WebInspectorError, match="no live socket"):
-        await ctrl._connected_web_inspector()
+        await asyncio.wait_for(ctrl._connected_web_inspector(), 10)
     assert made.made == 1
 
 
@@ -837,6 +837,36 @@ async def test_a_connection_that_dies_while_saying_goodbye_stops_saying_it():
     assert service.closed and inspector._service is None
 
 
+async def test_a_message_that_is_no_plist_does_not_lose_the_connection():
+    """Read whole, the stream is intact: an unreadable message is an error,
+    and the connection's pages are still released when it closes, since a page
+    stays bound to the connection that opened it (CodeRabbit on #858)."""
+    from pymobiledevice3.exceptions import ProtocolError
+
+    service = _GoodbyeService()
+
+    async def garbled():
+        raise ProtocolError("The device sent a reply that is not a valid plist")
+    service.recv_plist = garbled
+    inspector = _with_a_page(service, lost=False)
+
+    with pytest.raises(webinspector.WebInspectorError) as caught:
+        await asyncio.wait_for(inspector._recv_plist(1.0), 10)
+    assert not isinstance(caught.value, webinspector.ConnectionLost)
+    assert not inspector.lost
+    await asyncio.wait_for(inspector.close(), 10)
+    assert len(service.sent) == 1                # its page was let go
+
+
+async def test_a_lost_connection_answers_no_list_even_unrefreshed():
+    inspector = webinspector.SimulatorWebInspector(socket_path="/nonexistent", timeout=0.5)
+    inspector._applications["PID:1"] = {
+        "WIRApplicationBundleIdentifierKey": "com.apple.mobilesafari"}
+    inspector.lost = True
+    with pytest.raises(webinspector.ConnectionLost):
+        await inspector.connected_applications(refresh=False)
+
+
 def test_a_lost_connection_is_a_webinspector_error():
     assert issubclass(webinspector.ConnectionLost, webinspector.WebInspectorError)
 
@@ -862,7 +892,7 @@ async def test_a_lost_cached_connection_is_replaced(monkeypatch):
     ctrl = DeviceController()
     dead = _Cached(lost=True)
     ctrl._web_inspector = dead
-    fresh = await ctrl._connected_web_inspector()
+    fresh = await asyncio.wait_for(ctrl._connected_web_inspector(), 10)
     assert fresh is not dead and made.made == 1 and dead.closed == 1
 
 
@@ -876,7 +906,7 @@ async def test_a_lost_cached_connection_is_closed_when_its_replacement_fails(mon
     dead = _Cached(lost=True)
     ctrl._web_inspector = dead
     with pytest.raises(OSError):
-        await ctrl._connected_web_inspector()
+        await asyncio.wait_for(ctrl._connected_web_inspector(), 10)
     assert dead.closed == 1 and ctrl._web_inspector is None
 
 
@@ -888,7 +918,7 @@ async def test_a_working_cached_connection_is_kept(monkeypatch):
     ctrl = DeviceController()
     alive = _Cached(lost=False)
     ctrl._web_inspector = alive
-    assert await ctrl._connected_web_inspector() is alive and made.made == 0
+    assert await asyncio.wait_for(ctrl._connected_web_inspector(), 10) is alive and made.made == 0
 
 
 # -- the callers: reconnect where nothing has been asked of a page yet ----------------
@@ -945,7 +975,7 @@ async def _act(ctrl, acted):
     async def act(page):
         acted.append(1)
         return {"value": await page.send("Runtime.evaluate", {"expression": "1"})}
-    return await ctrl._on_simulator_page("SIM", None, None, 5.0, act)
+    return await asyncio.wait_for(ctrl._on_simulator_page("SIM", None, None, 5.0, act), 10)
 
 
 async def test_a_connection_lost_before_the_page_is_asked_is_made_again(monkeypatch):
@@ -991,6 +1021,45 @@ async def test_a_connection_lost_while_acting_is_not_acted_again(monkeypatch):
     assert ctrl._web_inspector is None
 
 
+def _content_controller(monkeypatch, dead, *fresh):
+    """A controller whose cached connection is `dead`, then `fresh` ones."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from server.models import DeviceType
+
+    ctrl, queue = _web_controller(monkeypatch, dead, *fresh)
+    ctrl._web_inspector = dead
+    queue.remove(dead)
+    ctrl.resolve_udid = AsyncMock(return_value="SIM")
+    ctrl._device_type_cache["SIM"] = DeviceType.SIMULATOR
+    ctrl._native_ui_elements = AsyncMock(return_value=([], "SIM"))
+    ctrl._ui_backend = MagicMock()
+    return ctrl
+
+
+async def test_get_web_content_retries_once_in_all(monkeypatch):
+    """Read through again after the connection was lost, and that second
+    connection answered no pages: its answer is believed, not read a third
+    time -- one retry in all (CodeRabbit on #858)."""
+    from server.device.web import web_content
+
+    dead, fresh, third = _PageInspector(), _PageInspector(), _PageInspector()
+    ctrl = _content_controller(monkeypatch, dead, fresh, third)
+    seen = []
+
+    async def collect(udid, bundle_id, describe_point, inspector, native, **_k):
+        seen.append(inspector)
+        if inspector is dead:
+            dead.lost = True
+            raise webinspector.ConnectionLost("gone")
+        return {"elements": [], "pages": [], "probes": 0, "anchored": False,
+                "reason": "no web page"}
+    monkeypatch.setattr(web_content, "collect_web_content", collect)
+
+    await asyncio.wait_for(ctrl.get_web_content("SIM"), 10)
+    assert seen == [dead, fresh]
+
+
 async def test_get_web_content_reads_again_on_a_fresh_connection(monkeypatch):
     """A read asks nothing of a page, so a lost connection is read through
     again rather than failed."""
@@ -1018,6 +1087,6 @@ async def test_get_web_content_reads_again_on_a_fresh_connection(monkeypatch):
                 "probes": 0, "anchored": True, "reason": None}
     monkeypatch.setattr(web_content, "collect_web_content", collect)
 
-    result = await ctrl.get_web_content("SIM")
+    result = await asyncio.wait_for(ctrl.get_web_content("SIM"), 10)
     assert seen == [dead, fresh] and result["pages"] == [{"page_id": 1}]
     assert ctrl._web_inspector is fresh

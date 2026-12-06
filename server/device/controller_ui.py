@@ -6419,6 +6419,7 @@ class DeviceControllerUI:
         # closes it. Concurrent callers would read each other's replies.
         async with self._web_inspector_op_lock:
             try:
+                retried = False
                 try:
                     result = await attempt()
                 except ConnectionLost:
@@ -6429,11 +6430,14 @@ class DeviceControllerUI:
                                 exc_info=True)
                     await self._close_web_inspector()
                     result = await attempt()
+                    retried = True
                 # A reused connection can outlive the app it was reporting on --
                 # the simulator reboots, the app relaunches -- and the symptom is
                 # an empty application list rather than an error. Retry once on a
-                # fresh connection before believing it.
-                if not result.get("pages") and not result.get("device_mismatch"):
+                # fresh connection before believing it -- unless the answer came
+                # from one already: one retry in all (CodeRabbit on #858).
+                if (not retried and not result.get("pages")
+                        and not result.get("device_mismatch")):
                     await self._close_web_inspector()
                     result = await attempt()
             except WebInspectorError as exc:

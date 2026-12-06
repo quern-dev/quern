@@ -485,10 +485,18 @@ class SimulatorWebInspector:
         before anything else is caught."""
         if self._service is None:
             raise self._lose(RuntimeError("not connected"))
+        from pymobiledevice3.exceptions import ProtocolError
+
         try:
             return await asyncio.wait_for(self._service.recv_plist(), timeout=timeout)
         except TimeoutError:
             raise
+        except ProtocolError as exc:
+            # A message that is no plist, read whole: the stream is intact, so
+            # the connection is not lost, and its pages can still be released
+            # when it closes (CodeRabbit on #858).
+            raise WebInspectorError(f"the Web Inspector sent a message that could not "
+                                    f"be read: {exc}") from exc
         except Exception as exc:
             raise self._lose(exc) from exc
 
@@ -544,7 +552,12 @@ class SimulatorWebInspector:
         inspectable page and fell back to a route costing a thousand times more.
 
         So the channel is drained first, briefly. Cheap next to being wrong.
+
+        A lost connection answers nothing, refreshed or not: its cache may be
+        empty, and "no web page on screen" would be false.
         """
+        if self.lost:
+            raise ConnectionLost("the Web Inspector connection was lost")
         if refresh and self._service is not None:
             try:
                 await self._drain_handshake(settle=_REFRESH_SETTLE)
