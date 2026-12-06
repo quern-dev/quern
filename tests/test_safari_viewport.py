@@ -19,6 +19,7 @@ tap.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -28,6 +29,7 @@ import pytest
 from server.device.controller import DeviceController
 from server.device.controller_ui import (
     _page_viewport,
+    _safari_bars,
     _safari_side,
 )
 from server.models import DeviceType, UIElement
@@ -161,11 +163,13 @@ def _controller(target, page_answer, tree=TREE, *, full_read_fails=False):
         "type": target.type, "AXLabel": target.label, "frame": target.frame})
     ctrl._ui_backend = MagicMock(return_value=backend)
 
-    async def on_page(udid, bundle_id, page_id, timeout, act):
+    async def on_page(udid, bundle_id, page_id, timeout, act, *, wait=None):
         assert bundle_id == "com.apple.mobilesafari"
+        ctrl.waits.append(wait)
         if isinstance(page_answer, Exception):
             raise page_answer
         return page_answer
+    ctrl.waits = []
     ctrl._on_simulator_page = AsyncMock(side_effect=on_page)
     return ctrl, backend
 
@@ -288,6 +292,39 @@ async def test_the_viewport_is_placed_by_a_read_taken_after_the_page_answered():
     assert result["status"] == "ok", result
     assert "landing_unchecked" not in result
     backend.tap.assert_awaited_once()
+
+
+async def test_the_viewport_question_does_not_wait_behind_another_web_call():
+    """An evaluate_web_js holding the connection for up to a minute held up
+    every near-bar tap, occlusion read and `visible` wait behind it before
+    their own 4 s began (CodeRabbit on #856). The question waits a second,
+    then the landing goes unchecked -- and the lock is not leaked."""
+    ctrl = DeviceController()
+    ctrl._booted_simulator_count = AsyncMock(return_value=1)
+    lock = ctrl._web_inspector_op_lock
+    await lock.acquire()
+    try:
+        started = time.monotonic()
+        viewport = await asyncio.wait_for(ctrl._safari_viewport(SIM), 10)
+        assert viewport is None
+        assert time.monotonic() - started < 3
+    finally:
+        lock.release()
+    assert not lock.locked()
+
+
+#: get_web_content's elements, merged into later reads for a minute, with no
+#: web_page: they are the page, not Safari's chrome.
+OVERLAY = [UIElement(type="Button", label=f"Web {y}", frame={"x": 20, "y": y, "width": 80,
+                                                           "height": 37},
+                     extra_attrs={"source": source})
+           for y, source in ((400, "web-inspector"), (450, "web-probe"))]
+
+
+def test_a_read_pages_elements_are_not_taken_for_safaris_bars():
+    """Taken for chrome, one ending at 437 and one starting at 450 put the
+    sweep's drag points at 497 and 390, and every drag ran backwards."""
+    assert _safari_bars([*TREE, *OVERLAY]) == _safari_bars(TREE)
 
 
 # -- get_ui_tree occlusion=true, and wait_for_element visible -----------------------
@@ -436,6 +473,16 @@ async def test_a_target_taller_than_the_page_band_is_brought_to_rest_in_it():
     assert found is not None, screen.strokes
     cy = found.frame["y"] + found.frame["height"] / 2
     assert found.frame["y"] >= 50 and cy < 776 - 6
+
+
+async def test_with_no_room_between_safaris_bars_the_sweep_does_not_drag():
+    """A top bar ending at 400 and a bottom bar from 440 leave the drag
+    points crossed once each is kept 60 pt clear: a drag there ran the wrong
+    way, or started on a bar. The sweep says so and drags nothing."""
+    screen = SafariPage(viewport=(410.0, 430.0), strip_end=400.0, bar_y=440.0)
+    found = await screen._ios_scroll_to_element("SIM", None, "row_40", max_swipes=5)
+    assert found is None
+    assert screen.strokes == []
 
 
 async def test_scroll_to_element_stops_on_a_row_inside_the_page():

@@ -944,6 +944,10 @@ _SAFARI_BUNDLE = "com.apple.mobilesafari"
 #: top bar (landscape, iPad).
 _SAFARI_BAR_REACH = 60.0
 
+#: The least drag the sweep makes in Safari between its bars' reach: less, and
+#: it does not drag at all.
+_SAFARI_MIN_DRAG = 40.0
+
 #: The top band's least extent, from the top of the app: the status bar is not
 #: in the tree, and the page starts below it (y=20 on an iPhone SE, 62 on a
 #: 17 Pro).
@@ -973,6 +977,22 @@ _VIEWPORT_SCRIPT = (
 #: landing check pays once; a warm one answers in about 0.45 s.
 _VIEWPORT_TIMEOUT_S = 4.0
 
+#: How long the viewport question waits for another web call to finish before
+#: the landing goes unchecked.
+_VIEWPORT_LOCK_WAIT_S = 1.0
+
+
+#: Where get_web_content's elements came from (`extra_attrs["source"]`): merged
+#: into later reads for a minute, with no `web_page`.
+_WEB_OVERLAY_SOURCES = frozenset({"web-inspector", "web-probe"})
+
+
+def _from_a_page(element: UIElement) -> bool:
+    """Whether `element` is on a web page: found there by sim-bridge
+    (`web_page`), or read by get_web_content and merged into the tree."""
+    return bool(element.web_page) or (
+        (element.extra_attrs or {}).get("source") in _WEB_OVERLAY_SOURCES)
+
 
 def _safari_bars(elements: list[UIElement]) -> tuple[float, float, float] | None:
     """Where Safari's chrome is, from the tree: (top of the app, the lowest edge
@@ -993,7 +1013,7 @@ def _safari_bars(elements: list[UIElement]) -> tuple[float, float, float] | None
         return None
     middle = oy + height / 2
     native = [e.frame for e in elements
-              if e.frame and not e.web_page and e.type != "Application"]
+              if e.frame and not _from_a_page(e) and e.type != "Application"]
     lower = [float(f["y"]) for f in native if float(f["y"]) >= middle]
     upper = [float(f["y"]) + float(f.get("height", 0)) for f in native
              if float(f["y"]) + float(f.get("height", 0)) <= middle]
@@ -2347,9 +2367,13 @@ class DeviceControllerUI:
         from server.device.web.scripts import run_script
 
         try:
+            # Not behind another web call: a tap, an occlusion read or a
+            # `visible` wait would otherwise wait out an evaluate_web_js of up
+            # to a minute before its own check began (CodeRabbit on #856).
             answer = await self._on_simulator_page(
                 udid, _SAFARI_BUNDLE, None, _VIEWPORT_TIMEOUT_S,
-                lambda page: run_script(page.send, _VIEWPORT_SCRIPT))
+                lambda page: run_script(page.send, _VIEWPORT_SCRIPT),
+                wait=_VIEWPORT_LOCK_WAIT_S)
         except Exception:
             logger.debug("could not ask Safari's page for its viewport", exc_info=True)
             return None
@@ -3275,6 +3299,7 @@ class DeviceControllerUI:
                      _header_bottom(screen_els, self._TOP_CHROME_CLEARANCE, screen_height))
         y_far = min(y_far, screen_height - self._BOTTOM_CHROME_CLEARANCE,
                     footer_top - _FOOTER_DRAG_MARGIN)
+        safari_no_room: tuple[float, float] | None = None
         if not pushed and app_els and (app_els[0].label or "") == "Safari":
             # A drag that starts on Safari's bottom bar opens the tab overview,
             # and the page is gone. At the largest text size on an iPhone SE
@@ -3289,6 +3314,11 @@ class DeviceControllerUI:
                 _, top_bar, bar = bars
                 y_far = min(y_far, bar - _SAFARI_BAR_REACH)
                 y_near = max(y_near, top_bar + _SAFARI_BAR_REACH)
+                if y_far - y_near < _SAFARI_MIN_DRAG:
+                    # Too little page between the bars to drag on: a drag
+                    # there ran backwards, or started on a bar (CodeRabbit on
+                    # #856). Nothing is dragged; see the sweep's first check.
+                    safari_no_room = (top_bar, bar)
         step = y_far - y_near
         budget_scale = 1 if controlled else 3
         # WDA's swipe returns only once the app is idle, so the first read
@@ -3882,6 +3912,13 @@ class DeviceControllerUI:
                     _give_up(f"budget of {total_budget} swipes exhausted")
                     return None
 
+                if safari_no_room is not None:
+                    _give_up(
+                        f"Safari's bars leave too little of the page to drag on "
+                        f"(the top bar ends at y={safari_no_room[0]:.0f}, the bottom "
+                        f"bar starts at y={safari_no_room[1]:.0f})"
+                    )
+                    return None
                 if el is not None:
                     # Located but off-screen: swipe toward it, by as much as it
                     # needs. Direction mirrors _visible's two out-of-view cases.
@@ -6915,7 +6952,11 @@ class DeviceControllerUI:
 
     async def _on_simulator_page(self, udid: str, bundle_id: str | None, page_id: int | None,
                                  timeout: float,
-                                 act: Callable[[_WebPage], Awaitable[dict]]) -> dict:
+                                 act: Callable[[_WebPage], Awaitable[dict]], *,
+                                 wait: float | None = None) -> dict:
+        """Run `act` on the page. `wait`: how long to wait for another web call
+        to let go of the connection, TimeoutError past it; None waits as long
+        as that call takes."""
         from server.device.web.scripts import NoAnswer
         from server.device.web.web_content import _is_app
         from server.device.web.webinspector import (
@@ -6925,7 +6966,12 @@ class DeviceControllerUI:
 
         booted = await self._booted_simulator_count()
         require_match = booted is None or booted > 1
-        async with self._web_inspector_op_lock:
+        lock = self._web_inspector_op_lock
+        if wait is None:
+            await lock.acquire()
+        else:
+            await asyncio.wait_for(lock.acquire(), wait)
+        try:
             try:
                 inspector = await self._connected_web_inspector()
                 apps = []
@@ -6972,6 +7018,8 @@ class DeviceControllerUI:
                 raise DeviceError(f"the simulator's Web Inspector: {e}", tool=_WEB_JS) from e
             except NoAnswer:
                 raise DeviceError(_no_answer(page, timeout), tool=_WEB_JS) from None
+        finally:
+            lock.release()
         return {**_page_fields(app, page), **outcome}
 
     async def _on_phone_page(self, udid: str, bundle_id: str | None, page_id: int | None,
