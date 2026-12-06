@@ -671,7 +671,7 @@ async def test_a_dropped_handshake_is_connected_again_once(monkeypatch):
     made = _Inspectors(webinspector.HandshakeDropped("dropped"), None)
     monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
     ctrl = DeviceController()
-    assert await ctrl._connected_web_inspector() is ctrl._web_inspector
+    assert await asyncio.wait_for(ctrl._connected_web_inspector(), 10) is ctrl._web_inspector
     assert made.made == 2
 
 
@@ -682,7 +682,7 @@ async def test_a_second_dropped_handshake_is_reported(monkeypatch):
     monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
     ctrl = DeviceController()
     with pytest.raises(webinspector.HandshakeDropped, match="two"):
-        await ctrl._connected_web_inspector()
+        await asyncio.wait_for(ctrl._connected_web_inspector(), 10)
     assert ctrl._web_inspector is None and made.made == 2
 
 
@@ -693,5 +693,400 @@ async def test_other_connect_failures_are_not_retried(monkeypatch):
     monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
     ctrl = DeviceController()
     with pytest.raises(webinspector.WebInspectorError, match="no live socket"):
-        await ctrl._connected_web_inspector()
+        await asyncio.wait_for(ctrl._connected_web_inspector(), 10)
     assert made.made == 1
+
+
+# A connection that dies after it was made: a simulator shut down under the
+# cached connection. pymobiledevice3 raised its own ConnectionTerminatedError,
+# which no caller caught, so the dead connection stayed cached and every later
+# web call answered 500 until the server restarted. Over a real socket, so the
+# error is whatever the installed release raises.
+
+async def _daemon_that_dies_later():
+    """A Unix socket server that completes the handshake, then hangs up when
+    `hang_up` is set -- or stays silent, answering nothing, until then."""
+    import plistlib
+    import struct
+    import tempfile
+
+    path = os.path.join(tempfile.mkdtemp(dir="/tmp"), "wi.sock")
+    hang_up = asyncio.Event()
+
+    async def serve(reader, writer):
+        (size,) = struct.unpack(">L", await reader.readexactly(4))
+        await reader.readexactly(size)
+        body = plistlib.dumps({
+            "__selector": "_rpc_reportConnectedApplicationList:",
+            "__argument": {"WIRApplicationDictionaryKey": {
+                "PID:1": {"WIRApplicationBundleIdentifierKey": "com.apple.mobilesafari",
+                          "WIRApplicationNameKey": "Safari"}}}}, fmt=plistlib.FMT_BINARY)
+        writer.write(struct.pack(">L", len(body)) + body)
+        await writer.drain()
+        await hang_up.wait()
+        writer.close()
+
+    server = await asyncio.start_unix_server(serve, path=path)
+    return server, path, hang_up
+
+
+async def _stop(server, hang_up):
+    """Stop the daemon even when the test failed before it hung up: its
+    handler waits on `hang_up` and `wait_closed` waits on the handler, so a
+    failure that skipped `hang_up.set()` hung the run instead of failing it."""
+    hang_up.set()
+    server.close()
+    await asyncio.wait_for(server.wait_closed(), 5)
+
+
+async def _connected(path):
+    inspector = webinspector.SimulatorWebInspector(socket_path=path, timeout=0.5)
+    await asyncio.wait_for(inspector.connect(), 10)
+    return inspector
+
+
+async def test_a_connection_that_dies_later_is_lost_not_a_raw_error():
+    server, path, hang_up = await _daemon_that_dies_later()
+    try:
+        inspector = await _connected(path)
+        assert not inspector.lost
+        hang_up.set()
+        await asyncio.sleep(0.1)
+        with pytest.raises(webinspector.ConnectionLost, match="lost"):
+            await asyncio.wait_for(inspector.pages("PID:1"), 10)
+        assert inspector.lost
+        # A page session open on it: a goodbye cannot be said, and must not
+        # stop the close.
+        inspector._sessions.add(("PID:1", 1))
+        await asyncio.wait_for(inspector.close(), 10)   # and it still lets go
+        assert inspector._service is None and inspector._sock is None
+    finally:
+        await _stop(server, hang_up)
+
+
+async def test_a_dead_connection_is_said_not_answered_from_the_cache():
+    """The cached list held Safari: answering from it after the connection
+    died would send the caller to a page nothing can reach, and an empty cache
+    would read as "no web page on screen"."""
+    server, path, hang_up = await _daemon_that_dies_later()
+    try:
+        inspector = await _connected(path)
+        hang_up.set()
+        await asyncio.sleep(0.1)
+        with pytest.raises(webinspector.ConnectionLost):
+            await asyncio.wait_for(inspector.connected_applications(), 10)
+    finally:
+        await _stop(server, hang_up)
+
+
+async def test_a_silent_connection_is_not_lost():
+    """TimeoutError is an OSError: a wait that ends with nothing is an answer,
+    and must not be taken for a dead connection."""
+    server, path, hang_up = await _daemon_that_dies_later()
+    try:
+        inspector = await _connected(path)
+        assert await asyncio.wait_for(inspector.pages("PID:1"), 10) == []
+        apps = await asyncio.wait_for(inspector.connected_applications(), 10)
+        assert [a["bundle_id"] for a in apps] == ["com.apple.mobilesafari"]
+        assert not inspector.lost
+        await inspector.close()
+    finally:
+        await _stop(server, hang_up)
+
+
+class _GoodbyeService:
+    """A service that records what is sent, failing each send if told to."""
+
+    def __init__(self, fail=None):
+        self.sent, self.fail, self.closed = [], fail, False
+
+    async def send_plist(self, message):
+        self.sent.append(message["__selector"])
+        if self.fail is not None:
+            raise self.fail
+
+    async def close(self):
+        self.closed = True
+
+
+def _with_a_page(service, lost):
+    inspector = webinspector.SimulatorWebInspector(socket_path="/nonexistent", timeout=0.5)
+    inspector._service, inspector.lost = service, lost
+    inspector._sessions.add(("PID:1", 1))
+    return inspector
+
+
+async def test_a_lost_connection_says_no_goodbyes():
+    """Each goodbye on a dead connection is a send that can only fail; close
+    must not spend its time on them."""
+    service = _GoodbyeService()
+    inspector = _with_a_page(service, lost=True)
+    await asyncio.wait_for(inspector.close(), 10)
+    assert service.sent == []
+    assert service.closed and inspector._service is None
+
+
+async def test_a_connection_that_dies_while_saying_goodbye_stops_saying_it():
+    """Not known to be dead until a goodbye fails: that failure marks it lost,
+    the goodbyes to its other pages are not tried, and it still closes."""
+    service = _GoodbyeService(fail=BrokenPipeError(32, "Broken pipe"))
+    inspector = _with_a_page(service, lost=False)
+    inspector._sessions.add(("PID:1", 2))
+    await asyncio.wait_for(inspector.close(), 10)
+    assert len(service.sent) == 1 and inspector.lost
+    assert service.closed and inspector._service is None
+
+
+async def test_a_message_that_is_no_plist_does_not_lose_the_connection():
+    """Read whole, the stream is intact: an unreadable message is an error,
+    and the connection's pages are still released when it closes, since a page
+    stays bound to the connection that opened it (CodeRabbit on #858)."""
+    from pymobiledevice3.exceptions import ProtocolError
+
+    service = _GoodbyeService()
+
+    async def garbled():
+        raise ProtocolError("The device sent a reply that is not a valid plist")
+    service.recv_plist = garbled
+    inspector = _with_a_page(service, lost=False)
+
+    with pytest.raises(webinspector.WebInspectorError) as caught:
+        await asyncio.wait_for(inspector._recv_plist(1.0), 10)
+    assert not isinstance(caught.value, webinspector.ConnectionLost)
+    assert not inspector.lost
+    await asyncio.wait_for(inspector.close(), 10)
+    assert len(service.sent) == 1                # its page was let go
+
+
+async def test_a_lost_connection_answers_no_list_even_unrefreshed():
+    inspector = webinspector.SimulatorWebInspector(socket_path="/nonexistent", timeout=0.5)
+    inspector._applications["PID:1"] = {
+        "WIRApplicationBundleIdentifierKey": "com.apple.mobilesafari"}
+    inspector.lost = True
+    with pytest.raises(webinspector.ConnectionLost):
+        await inspector.connected_applications(refresh=False)
+
+
+def test_a_lost_connection_is_a_webinspector_error():
+    assert issubclass(webinspector.ConnectionLost, webinspector.WebInspectorError)
+
+
+class _Cached:
+    """A cached inspector: `lost` as given, counting closes."""
+
+    def __init__(self, lost):
+        self.lost = lost
+        self.closed = 0
+
+    async def close(self):
+        self.closed += 1
+
+
+async def test_a_lost_cached_connection_is_replaced(monkeypatch):
+    """Even by a caller that swallowed the failure: identification's page
+    listing catches everything, and kept the dead connection cached."""
+    from server.device.controller import DeviceController
+
+    made = _Inspectors(None)
+    monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
+    ctrl = DeviceController()
+    dead = _Cached(lost=True)
+    ctrl._web_inspector = dead
+    fresh = await asyncio.wait_for(ctrl._connected_web_inspector(), 10)
+    assert fresh is not dead and made.made == 1 and dead.closed == 1
+
+
+async def test_a_lost_cached_connection_is_closed_when_its_replacement_fails(monkeypatch):
+    """Out of the cache, nothing else would close it (CodeRabbit on #858)."""
+    from server.device.controller import DeviceController
+
+    made = _Inspectors(OSError("no webinspectord"))
+    monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
+    ctrl = DeviceController()
+    dead = _Cached(lost=True)
+    ctrl._web_inspector = dead
+    with pytest.raises(OSError):
+        await asyncio.wait_for(ctrl._connected_web_inspector(), 10)
+    assert dead.closed == 1 and ctrl._web_inspector is None
+
+
+async def test_a_working_cached_connection_is_kept(monkeypatch):
+    from server.device.controller import DeviceController
+
+    made = _Inspectors()
+    monkeypatch.setattr(webinspector, "SimulatorWebInspector", made)
+    ctrl = DeviceController()
+    alive = _Cached(lost=False)
+    ctrl._web_inspector = alive
+    assert await asyncio.wait_for(ctrl._connected_web_inspector(), 10) is alive and made.made == 0
+
+
+# -- the callers: reconnect where nothing has been asked of a page yet ----------------
+
+
+class _PageInspector:
+    """A connected inspector with one Safari page on screen. `fail` names the
+    step that raises ConnectionLost: "apps", "command", or None."""
+
+    def __init__(self, fail=None):
+        self.fail = fail
+        self.lost = False
+        self.commands = 0
+
+    async def connected_applications(self):
+        if self.fail == "apps":
+            self.lost = True
+            raise webinspector.ConnectionLost("gone")
+        return [{"application_id": "PID:1", "bundle_id": "com.apple.mobilesafari",
+                 "name": "Safari", "proxy": False}]
+
+    async def pages(self, app_id):
+        return [{"page_id": 1, "title": "t", "url": "http://x/"}]
+
+    async def on_screen(self, app_id, page_id):
+        return True
+
+    async def send_command(self, app_id, page_id, method, params, timeout=None):
+        self.commands += 1
+        if self.fail == "command":
+            self.lost = True
+            raise webinspector.ConnectionLost("gone")
+        return {"result": {"type": "number", "value": 1}}
+
+    async def close(self):
+        pass
+
+
+def _web_controller(monkeypatch, *inspectors):
+    from server.device.controller import DeviceController
+
+    queue = list(inspectors)
+    monkeypatch.setattr(webinspector, "SimulatorWebInspector", lambda *a, **k: queue.pop(0))
+    for inspector in inspectors:
+        inspector.connect = lambda: asyncio.sleep(0)
+    ctrl = DeviceController()
+    ctrl._booted_simulator_count = lambda: asyncio.sleep(0, result=1)
+    monkeypatch.setattr(webinspector, "simulator_udid_for_application",
+                        lambda _app: asyncio.sleep(0, result="SIM"))
+    return ctrl, queue
+
+
+async def _act(ctrl, acted):
+    async def act(page):
+        acted.append(1)
+        return {"value": await page.send("Runtime.evaluate", {"expression": "1"})}
+    return await asyncio.wait_for(ctrl._on_simulator_page("SIM", None, None, 5.0, act), 10)
+
+
+async def test_a_connection_lost_before_the_page_is_asked_is_made_again(monkeypatch):
+    """The first call after a simulator shut down: the cached connection is
+    dead, nothing has been asked of a page, and the call succeeds on a new one
+    rather than failing once."""
+    dead, fresh = _PageInspector(fail="apps"), _PageInspector()
+    ctrl, queue = _web_controller(monkeypatch, dead, fresh)
+    ctrl._web_inspector = dead
+    queue.remove(dead)
+    acted: list = []
+    result = await _act(ctrl, acted)
+
+    assert result["value"]["result"]["value"] == 1
+    assert acted == [1] and fresh.commands == 1
+    assert ctrl._web_inspector is fresh
+
+
+async def test_a_connection_lost_twice_is_reported_and_dropped(monkeypatch):
+    from server.models import DeviceError
+
+    first, second = _PageInspector(fail="apps"), _PageInspector(fail="apps")
+    ctrl, queue = _web_controller(monkeypatch, first, second)
+    ctrl._web_inspector = first
+    queue.remove(first)
+    with pytest.raises(DeviceError, match="lost|gone"):
+        await _act(ctrl, [])
+    assert ctrl._web_inspector is None
+
+
+async def test_a_connection_lost_while_acting_is_not_acted_again(monkeypatch):
+    """The page may have run the script already: reported, not retried."""
+    from server.models import DeviceError
+
+    dying, spare = _PageInspector(fail="command"), _PageInspector()
+    ctrl, queue = _web_controller(monkeypatch, dying, spare)
+    ctrl._web_inspector = dying
+    queue.remove(dying)
+    acted: list = []
+    with pytest.raises(DeviceError):
+        await _act(ctrl, acted)
+    assert acted == [1] and dying.commands == 1 and spare.commands == 0
+    assert ctrl._web_inspector is None
+
+
+def _content_controller(monkeypatch, dead, *fresh):
+    """A controller whose cached connection is `dead`, then `fresh` ones."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from server.models import DeviceType
+
+    ctrl, queue = _web_controller(monkeypatch, dead, *fresh)
+    ctrl._web_inspector = dead
+    queue.remove(dead)
+    ctrl.resolve_udid = AsyncMock(return_value="SIM")
+    ctrl._device_type_cache["SIM"] = DeviceType.SIMULATOR
+    ctrl._native_ui_elements = AsyncMock(return_value=([], "SIM"))
+    ctrl._ui_backend = MagicMock()
+    return ctrl
+
+
+async def test_get_web_content_retries_once_in_all(monkeypatch):
+    """Read through again after the connection was lost, and that second
+    connection answered no pages: its answer is believed, not read a third
+    time -- one retry in all (CodeRabbit on #858)."""
+    from server.device.web import web_content
+
+    dead, fresh, third = _PageInspector(), _PageInspector(), _PageInspector()
+    ctrl = _content_controller(monkeypatch, dead, fresh, third)
+    seen = []
+
+    async def collect(udid, bundle_id, describe_point, inspector, native, **_k):
+        seen.append(inspector)
+        if inspector is dead:
+            dead.lost = True
+            raise webinspector.ConnectionLost("gone")
+        return {"elements": [], "pages": [], "probes": 0, "anchored": False,
+                "reason": "no web page"}
+    monkeypatch.setattr(web_content, "collect_web_content", collect)
+
+    await asyncio.wait_for(ctrl.get_web_content("SIM"), 10)
+    assert seen == [dead, fresh]
+
+
+async def test_get_web_content_reads_again_on_a_fresh_connection(monkeypatch):
+    """A read asks nothing of a page, so a lost connection is read through
+    again rather than failed."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from server.device.web import web_content
+    from server.models import DeviceType
+
+    dead, fresh = _PageInspector(), _PageInspector()
+    ctrl, queue = _web_controller(monkeypatch, dead, fresh)
+    ctrl._web_inspector = dead
+    queue.remove(dead)
+    ctrl.resolve_udid = AsyncMock(return_value="SIM")
+    ctrl._device_type_cache["SIM"] = DeviceType.SIMULATOR
+    ctrl._native_ui_elements = AsyncMock(return_value=([], "SIM"))
+    ctrl._ui_backend = MagicMock()
+    seen = []
+
+    async def collect(udid, bundle_id, describe_point, inspector, native, **_k):
+        seen.append(inspector)
+        if inspector is dead:
+            dead.lost = True
+            raise webinspector.ConnectionLost("gone")
+        return {"elements": [{"AXLabel": "x"}], "pages": [{"page_id": 1}],
+                "probes": 0, "anchored": True, "reason": None}
+    monkeypatch.setattr(web_content, "collect_web_content", collect)
+
+    result = await asyncio.wait_for(ctrl.get_web_content("SIM"), 10)
+    assert seen == [dead, fresh] and result["pages"] == [{"page_id": 1}]
+    assert ctrl._web_inspector is fresh
