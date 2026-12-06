@@ -12,6 +12,8 @@ An element can be in the tree and still not be tappable. A sheet, the keyboard, 
 
 `occluded: false` is set only where the hit is shown to be the element's: the element itself, or one of its own parts. Each hit is judged against one read of the whole screen taken after the hit-tests, so with `children_of` an overlay outside the subtree still counts.
 
+A page element in Safari near its toolbar or status bar is judged by the page's own viewport instead, which the hit-test cannot see (`quern://guide/ui/tapping`): asked once per read, it marks one outside `occluded_by` `Safari's toolbar` or `the status bar`, and leaves them unmarked when the page cannot say.
+
 The answer's `occlusion` field counts `checked`, `occluded` and `could_not_check`. In `format: "text"` the header carries the same counts, and an occluded element's line ends `occluded_by=...`.
 
 `tap_element` uses it to settle an ambiguous tap (`quern://guide/ui/tapping`), and `wait_for_element` with `condition: "visible"` uses the same check on its own matches, so a covered element is not visible (`quern://guide/ui/waiting`).

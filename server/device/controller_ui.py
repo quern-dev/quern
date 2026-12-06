@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import json
 import logging
 import math
 import re
@@ -763,6 +764,12 @@ def _encloses(e: UIElement, frame: dict[str, float]) -> bool:
 #: frame, are what keep an earlier screen from deciding.
 _TREE_FRESH_S = 10.0
 
+#: A warning for a tap whose landing could not be checked: a Safari page
+#: element near the chrome, when the page could not say where it shows. Set by
+#: `_safari_landing`, read by the tap that called it.
+_LANDING_UNCHECKED: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "_LANDING_UNCHECKED", default=None)
+
 #: How many of a tap's matches are hit-tested before it is called ambiguous
 #: (#816): an element and the copies an overlay leaves behind it, not a label
 #: every row of a list shares.
@@ -919,6 +926,179 @@ def _same_place(label: str, frame: dict[str, float], target_label: str | None,
         return False
     smaller = min(frame["width"] * frame["height"], tframe["width"] * tframe["height"])
     return smaller > 0 and w * h >= _SAME_PLACE * smaller
+
+
+#: Safari's bundle, whose page a landing check asks for its viewport.
+_SAFARI_BUNDLE = "com.apple.mobilesafari"
+
+#: How far past Safari's chrome a page element's tap point is checked against
+#: the page's viewport. Safari draws the page under its translucent bars, and
+#: they take every touch outside the viewport, across the whole width; their
+#: background is no accessibility element, so the hit-test sees the page
+#: through them. Measured on iOS 27.2 -- iPhone SE (3rd gen), 17 Pro and 17
+#: Pro Max, the 17 Pro at the largest accessibility text size and in
+#: landscape, and an iPad Air 11-inch, each with the bar expanded and
+#: collapsed -- the viewport ended 16 pt above the expanded bottom bar's
+#: nearest control and 21 pt above the collapsed one's on every phone, 40 pt at
+#: the largest text size, whose bar has two rows; and began 2-12 pt below a
+#: top bar (landscape, iPad).
+_SAFARI_BAR_REACH = 60.0
+
+#: The least drag the sweep makes in Safari between its bars' reach: less, and
+#: it does not drag at all.
+_SAFARI_MIN_DRAG = 40.0
+
+#: The top band's least extent, from the top of the app: the status bar is not
+#: in the tree, and the page starts below it (y=20 on an iPhone SE, 62 on a
+#: 17 Pro).
+_SAFARI_TOP_REACH = 100.0
+
+#: Points inside the viewport's edge that the bar still takes. Measured: the
+#: collapsed bottom bar took touches 4 pt above the viewport's foot on every
+#: phone (812 against 816 on a 17 Pro), and a collapsed top bar 2 pt below its
+#: top; an expanded bar took none. A tap that close is refused, at the cost of
+#: a few points an expanded bar would have let through.
+_SAFARI_SLOP_BELOW = 6.0
+_SAFARI_SLOP_ABOVE = 3.0
+
+#: How far the page root's height may differ from the document's and still be
+#: it: 3003 against 3000 was measured with the bar collapsed.
+_ROOT_SLACK_PT = 6.0
+
+#: What a landing check asks the page: how far it is scrolled, how tall its
+#: viewport is, the pinch zoom, and how tall the document is -- the last to
+#: confirm the accessibility tree's page root is this document.
+_VIEWPORT_SCRIPT = (
+    "JSON.stringify([window.scrollY, window.innerHeight, "
+    "window.visualViewport ? window.visualViewport.scale : 1, "
+    "document.documentElement.scrollHeight])")
+
+#: Long enough for a cold Web Inspector connection (2.4 s measured), which a
+#: landing check pays once; a warm one answers in about 0.45 s.
+_VIEWPORT_TIMEOUT_S = 4.0
+
+#: How long the viewport question waits for another web call to finish before
+#: the landing goes unchecked.
+_VIEWPORT_LOCK_WAIT_S = 1.0
+
+
+#: Where get_web_content's elements came from (`extra_attrs["source"]`): merged
+#: into later reads for a minute, with no `web_page`.
+_WEB_OVERLAY_SOURCES = frozenset({"web-inspector", "web-probe"})
+
+
+def _from_a_page(element: UIElement) -> bool:
+    """Whether `element` is on a web page: found there by sim-bridge
+    (`web_page`), or read by get_web_content and merged into the tree."""
+    return bool(element.web_page) or (
+        (element.extra_attrs or {}).get("source") in _WEB_OVERLAY_SOURCES)
+
+
+def _safari_bars(elements: list[UIElement]) -> tuple[float, float, float] | None:
+    """Where Safari's chrome is, from the tree: (top of the app, the lowest edge
+    of the chrome in the screen's upper half, the top of the chrome in its lower
+    half) -- the app's own top and foot where a half has none. None when Safari
+    is not in front.
+
+    Halves, because the bars move: at the largest text size the bottom bar is
+    two rows, and its address row sat above the screen's bottom 15% on an
+    iPhone SE (y=548 of 667); in landscape and on an iPad the bar is at the top.
+    """
+    apps = [e for e in elements if e.type == "Application"]
+    if not apps or (apps[0].label or "") != "Safari" or not apps[0].frame:
+        return None
+    oy = float(apps[0].frame.get("y", 0))
+    height = float(apps[0].frame.get("height", 0))
+    if not height:
+        return None
+    middle = oy + height / 2
+    native = [e.frame for e in elements
+              if e.frame and not _from_a_page(e) and e.type != "Application"]
+    lower = [float(f["y"]) for f in native if float(f["y"]) >= middle]
+    upper = [float(f["y"]) + float(f.get("height", 0)) for f in native
+             if float(f["y"]) + float(f.get("height", 0)) <= middle]
+    return oy, (max(upper) if upper else oy), (min(lower) if lower else oy + height)
+
+
+def _safari_side(target: UIElement, y: float, elements: list[UIElement]) -> str | None:
+    """"below" or "above" when `target` is a Safari page element whose tap
+    point (at `y`) is close enough to Safari's chrome that only the page can
+    say whether the point is inside its viewport; None when the question does
+    not arise.
+
+    The tree decides only when to ask, never the answer: where the viewport
+    ends moved by 40 pt between the bar's two states, and how far it sits from
+    the bar's controls differed between them and with the text size.
+    """
+    if not target.web_page:
+        return None
+    bars = _safari_bars(elements)
+    if bars is None:
+        return None
+    oy, top_bar, bar = bars
+    below = y >= bar - _SAFARI_BAR_REACH
+    above = y <= max(oy + _SAFARI_TOP_REACH, top_bar + _SAFARI_BAR_REACH)
+    if below and above:
+        # Bars close enough together that the point is in reach of both:
+        # either edge may be the one it is past (CodeRabbit on #856).
+        return "both"
+    if below:
+        return "below"
+    if above:
+        return "above"
+    return None
+
+
+def _page_viewport(elements: list[UIElement], answer: dict | None) -> tuple[float, float] | None:
+    """The page's viewport on screen, (top, bottom), from the page's own
+    answer to `_VIEWPORT_SCRIPT`, or None when it cannot be placed.
+
+    The page root -- the first page element, as sim-bridge lists it -- spans
+    the whole document, so its top plus `scrollY` is the viewport's top.
+    Measured: a root at y=-441 scrolled 503 put the viewport at 62, where the
+    page's own touches placed it. Only believed when the root is as tall as
+    the document and the page is not zoomed: anything else is a pairing this
+    arithmetic does not describe.
+    """
+    if not answer or answer.get("threw") or not isinstance(answer.get("value"), str):
+        return None
+    root = next((e for e in elements if e.web_page and e.frame), None)
+    if root is None:
+        return None
+    try:
+        scroll_y, inner_h, scale, doc_h = (float(v) for v in json.loads(answer["value"]))
+        top = float(root.frame["y"])
+        root_h = float(root.frame["height"])
+    except (TypeError, ValueError, KeyError):
+        return None
+    if inner_h <= 0 or abs(scale - 1.0) > 0.01 or abs(root_h - doc_h) > _ROOT_SLACK_PT:
+        return None
+    viewport_top = top + scroll_y
+    return viewport_top, viewport_top + inner_h
+
+
+def _outside_viewport(side: str, y: float,
+                      viewport: tuple[float, float]) -> str | None:
+    """Which chrome takes a tap at `y`, "below" or "above", or None when it
+    lands on the page; each takes the few points inside the edge it reaches
+    (`_SAFARI_SLOP_*`). `side` is `_safari_side`'s: the edges to check."""
+    top, bottom = viewport
+    if side in ("below", "both") and y >= bottom - _SAFARI_SLOP_BELOW:
+        return "below"
+    if side in ("above", "both") and y < top + _SAFARI_SLOP_ABOVE:
+        return "above"
+    return None
+
+
+#: The chrome `_safari_side` names, as the unchecked warning says it.
+_BAR_NAMES = {"below": "toolbar", "above": "status bar", "both": "toolbar or status bar"}
+
+
+def _safari_cover(side: str) -> dict:
+    """What a Safari page element outside the viewport is under, in
+    `covered_by`'s shape."""
+    label = "Safari's toolbar" if side == "below" else "the status bar"
+    return {"type": "Other", "label": label, "identifier": None, "frame": None}
 
 
 def _hit_at(hit: dict | None, x: float, y: float) -> dict | None:
@@ -2187,6 +2367,85 @@ class DeviceControllerUI:
                      "relying on this tap.")
         result["warning"] = " ".join(w for w in (result.get("warning"), said) if w)
 
+    async def _safari_viewport(self, udid: str) -> tuple[float, float] | None:
+        """Safari's page viewport on screen, asked of the page through the Web
+        Inspector, or None when it cannot be had -- no inspector, no single
+        page on screen, a zoomed page, a root that is not the document, a
+        screen that cannot be read.
+
+        The root is placed by a read taken after the page answered, never a
+        cached one: the viewport is the root's y plus the live scroll, and a
+        root read before the page last scrolled is off by however far it
+        scrolled (CodeRabbit on #856).
+        """
+        from server.device.web.scripts import run_script
+
+        try:
+            # Not behind another web call: a tap, an occlusion read or a
+            # `visible` wait would otherwise wait out an evaluate_web_js of up
+            # to a minute before its own check began (CodeRabbit on #856).
+            answer = await self._on_simulator_page(
+                udid, _SAFARI_BUNDLE, None, _VIEWPORT_TIMEOUT_S,
+                lambda page: run_script(page.send, _VIEWPORT_SCRIPT),
+                wait=_VIEWPORT_LOCK_WAIT_S)
+        except Exception:
+            logger.debug("could not ask Safari's page for its viewport", exc_info=True)
+            return None
+        elements = await self._current_tree(udid)
+        if elements is None:
+            return None
+        return _page_viewport(elements, answer)
+
+    async def _safari_landing(self, udid: str, target: UIElement, x: float, y: float,
+                              elements: list[UIElement] | None) -> dict | None:
+        """The obstruction for a Safari page element whose tap point is
+        outside the page's viewport, which Safari's chrome takes; None when it
+        is inside, or the question does not arise.
+
+        When the page could not say, the tap goes ahead as it always did, and
+        `_LANDING_UNCHECKED` carries a warning to the answer: an ok that no
+        check stood behind must not read like one that did. So does a screen
+        that could not be read (`elements` None): whether the page is Safari's,
+        and where its bars are, is then unknown, not known to be clear.
+        """
+        if elements is None:
+            _LANDING_UNCHECKED.set(
+                "This element is on a web page, and the screen could not be read "
+                "to tell whether Safari's toolbar or status bar covers it, so the tap may "
+                "not have reached it. Check what it should have done -- a request "
+                "sent, a value changed -- not only the screen, since a tap can act "
+                "without changing what is shown. Tap again, after scroll_to_element, "
+                "only if it did not act.")
+            return None
+        side = _safari_side(target, y, elements)
+        if side is None:
+            return None
+        viewport = await self._safari_viewport(udid)
+        if viewport is None:
+            _LANDING_UNCHECKED.set(
+                "This element is on a Safari page, close enough to Safari's "
+                f"{_BAR_NAMES[side]} that it may be "
+                "under it, and the page could not be asked where it shows, so the tap may "
+                "not have reached it. Check what it should have done -- a request "
+                "sent, a value changed -- not only the screen, since a tap can act "
+                "without changing what is shown. Tap again, after scroll_to_element, "
+                "only if it did not act.")
+            return None
+        crossed = _outside_viewport(side, y, viewport)
+        if crossed is None:
+            return None
+        name = target.label or target.identifier or target.type
+        cover = _safari_cover(crossed)
+        top, bottom = viewport
+        return {
+            "reason": "covered",
+            "covered_by": cover,
+            "detail": (f"'{name}' is on the page at ({x:.0f}, {y:.0f}), outside the part "
+                       f"Safari shows (y {top:.0f} to {bottom:.0f}): {cover['label']} "
+                       "would take the tap, although the page is drawn beneath it. "
+                       "Scroll it into view (scroll_to_element) and tap again."),
+        }
+
     async def _obstruction(self, udid: str, target: UIElement,
                            x: float, y: float, *, pushed: bool = False) -> dict | None:
         """Why a tap at (x, y) would not reach `target`, or None if nothing
@@ -2207,6 +2466,17 @@ class DeviceControllerUI:
                                "it into view (scroll_to_element, or scroll_to_find=true) "
                                "and tap again."),
                 }
+        if not pushed and target.web_page:
+            # Safari's chrome takes touches the hit-test sees through to the
+            # page, so for a page element near it the page itself decides.
+            cached = self._ui_cache.get(udid)
+            tree = (cached[0] if cached and time.time() - cached[1] <= _TREE_FRESH_S
+                    else None)
+            if tree is None:
+                tree = await self._current_tree(udid)
+            covered = await self._safari_landing(udid, target, x, y, tree)
+            if covered is not None:
+                return covered
         try:
             reader = self.coredevice_ax if pushed else self._ui_backend(udid)
             hit = _hit_at(await reader.describe_point(udid, x, y), x, y)
@@ -2296,6 +2566,11 @@ class DeviceControllerUI:
         reader = self._ui_backend(udid)
         hits: list[tuple[UIElement, dict]] = []
         unknown = 0
+        # Safari's page under its chrome (see `_safari_landing`): the whole
+        # screen's tree and the page's viewport, each fetched once, and only
+        # when a page element needs them. False: asked, and could not tell.
+        safari_tree: list[UIElement] | bool | None = None
+        safari_viewport: tuple[float, float] | bool | None = None
         for el in targets:
             el.occluded = el.occluded_by = None
             try:
@@ -2305,6 +2580,27 @@ class DeviceControllerUI:
                     if not (ox <= x <= ox + w and oy <= y <= oy + h):
                         el.occluded, el.occluded_by = True, "off_screen"
                         continue
+                if el.web_page:
+                    if safari_tree is None:
+                        cached = self._ui_cache.get(udid)
+                        safari_tree = ((cached[0] if cached and time.time() - cached[1]
+                                        <= _TREE_FRESH_S else None)
+                                       or await self._current_tree(udid) or False)
+                    if safari_tree is False:
+                        unknown += 1  # whether Safari's bars cover it: unknown
+                        continue
+                    side = _safari_side(el, y, safari_tree)
+                    if side is not None:
+                        if safari_viewport is None:
+                            safari_viewport = await self._safari_viewport(udid) or False
+                        if safari_viewport is False:
+                            unknown += 1  # the page could not say: not clear
+                            continue
+                        if crossed := _outside_viewport(side, y, safari_viewport):
+                            cover = _safari_cover(crossed)
+                            el.occluded = True
+                            el.occluded_by = {k: cover[k] for k in ("type", "label", "identifier")}
+                            continue
                 hit = _hit_at(await reader.describe_point(udid, x, y), x, y)
             except Exception:
                 logger.debug("occlusion hit-test failed", exc_info=True)
@@ -3018,6 +3314,26 @@ class DeviceControllerUI:
                      _header_bottom(screen_els, self._TOP_CHROME_CLEARANCE, screen_height))
         y_far = min(y_far, screen_height - self._BOTTOM_CHROME_CLEARANCE,
                     footer_top - _FOOTER_DRAG_MARGIN)
+        safari_no_room: tuple[float, float] | None = None
+        if not pushed and app_els and (app_els[0].label or "") == "Safari":
+            # A drag that starts on Safari's bottom bar opens the tab overview,
+            # and the page is gone. At the largest text size on an iPhone SE
+            # the bar reached up to y=540, above the 567 the fractions chose.
+            # The page's viewport ended within 40 pt of the bars everywhere
+            # measured, so a drag kept _SAFARI_BAR_REACH clear of them starts
+            # on the page.
+            cached = self._ui_cache.get(resolved)
+            tree = ((cached[0] if cached and time.time() - cached[1] <= _TREE_FRESH_S
+                     else None) or await self._current_tree(resolved) or [])
+            if (bars := _safari_bars(tree)) is not None:
+                _, top_bar, bar = bars
+                y_far = min(y_far, bar - _SAFARI_BAR_REACH)
+                y_near = max(y_near, top_bar + _SAFARI_BAR_REACH)
+                if y_far - y_near < _SAFARI_MIN_DRAG:
+                    # Too little page between the bars to drag on: a drag
+                    # there ran backwards, or started on a bar (CodeRabbit on
+                    # #856). Nothing is dragged; see the sweep's first check.
+                    safari_no_room = (top_bar, bar)
         step = y_far - y_near
         budget_scale = 1 if controlled else 3
         # WDA's swipe returns only once the app is idle, so the first read
@@ -3282,7 +3598,23 @@ class DeviceControllerUI:
             _note("  the screen never came to rest; using the last read")
             return previous
 
-        def _visible(el: UIElement) -> bool:
+        #: The top of Safari's page viewport, when the page last said where it
+        #: is. A row between the sweep's own top bound and this is under
+        #: Safari's top bar (in landscape, and on an iPad), so the swipe toward
+        #: it is chosen by whichever is lower on the screen.
+        page_view: tuple[float, float] | None = None
+
+        def _top_bound() -> float:
+            return top_safe if page_view is None else max(top_safe, page_view[0])
+
+        def _centre_bound() -> float:
+            # The lowest a target's tap point may rest and still be in view.
+            if page_view is None:
+                return bottom_safe
+            return min(bottom_safe, page_view[1] - _SAFARI_SLOP_BELOW)
+
+        async def _visible(el: UIElement) -> bool:
+            nonlocal page_view
             # In view = the top edge clears the top chrome (not scrolled under
             # the nav/status bar) AND the tap point clears the home indicator.
             # The iOS a11y tree lists occluded rows with in-bounds frames, so a
@@ -3295,7 +3627,26 @@ class DeviceControllerUI:
                 # A tab is on the bar, not under it: the target may be one
                 # (CodeRabbit on #712).
                 return cy <= screen_height - self._HOME_INDICATOR_INSET
-            return el.frame["y"] >= top_safe and cy <= bottom_safe
+            if not (el.frame["y"] >= top_safe and cy <= bottom_safe):
+                return False
+            if el.web_page and not pushed:
+                # A Safari page element near the chrome is in view only inside
+                # the page's viewport, which only the page knows: otherwise the
+                # sweep stops on one the tap then refuses, and scroll_to_element
+                # calls in view what tap_element calls covered.
+                cached = self._ui_cache.get(resolved)
+                tree = (cached[0] if cached and time.time() - cached[1] <= _TREE_FRESH_S
+                        else None) or await self._current_tree(resolved)
+                side = _safari_side(el, cy, tree or [])
+                if side is not None:
+                    viewport = await self._safari_viewport(resolved)
+                    if viewport is not None:
+                        page_view = viewport
+                    if viewport is not None and _outside_viewport(side, cy, viewport):
+                        _note(f"  on the page but under Safari's chrome (viewport "
+                              f"{viewport[0]:.0f}-{viewport[1]:.0f}, y={cy:.0f})")
+                        return False
+            return True
 
         async def _swipe(y1: float, y2: float) -> None:
             # Held at the end so the list stops where the finger does. Without
@@ -3452,7 +3803,7 @@ class DeviceControllerUI:
             f"swipe y {y_far:.0f}->{y_near:.0f}"
         )
 
-        def _toward(y: float) -> tuple[float, float]:
+        def _toward(y: float, height: float = 0.0) -> tuple[float, float]:
             """A swipe that brings a located element's top to just below the
             top chrome, and no further than one step.
 
@@ -3461,8 +3812,29 @@ class DeviceControllerUI:
             window shorter than the step, and the sweep oscillated around it.
             The ~10% a controlled swipe loses to touch slop is added back.
             """
-            aim = top_safe + 20
+            aim = _top_bound() + 20
+            # A target too tall for that: its tap point, the centre, would rest
+            # below where it is in view, and the sweep swung between two
+            # positions both out of view until its budget ran out (CodeRabbit
+            # on #856). Its top is aimed high enough to keep the centre in view.
+            aim = max(top_safe, min(aim, _centre_bound() - 10 - height / 2))
             distance = min(max(abs(y - aim) / 0.9, 80.0), step)
+            # Where its top may rest and be in view. The 80 pt minimum can
+            # carry a target clean across a band narrower than that, and back
+            # on the next swipe: a 1350 pt target at 100, with the band 50-95
+            # in a page from 180, went to 28 and back to 100 until the budget
+            # ran out (CodeRabbit on #856). Short of the band's far edge, it
+            # is aimed at the middle instead.
+            lo = top_safe if page_view is None else max(
+                top_safe, page_view[0] + _SAFARI_SLOP_ABOVE - height / 2)
+            hi = _centre_bound() - height / 2
+            if lo < hi:
+                up = y >= aim
+                rest = y - 0.9 * distance if up else y + 0.9 * distance
+                if (up and rest < lo) or (not up and rest > hi):
+                    # A target outside the band, so its middle is the way
+                    # the swipe was already going.
+                    distance = min(max(abs(y - (lo + hi) / 2) / 0.9, 20.0), step)
             if y >= aim:
                 return y_far, y_far - distance
             return y_near, y_near + distance
@@ -3477,7 +3849,7 @@ class DeviceControllerUI:
                 _give_up("deadline reached before the first lookup")
                 return None
             el = None if target_known_absent else await _fetch(probe=True)
-            if el is not None and _visible(el):
+            if el is not None and await _visible(el):
                 return _finish(el)
             if via_wda and deepen:
                 # Where the opening lookup -- this one, or tap_element's own --
@@ -3513,7 +3885,7 @@ class DeviceControllerUI:
                 _note("  target is probe-only; the sweep will keep probing")
             elif plain is not None:
                 el = plain
-                if _visible(el):
+                if await _visible(el):
                     return _finish(el)
 
             going_down = True
@@ -3571,6 +3943,13 @@ class DeviceControllerUI:
                     _give_up(f"budget of {total_budget} swipes exhausted")
                     return None
 
+                if safari_no_room is not None:
+                    _give_up(
+                        f"Safari's bars leave too little of the page to drag on "
+                        f"(the top bar ends at y={safari_no_room[0]:.0f}, the bottom "
+                        f"bar starts at y={safari_no_room[1]:.0f})"
+                    )
+                    return None
                 if el is not None:
                     # Located but off-screen: swipe toward it, by as much as it
                     # needs. Direction mirrors _visible's two out-of-view cases.
@@ -3585,7 +3964,7 @@ class DeviceControllerUI:
                     else:
                         stalls = 0
                     last_cy = cy
-                    y1, y2 = _toward(el.frame["y"])
+                    y1, y2 = _toward(el.frame["y"], el.frame["height"])
                     kind = "toward target"
                 else:
                     # Not located: sweep blind. If the target was located and
@@ -3638,7 +4017,7 @@ class DeviceControllerUI:
                 if report is not None and moved:
                     report["moved"] = True
 
-                if el is not None and _visible(el):
+                if el is not None and await _visible(el):
                     _note("  found, at rest and visible — returning")
                     return _finish(el)
                 if el is not None:
@@ -5966,6 +6345,7 @@ class DeviceControllerUI:
             if self._checks_landing(resolved) or pushed:
                 if not skip_stability_check and not pushed:
                     settled_ms = await self._settle_if_just_changed(resolved)
+                _LANDING_UNCHECKED.set(None)
                 obstruction = await self._obstruction(resolved, el, cx, cy, pushed=pushed)
                 if obstruction is not None:
                     # Not tapped: what is there would take the tap. Reported
@@ -6055,6 +6435,11 @@ class DeviceControllerUI:
             if shared:
                 await self._note_shared_point(resolved, result, el, cx, cy, shared,
                                               shared_before)
+            if unchecked := _LANDING_UNCHECKED.get():
+                _LANDING_UNCHECKED.set(None)
+                result["landing_unchecked"] = True
+                result["warning"] = (f"{result['warning']} {unchecked}"
+                                     if result.get("warning") else unchecked)
             _note_collapsed(result, folded)
             _note_excluded(result, excluded)
             _note_equivalence(result, element_type, el)
@@ -6626,7 +7011,11 @@ class DeviceControllerUI:
 
     async def _on_simulator_page(self, udid: str, bundle_id: str | None, page_id: int | None,
                                  timeout: float,
-                                 act: Callable[[_WebPage], Awaitable[dict]]) -> dict:
+                                 act: Callable[[_WebPage], Awaitable[dict]], *,
+                                 wait: float | None = None) -> dict:
+        """Run `act` on the page. `wait`: how long to wait for another web call
+        to let go of the connection, TimeoutError past it; None waits as long
+        as that call takes."""
         from server.device.web.scripts import NoAnswer
         from server.device.web.web_content import _is_app
         from server.device.web.webinspector import (
@@ -6653,7 +7042,13 @@ class DeviceControllerUI:
                 apps, inspector.pages, inspector.on_screen, bundle_id, page_id)
             return inspector, app, page
 
-        async with self._web_inspector_op_lock:
+        lock = self._web_inspector_op_lock
+        # In this task, not wait_for's: on Python 3.11 wait_for can return an
+        # acquire that finished as the caller was cancelled, and the call then
+        # went on for a client that had gone (CodeRabbit on #856).
+        async with asyncio.timeout(wait):
+            await lock.acquire()
+        try:
             try:
                 try:
                     inspector, app, page = await choose()
@@ -6698,6 +7093,8 @@ class DeviceControllerUI:
                 raise DeviceError(f"the simulator's Web Inspector: {e}", tool=_WEB_JS) from e
             except NoAnswer:
                 raise DeviceError(_no_answer(page, timeout), tool=_WEB_JS) from None
+        finally:
+            lock.release()
         return {**_page_fields(app, page), **outcome}
 
     async def _on_phone_page(self, udid: str, bundle_id: str | None, page_id: int | None,
