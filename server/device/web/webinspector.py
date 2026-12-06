@@ -248,6 +248,18 @@ class HandshakeDropped(WebInspectorError):
     Nothing has been asked of a page yet, so connecting again is safe."""
 
 
+class ConnectionLost(WebInspectorError):
+    """A connection that was working has died: sending or reading failed.
+
+    The cached connection outlives the simulators it reports on, and shutting
+    one down kills it. pymobiledevice3 then raises its own
+    ConnectionTerminatedError -- no OSError, so nothing caught it -- and the
+    dead connection stayed cached: every later web call answered 500 until
+    the server restarted. A WebInspectorError, so every caller's path that
+    drops the connection takes it.
+    """
+
+
 def find_simulator_sockets() -> list[str]:
     """Return candidate webinspectord simulator socket paths.
 
@@ -314,6 +326,9 @@ class SimulatorWebInspector:
         self._targets: dict[tuple[str, int], str] = {}
         self._message_id = 0
         self._applications: dict[str, dict] = {}
+        #: Set once sending or reading has failed: the connection is dead, and
+        #: whoever caches it should open another (`ConnectionLost`).
+        self.lost = False
 
     async def __aenter__(self) -> SimulatorWebInspector:
         await self.connect()
@@ -415,6 +430,11 @@ class SimulatorWebInspector:
             if self._service is not None:
                 async with asyncio.timeout(_GOODBYE_S):
                     for application_id, page_id in list(self._sessions):
+                        # Nothing can be said on a lost connection -- lost
+                        # before the close, or by a goodbye that failed here,
+                        # which _release swallows.
+                        if self.lost:
+                            break
                         await self._release(application_id, page_id)
         except TimeoutError:
             logger.debug("webinspector: saying goodbye to its pages timed out")
@@ -446,12 +466,35 @@ class SimulatorWebInspector:
                 "WIRSenderKey": self._sender_id,
             })
 
+    def _lose(self, exc: BaseException) -> ConnectionLost:
+        self.lost = True
+        return ConnectionLost(f"the Web Inspector connection was lost: {exc!r}")
+
     async def _send(self, selector: str, argument: dict) -> None:
-        await self._service.send_plist({"__selector": selector, "__argument": argument})
+        if self._service is None:
+            raise self._lose(RuntimeError("not connected"))
+        try:
+            await self._service.send_plist({"__selector": selector, "__argument": argument})
+        except Exception as exc:
+            raise self._lose(exc) from exc
+
+    async def _recv_plist(self, timeout: float) -> dict | None:
+        """The next message, waiting at most `timeout`: TimeoutError when none
+        came, which is an answer, and `ConnectionLost` when the connection
+        failed, which is not. TimeoutError is an OSError, so it is let through
+        before anything else is caught."""
+        if self._service is None:
+            raise self._lose(RuntimeError("not connected"))
+        try:
+            return await asyncio.wait_for(self._service.recv_plist(), timeout=timeout)
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            raise self._lose(exc) from exc
 
     async def _recv(self) -> dict | None:
         try:
-            return await asyncio.wait_for(self._service.recv_plist(), timeout=self._timeout)
+            return await self._recv_plist(self._timeout)
         except TimeoutError:
             return None
 
@@ -468,7 +511,7 @@ class SimulatorWebInspector:
         while asyncio.get_running_loop().time() < deadline:
             remaining = deadline - asyncio.get_running_loop().time()
             try:
-                message = await asyncio.wait_for(self._service.recv_plist(), timeout=remaining)
+                message = await self._recv_plist(remaining)
             except TimeoutError:
                 break
             if message is None:
@@ -505,10 +548,14 @@ class SimulatorWebInspector:
         if refresh and self._service is not None:
             try:
                 await self._drain_handshake(settle=_REFRESH_SETTLE)
+            except ConnectionLost:
+                # A dead connection is said, not answered from a cache that may
+                # be empty: "no web page on screen" would be false. Every caller
+                # catches it and opens another connection.
+                raise
             except Exception:
-                # Best effort. This method never touched the socket before, so
-                # a dead connection surfaced later, where callers already
-                # reconnect; letting it raise here turned that into a 500.
+                # Best effort for anything else: a message the refresh could
+                # not read does not make the list wrong.
                 logger.debug("webinspector: could not refresh the application "
                              "list; answering from cache", exc_info=True)
         return [
@@ -633,8 +680,7 @@ class SimulatorWebInspector:
         while asyncio.get_running_loop().time() < deadline:
             remaining = deadline - asyncio.get_running_loop().time()
             try:
-                message = await asyncio.wait_for(
-                    self._service.recv_plist(), timeout=remaining)
+                message = await self._recv_plist(remaining)
             except TimeoutError:
                 return None
             if message is None:
@@ -776,7 +822,7 @@ class SimulatorWebInspector:
         while asyncio.get_running_loop().time() < deadline:
             remaining = deadline - asyncio.get_running_loop().time()
             try:
-                message = await asyncio.wait_for(self._service.recv_plist(), timeout=remaining)
+                message = await self._recv_plist(remaining)
             except TimeoutError:
                 break
             if message is None:

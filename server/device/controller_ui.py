@@ -6113,7 +6113,13 @@ class DeviceControllerUI:
         """
         from server.device.web.webinspector import HandshakeDropped, SimulatorWebInspector
 
+        dead = None
         async with self._web_inspector_lock:
+            if self._web_inspector is not None and getattr(self._web_inspector, "lost", False):
+                # Died since it was cached -- a simulator shut down under it.
+                # Every caller that sees the failure drops it; this is for the
+                # ones that swallow it, which otherwise kept a dead connection.
+                dead, self._web_inspector = self._web_inspector, None
             if self._web_inspector is None:
                 inspector = SimulatorWebInspector()
                 try:
@@ -6124,7 +6130,11 @@ class DeviceControllerUI:
                     inspector = SimulatorWebInspector()
                     await inspector.connect()
                 self._web_inspector = inspector
-            return self._web_inspector
+            current = self._web_inspector
+        if dead is not None:
+            with contextlib.suppress(Exception):
+                await dead.close()
+        return current
 
     async def _close_web_inspector(self) -> None:
         async with self._web_inspector_lock:
@@ -6349,6 +6359,7 @@ class DeviceControllerUI:
         """
         from server.device.web.web_content import collect_web_content, from_probe
         from server.device.web.webinspector import (
+            ConnectionLost,
             WebInspectorError,
             simulator_udid_for_application,
         )
@@ -6404,7 +6415,16 @@ class DeviceControllerUI:
         # closes it. Concurrent callers would read each other's replies.
         async with self._web_inspector_op_lock:
             try:
-                result = await attempt()
+                try:
+                    result = await attempt()
+                except ConnectionLost:
+                    # The cached connection died -- a simulator shut down under
+                    # it. A read asks nothing of a page, so it is read again on
+                    # a fresh connection rather than failed.
+                    logger.info("webinspector: the connection was lost; connecting again",
+                                exc_info=True)
+                    await self._close_web_inspector()
+                    result = await attempt()
                 # A reused connection can outlive the app it was reporting on --
                 # the simulator reboots, the app relaunches -- and the symptom is
                 # an empty application list rather than an error. Retry once on a
@@ -6602,26 +6622,41 @@ class DeviceControllerUI:
         from server.device.web.scripts import NoAnswer
         from server.device.web.web_content import _is_app
         from server.device.web.webinspector import (
+            ConnectionLost,
             WebInspectorError,
             simulator_udid_for_application,
         )
 
         booted = await self._booted_simulator_count()
         require_match = booted is None or booted > 1
+
+        async def choose():
+            inspector = await self._connected_web_inspector()
+            apps = []
+            for app in await inspector.connected_applications():
+                if not (_is_app(app) or app.get("bundle_id") == bundle_id):
+                    continue
+                # The socket carries no UDID: a page on another booted
+                # simulator must not be acted on for this one.
+                owner = await simulator_udid_for_application(app.get("application_id"))
+                if owner == udid or (owner is None and not require_match):
+                    apps.append(app)
+            app, page = await _choose_web_page(
+                apps, inspector.pages, inspector.on_screen, bundle_id, page_id)
+            return inspector, app, page
+
         async with self._web_inspector_op_lock:
             try:
-                inspector = await self._connected_web_inspector()
-                apps = []
-                for app in await inspector.connected_applications():
-                    if not (_is_app(app) or app.get("bundle_id") == bundle_id):
-                        continue
-                    # The socket carries no UDID: a page on another booted
-                    # simulator must not be acted on for this one.
-                    owner = await simulator_udid_for_application(app.get("application_id"))
-                    if owner == udid or (owner is None and not require_match):
-                        apps.append(app)
-                app, page = await _choose_web_page(
-                    apps, inspector.pages, inspector.on_screen, bundle_id, page_id)
+                try:
+                    inspector, app, page = await choose()
+                except ConnectionLost:
+                    # The cached connection died under it -- a simulator shut
+                    # down. Nothing has been asked of a page yet, so one more
+                    # try on a fresh connection cannot act twice.
+                    logger.info("webinspector: the connection was lost; connecting again",
+                                exc_info=True)
+                    await self._close_web_inspector()
+                    inspector, app, page = await choose()
             except WebInspectorError as e:
                 # A dead connection stays cached otherwise, and every later
                 # call fails on it the same way (CodeRabbit on #720).
