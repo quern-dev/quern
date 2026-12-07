@@ -462,3 +462,33 @@ class TestCombinedSelectors:
         got = find_element(fields, label="Email", identifier="field.a",
                            element_type="Button")
         assert [e.type for e in got] == ["Button"]
+
+
+class TestTheSummaryProseQuotesLabels:
+    """The prose joins labels with commas, and a label can hold one: iOS gives
+    a Settings row and its value as one label, "iOS Version, 27.2". Bare, it
+    read as two labels, and a check written from it as `iOS Version` missed."""
+
+    def _row(self, label, value=None, type="Button"):
+        return UIElement(type=type, label=label, value=value,
+                         frame={"x": 0, "y": 0, "width": 100, "height": 44})
+
+    def test_a_label_with_a_comma_reads_as_one(self):
+        summary = generate_screen_summary(
+            [self._row("General"), self._row("iOS Version, 27.2")])["summary"]
+        assert 'Interactive elements: "General", "iOS Version, 27.2".' in summary
+
+    def test_a_quote_inside_a_label_is_escaped(self):
+        summary = generate_screen_summary([self._row('Say "hi"')])["summary"]
+        assert '"Say \\"hi\\""' in summary
+
+    def test_values_are_quoted_and_an_unlabelled_one_keeps_its_type(self):
+        summary = generate_screen_summary([
+            self._row("Search", value="it's, here", type="TextField"),
+            self._row("", value="50%", type="Slider"),
+        ])["summary"]
+        assert 'Values: "Search": "it\'s, here", Slider: "50%".' in summary
+
+    def test_the_structured_labels_are_unchanged(self):
+        result = generate_screen_summary([self._row("iOS Version, 27.2")])
+        assert result["interactive_elements"][0]["label"] == "iOS Version, 27.2"
