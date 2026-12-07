@@ -12,8 +12,8 @@ from typing import Any, TypeVar
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
+from server.api.actions import CLIENT_DISCONNECTED, logged_action
 from server.api.actions import action as _action
-from server.api.actions import logged_action
 from server.api.device import (
     _capture_action_screenshot,
     _capture_screen_context,
@@ -1441,7 +1441,8 @@ async def _run_until_client_leaves(
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
                 raise HTTPException(
-                    status_code=499, detail=f"{what} cancelled: client disconnected",
+                    status_code=CLIENT_DISCONNECTED,
+                    detail=f"{what} cancelled: client disconnected",
                 )
     except asyncio.CancelledError:
         # This coroutine was cancelled, not the client's connection. Cancel the

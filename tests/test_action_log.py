@@ -576,6 +576,62 @@ class TestACancelledActionDoesNotReportSuccess:
             await handler()
 
 
+class TestADisconnectIsCancelledNotFailed:
+    """The disconnect guard turns its cancellation into a 499, so the action
+    sees an HTTPException, not a CancelledError, and recorded it as `failed`
+    (#848). That misreports a caller that gave up as a device fault, and drops
+    a possibly half-applied tap from a recording's path instead of marking a
+    gap there."""
+
+    async def test_the_guards_499_is_cancelled_and_a_warning(self):
+        from fastapi import HTTPException
+
+        from server.api.actions import CLIENT_DISCONNECTED, logged_action
+
+        @logged_action("pretend_action", category="device.action")
+        async def handler():
+            raise HTTPException(status_code=CLIENT_DISCONNECTED, detail="gone")
+
+        entries = await _capture(handler)
+
+        assert entries[0].outcome == "cancelled"
+        assert entries[0].level == LogLevel.WARNING
+
+    async def test_through_the_real_guard(self):
+        """Wired end to end: the guard's own 499, not one a test made up."""
+        from server.api.actions import action
+        from server.api.device_ui import _run_until_client_leaves
+
+        started = asyncio.Event()
+        request = SimpleNamespace(
+            is_disconnected=AsyncMock(side_effect=lambda: started.is_set()))
+
+        async def work():
+            started.set()
+            await asyncio.Event().wait()
+
+        async def run():
+            with action("tap_element") as act:
+                act.step = {"kind": "tap_element"}
+                await asyncio.wait_for(_run_until_client_leaves(
+                    request, work(), what="probe", poll_s=0.01), timeout=2.0)
+
+        entry = (await _capture(run))[0]
+        assert entry.outcome == "cancelled"
+        assert entry.step is None
+
+    async def test_any_other_error_status_is_still_failed(self):
+        from fastapi import HTTPException
+
+        from server.api.actions import logged_action
+
+        @logged_action("pretend_action", category="device.action")
+        async def handler():
+            raise HTTPException(status_code=500, detail="broke")
+
+        assert (await _capture(handler))[0].outcome == "failed"
+
+
 class TestTheResolvedDeviceReachesTheActionEntry:
     """`resolve_udid` records the device it resolved onto the current action.
 
