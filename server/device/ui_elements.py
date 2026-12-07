@@ -6,6 +6,7 @@ provides search/filter functions for the tap-element workflow.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections import Counter
@@ -426,6 +427,13 @@ def _prioritize_element(el: UIElement) -> int:
     return 5
 
 
+def _quoted(text: str) -> str:
+    """A label or value as it reads in the summary's prose: in double quotes,
+    with any quote or backslash inside escaped, so where it ends is never a
+    guess."""
+    return json.dumps(text, ensure_ascii=False)
+
+
 def generate_screen_summary(elements: list[UIElement], max_elements: int = 20,
                             origins: dict[int, str] | None = None) -> dict:
     """Generate a template-based LLM-optimized screen description with smart truncation.
@@ -520,8 +528,11 @@ def generate_screen_summary(elements: list[UIElement], max_elements: int = 20,
             parts[0] += f", and {len(type_desc) - 4} more type(s)"
     parts[0] += "."
 
-    # List interactive element labels
-    labeled = [e["label"] for e in interactive if e["label"]]
+    # List interactive element labels, each quoted: they are joined with
+    # commas, and a label can hold one -- iOS gives a Settings row and its
+    # value as one label, "iOS Version, 27.2" -- so bare, one label read as
+    # two, and a selector written from the summary missed.
+    labeled = [_quoted(e["label"]) for e in interactive if e["label"]]
     if labeled:
         parts.append(f"Interactive elements: {', '.join(labeled[:15])}")
         if len(labeled) > 15:
@@ -529,9 +540,10 @@ def generate_screen_summary(elements: list[UIElement], max_elements: int = 20,
         parts[-1] += "."
 
     # Note any elements with values (e.g. search bar text, slider position)
-    valued = [(e["label"] or e["type"], e["value"]) for e in interactive if e.get("value")]
+    valued = [(_quoted(e["label"]) if e["label"] else e["type"], e["value"])
+              for e in interactive if e.get("value")]
     if valued:
-        val_strs = [f"{name}: '{val}'" for name, val in valued[:5]]
+        val_strs = [f"{name}: {_quoted(val)}" for name, val in valued[:5]]
         parts.append(f"Values: {', '.join(val_strs)}.")
 
     summary = " ".join(parts)
