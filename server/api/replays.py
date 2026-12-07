@@ -35,7 +35,7 @@ from pydantic import ValidationError
 
 from server import visibility
 from server.api import checks as checks_api
-from server.api.actions import action
+from server.api.actions import CLIENT_DISCONNECTED, action
 from server.api.device import _capture_screen_context, _get_controller, _handle_device_error
 from server.device.controller import DeviceError
 from server.models import (
@@ -392,6 +392,12 @@ async def _run(request: Request, controller: Any, udid: str, path: dict,
         except _Diverged as d:
             reason, extra = d.reason, d.extra
         except HTTPException as e:
+            if e.status_code == CLIENT_DISCONNECTED:
+                # The step's own disconnect guard saw the caller leave first.
+                # Not a divergence: nobody is waiting for the rest, and the
+                # replay must end as cancelled, as it does when the outer
+                # guard notices first (#848).
+                raise
             reason = f"the step answered {e.status_code}"
             extra = {"status_code": e.status_code, "answer": _brief(e.detail)}
         except asyncio.CancelledError:

@@ -38,6 +38,12 @@ logger = logging.getLogger(__name__)
 #: Outcomes of an action that did not do what a replay step would repeat.
 _NOT_DONE = frozenset({"failed", "cancelled", "not_found", "ambiguous", "obstructed"})
 
+#: The status the disconnect guard (`_run_until_client_leaves`) answers with
+#: when the caller has gone: nginx's "client closed request". The guard turns
+#: its cancellation into this, so an action sees an HTTPException rather than
+#: a CancelledError, and must still record the action as cancelled (#848).
+CLIENT_DISCONNECTED = 499
+
 
 class ActionScope:
     """Collects what an action entry needs while the action is still running.
@@ -120,6 +126,11 @@ def action(
         # genuinely was not there. Anything else is a failure.
         if exc.status_code == 404:
             scope.outcome = "not_found"
+        elif exc.status_code == CLIENT_DISCONNECTED:
+            # Abandoned, not broken, and possibly half-applied: a tap may have
+            # gone out before the cancel. A recording reads `cancelled` as a
+            # gap in the path; `failed` would drop the step as never done.
+            scope.outcome = "cancelled"
         elif scope.outcome != "obstructed":   # set by the route: also an answer
             scope.outcome = "failed"
         raise

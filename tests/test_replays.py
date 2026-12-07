@@ -310,6 +310,25 @@ class TestADivergence:
         served = await replays_api.replay_screenshot(request, result["replay_id"])
         assert served.body == b"PNG-BYTES"
 
+    async def test_a_steps_disconnect_ends_the_replay_rather_than_diverging(
+            self, calls, monkeypatch):
+        """A step's own guard can see the caller leave before the replay's
+        does. Read as a divergence, the replay went on to report a result to
+        nobody and logged itself `ok` (#848)."""
+        from server.api.actions import CLIENT_DISCONNECTED
+        monkeypatch.setattr(device_ui, "tap_element", calls.fake("tap_element", HTTPException(
+            CLIENT_DISCONNECTED, detail="tap_element cancelled: client disconnected")))
+        path = _path(
+            {"kind": "tap_element", "select": {"label": "Save"},
+             "matched": {"label": "Save", "x": 100, "y": 200}},
+            {"kind": "press_button", "button": "home"},
+        )
+        with pytest.raises(HTTPException) as excinfo:
+            await _replay(_controller(), path=path)
+
+        assert excinfo.value.status_code == CLIENT_DISCONNECTED
+        assert "press_button" not in [n for n, _ in calls]
+
     async def test_an_ambiguous_answer_is_a_divergence_though_it_is_a_200(self, calls,
                                                                           monkeypatch):
         monkeypatch.setattr(device_ui, "tap_element", calls.fake(
