@@ -87,7 +87,7 @@ def test_order_list_loads(setup_device):
     assert flows["flows"][0]["response"]["status_code"] == 200
 
     # Verify screen shows order data
-    screen = requests.get(f"{BASE}/device/screen-summary", params={
+    screen = requests.get(f"{BASE}/device/ui", params={
         "udid": udid
     }, headers=HEADERS).json()
 
@@ -117,7 +117,7 @@ def test_order_list_empty_state(setup_device):
     time.sleep(2)
 
     # Verify empty state UI
-    screen = requests.get(f"{BASE}/device/screen-summary", params={
+    screen = requests.get(f"{BASE}/device/ui", params={
         "udid": udid
     }, headers=HEADERS).json()
 
@@ -148,7 +148,7 @@ def test_order_list_server_error(setup_device):
     time.sleep(2)
 
     # Verify error state UI
-    screen = requests.get(f"{BASE}/device/screen-summary", params={
+    screen = requests.get(f"{BASE}/device/ui", params={
         "udid": udid
     }, headers=HEADERS).json()
 
@@ -160,6 +160,8 @@ def test_order_list_server_error(setup_device):
 ```
 
 This is illustrative — your agent will generate something tailored to your actual app, endpoints, and UI structure.
+
+Or skip writing the script: run the scenario inside `start_recording`, add an `add_check` while the bug is on screen, and `replay_path` runs the kept path again with no agent, answering `bug`, `fixed` or `inconclusive`; a replay doesn't set mocks, so set the scenario's mocks again before each one, clearing any earlier rule that matches the same request first, since the earlier rule wins, or `fixed` may only mean the real server answered ([replay paths](https://github.com/quern-dev/quern/blob/main/docs/agent-guide/logs/replay-paths.md)).
 
 ## Step 3: Run It
 

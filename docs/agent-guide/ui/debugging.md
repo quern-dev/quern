@@ -39,10 +39,12 @@ more slowly.
 **Debugging the platform normalizer**: When `tap_element` or a landmark match doesn't behave as expected and you suspect the underlying source attributes aren't surfacing correctly (e.g. an Android tab that doesn't appear `selected`), call `get_ui_tree` with `include_raw=true` to get the raw provider attributes (full uiautomator2 XML on Android) on each element under `extra_attrs`. This is faster than dropping to `adb shell uiautomator dump` and stays inside the Quern API surface.
 
 **If the screen looks empty apart from its chrome**: you are probably looking at
-a `WKWebView`. On iOS simulators it is absent from the accessibility tree
-entirely, so `get_screen_summary` shows the navigation bar and nothing else,
-and it is easy to read that as a failed load or a blank screen. Call
-`get_web_content` — it pairs the Web Inspector's view of the DOM with the
+a `WKWebView`. On iOS simulators the tree walk never reaches its page, so
+`get_screen_summary` can show the navigation bar and nothing else, and it is
+easy to read that as a failed load or a blank screen. Through sim-bridge quern
+adds the page in Safari and once a lookup has found it
+(`quern://guide/ui/reading`), so try `tap_element` first. Otherwise, and
+through idb, call `get_web_content` — it pairs the Web Inspector's view of the DOM with the
 native tree so elements come back with real screen frames, which means you can
 tap them like any other element.
 
@@ -70,7 +72,6 @@ If the response reports `anchored: false`, the page was found but its position
 on screen could not be confirmed, and the elements are withheld rather than
 returned at a guessed offset. Treat that as "look again", not "no content".
 
-Simulator only, and deliberately: Android's accessibility tree already descends
-into `WebView`, and physical iOS devices are reached over a different
-transport. On both, the ordinary UI tree is the right tool and this one has
-nothing to add.
+Not for Android, whose accessibility tree already descends into `WebView`, or
+for an iPhone read through WDA: there the ordinary UI tree is the right tool.
+It works on simulators and on iPhones read without WDA.

@@ -193,6 +193,8 @@ Optional config at `~/.quern/config.json`:
 | `~/.quern/api-key` | Authentication token |
 | `~/.quern/installed-by-setup.json` | What setup installed (for clean uninstall) |
 | `~/.quern/device-pool.json` | Known devices and their state |
+| `~/.quern/recordings/` | Recordings, each with an owner-only `params.json` holding the text typed during it |
+| `~/.quern/profiles/` | Kept profiles |
 | `~/.quern/cert-state.json` | Proxy certificate installation state |
 | `~/.quern/app-states/` | Saved app state checkpoints |
 | `~/.quern/crashes/` | Pulled crash reports |

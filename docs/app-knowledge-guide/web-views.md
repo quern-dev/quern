@@ -2,7 +2,7 @@
 
 *`quern://app-knowledge-guide/web-views` -- part of `quern://app-knowledge-guide`, the app knowledge base guide. Start from `quern://app-knowledge-guide`.*
 
-A screen built on web content looks almost empty to `get_ui_tree` on an iOS simulator (on Android and physical iPhones, `get_ui_tree` already sees web content; this page is about simulators): the
+A screen built on web content looks almost empty to `get_ui_tree` on an iOS simulator (on Android and physical iPhones, `get_ui_tree` already sees web content; through sim-bridge, Safari's page and a page a lookup has found are added to the tree too; this page is about the rest): the
 accessibility tree does not descend into a `WKWebView`, and out-of-process hosts
 are not in the app's hierarchy at all — a settings page presented in
 `SFSafariViewController` reports **one** element, the Application. The failure

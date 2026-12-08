@@ -112,6 +112,7 @@ The server prints connection info on startup — URL, API key, and proxy port. A
 | `installed-by-setup.json` | Packages installed by `quern setup` — used by `quern uninstall` |
 | `tool-sites.json` | Where `quern setup` found each external tool, so a later run can tell a moved install from a missing one |
 | `builds/` | iOS DerivedData, one per project, scheme and platform; pruned at start and hourly (`builds.max_age_days`, `builds.max_gb`) |
+| `recordings/` | Recordings started without an output directory, one per recording; each one's `params.json` (owner-only, never downloaded) keeps the typed text and redacted values a replay needs |
 | `profiles/` | Kept profiles (`.trace` bundles, perfetto traces), sharing `profiles.max_mb`; the oldest finished ones make room |
 | `sandboxes/` | Client keys' git sandboxes: `<key>/<repo>.git` holds what a client pushed, and `work/<repo>/<branch>` the checkout its builds read; capped per key (`sandboxes.max_mb`), idle ones removed (`sandboxes.max_idle_days`) |
 | `bin/` | Binaries quern fetches or builds for itself, such as `trace_processor_shell-<version>` for Android profiles (SHA-256 checked) |

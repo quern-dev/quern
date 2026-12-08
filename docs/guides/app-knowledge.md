@@ -192,7 +192,7 @@ Flows are where the knowledge base proves its value most dramatically. A login f
 
 ### Quirks
 
-Anything non-obvious: misleading accessibility identifiers, shared identifiers on different elements, web view screens that can't be automated through the accessibility tree, simulator-specific behaviors, and workarounds for each.
+Anything non-obvious: misleading accessibility identifiers, shared identifiers on different elements, web view screens the accessibility tree can't reach on a phone, simulator-specific behaviors, and workarounds for each.
 
 ### States and Environments
 

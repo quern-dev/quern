@@ -89,7 +89,9 @@ gauges=<bundle id or package> also samples that app's CPU, memory and threads --
 
 check and condition: element (exists, not_exists, visible, enabled, disabled, value_equals, value_contains; with label/label_contains/label_prefix/identifier/element_type, and value for value_*), screen (is, is_not; screen_name, by the loaded knowledge base, optionally app), app (running, not_running; bundle_id -- a crash is "not_running"), flow (seen, not_seen; flow: host, path_contains, method, status_min, status_max, has_error, scheme -- matched from the recording's start now, and from the replay's start in a replay; needs the proxy running; a simulator whose HTTPS is passed through can't show a request's absence unless scheme is "http"; on a phone a match can't be told from another device's, so it reads as could-not-tell).
 
-means "reached" makes it a checkpoint instead: a replay that finds it not holding stops there as diverged, so a later bug check is not read as fixed on a screen the replay never reached. Each check waits up to timeout (default 5 s) for its condition, now and in a replay. A check is written into every recording taking this device's actions. Its strings land in the path file, which is meant to be shared: one naming text typed during the recording, or reading as a secret, is refused (400).`,
+means "reached" makes it a checkpoint instead: a replay that finds it not holding stops there as diverged, so a later bug check is not read as fixed on a screen the replay never reached. Each check waits up to timeout (default 5 s) for its condition, now and in a replay. A check is written into every recording taking this device's actions. Its strings land in the path file, which is meant to be shared: one naming text typed during the recording, or reading as a secret, is refused (400).
+
+Also refused (409): a recording that has stopped or does not record actions -- start one that records actions; and a check this server cannot read now -- a screen check with no knowledge base loaded, a flow check with the proxy stopped: load_landmarks or start_proxy, then call again. A checkpoint (means "reached") is refused unless it reads as reached now, as a bug check is unless it reads as the bug; record_anyway writes either regardless.`,
     inputSchema: strictParams({
       recording_id: z.string().describe("The running recording's id, from start_recording"),
       check: z.enum(["element", "screen", "app", "flow"]).describe("What the check reads"),
@@ -114,7 +116,7 @@ means "reached" makes it a checkpoint instead: a replay that finds it not holdin
       }).strict().optional().describe("For a flow check: what the request must match"),
       means: z.enum(["bug", "reached"]).optional().describe("bug (default): holding is the bug showing. reached: a checkpoint"),
       timeout: z.number().min(0).max(60).optional().describe("Seconds the check waits for its condition (default 5)"),
-      record_anyway: z.boolean().optional().describe("Write it even though it does not read as the bug now"),
+      record_anyway: z.boolean().optional().describe("Write it even though it does not read as the bug now (or, for a checkpoint, as reached)"),
     }),
   }, async ({ recording_id, ...body }, extra) => {
     try {
