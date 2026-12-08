@@ -96,5 +96,5 @@ If no Android emulator is running, Quern discovers available AVDs and boots one.
 - **OS version prefixes work.** Asking for "iOS 18" matches 18.0, 18.1, 18.2, etc. You don't need to specify the exact point release.
 - **Models work as well as names.** Asking for "iPad Pro 11-inch (M4)" finds a simulator of that model even if it was renamed.
 - **Multi-device is supported.** You can ask your agent to boot and manage multiple devices for parallel testing. Quern ranks and selects the best candidates.
-- **Physical devices must be connected.** Unlike simulators, physical devices can't be "booted" on demand. They need to be connected (by USB, or paired and on the same Wi-Fi), trusted, and (on iOS 17+) have developer mode enabled.
+- **Physical devices must be connected.** Unlike simulators, physical devices can't be "booted" on demand. They need to be connected (by USB, or for iOS 17 and later paired and on the same Wi-Fi), trusted, and (on iOS 17+) have developer mode enabled.
 - **Restart Quern after installing new simulators.** If you create a new simulator runtime in Xcode, the server needs a refresh to see it. Either restart the server or ask your agent to refresh the device list.

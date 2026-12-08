@@ -47,7 +47,7 @@ From there, use the right tool for your task. If any tool fails with a connectio
 | You want to | Reach for | Read |
 |---|---|---|
 | See what's on screen | `get_screen_summary`, then `get_ui_tree` (`format: "text"` for a compact one); `take_annotated_screenshot` when an element can't be found | `quern://guide/ui/reading` |
-| Tap or read a web page | On a simulator through sim-bridge, by label like any element (pages are in the tree, `web_page: true`); `get_web_content` for the DOM, through idb, on iPhones read without WDA, or when a lookup still misses | `quern://guide/ui/reading` |
+| Tap or read a web page | On a simulator through sim-bridge, by label like any element (pages are in the tree, `web_page: true`, in Safari and once a lookup has found one; elsewhere a first read can leave a page out); `get_web_content` for the DOM, through idb, on iPhones read without WDA, or when a lookup still misses | `quern://guide/ui/reading` |
 | Run JavaScript in a web page | `evaluate_web_js` | `quern://guide/ui/web-scripts` |
 | Tap, type, swipe | `tap_element`, `type_text` (after `clear_text`), `swipe`, `gesture` | `quern://guide/ui/tapping` |
 | Find what an overlay covers | `get_ui_tree` with `occlusion: true` | `quern://guide/ui/occlusion` |

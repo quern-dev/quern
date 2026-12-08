@@ -42,7 +42,7 @@ Your agent logs in, handles any onboarding screens, and arrives at the home scre
 
 - *"That screen has a detail section that expands when you tap the username"*
 - *"The first time you interact with each item type, an explainer modal pops up"*
-- *"That's a web view — on a simulator quern finds its page when a lookup misses, but on a phone the tree walk won't see inside it, so ask whether it's `isInspectable`"*
+- *"That's a web view — on a simulator through sim-bridge quern looks for its page when a lookup misses (best-effort; `get_web_content` when it's still missing), but on a phone the tree walk won't see inside it, so ask whether it's `isInspectable`"*
 - *"There's also a celebration screen that appears after every successful submission"*
 
 These corrections become the most valuable entries in the knowledge base.

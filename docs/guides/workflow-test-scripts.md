@@ -87,11 +87,11 @@ def test_order_list_loads(setup_device):
     assert flows["flows"][0]["response"]["status_code"] == 200
 
     # Verify screen shows order data
-    screen = requests.get(f"{BASE}/device/screen-summary", params={
+    screen = requests.get(f"{BASE}/device/ui", params={
         "udid": udid
     }, headers=HEADERS).json()
 
-    assert any("Order #" in el.get("label", "") for el in screen["interactive_elements"]), \
+    assert any("Order #" in el.get("label", "") for el in screen["elements"]), \
         "No order items visible on screen"
 
 def test_order_list_empty_state(setup_device):
@@ -117,11 +117,11 @@ def test_order_list_empty_state(setup_device):
     time.sleep(2)
 
     # Verify empty state UI
-    screen = requests.get(f"{BASE}/device/screen-summary", params={
+    screen = requests.get(f"{BASE}/device/ui", params={
         "udid": udid
     }, headers=HEADERS).json()
 
-    assert any("No orders" in el.get("label", "") for el in screen["interactive_elements"]), \
+    assert any("No orders" in el.get("label", "") for el in screen["elements"]), \
         "Empty state message not shown"
 
     # Clean up mock
@@ -148,12 +148,12 @@ def test_order_list_server_error(setup_device):
     time.sleep(2)
 
     # Verify error state UI
-    screen = requests.get(f"{BASE}/device/screen-summary", params={
+    screen = requests.get(f"{BASE}/device/ui", params={
         "udid": udid
     }, headers=HEADERS).json()
 
     assert any("error" in el.get("label", "").lower() or "retry" in el.get("label", "").lower()
-               for el in screen["interactive_elements"]), \
+               for el in screen["elements"]), \
         "No error state or retry button shown"
 
     requests.delete(f"{BASE}/proxy/mocks", headers=HEADERS)

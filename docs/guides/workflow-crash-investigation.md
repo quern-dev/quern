@@ -64,7 +64,7 @@ After you fix the code:
 
 If you saved the crash-triggering state as a checkpoint, restoration is instant. If you're using mocked responses, the mock is still active. One sentence to verify.
 
-To check every fix the same way, record the reproduction with `start_recording`, add an `add_check` with `check: "app"` and `condition: "not_running"` once it has crashed, and `replay_path` after each fix answers `bug` or `fixed`.
+To check every fix the same way, record the reproduction with `start_recording`, add an `add_check` with `check: "app"` and `condition: "not_running"` once it has crashed, and `stop_recording`. `replay_path` after each fix answers `bug`, `fixed`, or `inconclusive` when it stopped before the check or the check couldn't tell; read an `inconclusive` before calling the fix verified. A replay doesn't set mocks: if the crash needs a mocked response, set the mock again before each replay, or a `fixed` may only mean the real server answered.
 
 ## The Full Loop
 
