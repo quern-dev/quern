@@ -71,7 +71,7 @@ Every operation tries the modern path first and falls back automatically. Your a
 
 The tunneld daemon creates persistent IPv6 tunnels to iOS 17+ devices. It's a LaunchDaemon that runs in the background and serves tunnel addresses to any tool that needs them.
 
-`list_devices` shows which tunnel reaches each iPhone in `via` (`tunneld`, `native` for one on Wi-Fi, `none` or `unknown`), and `via_note` says why for the last two.
+`list_devices` shows which tunnel reaches each iPhone in `via` (`tunneld`, `native` while quern holds the tunnel macOS keeps to a Wi-Fi phone, `none` before the first call that needs one, or `unknown`), and `via_note` says why for the last two.
 
 If it's not running, iOS 17+ physical device features fall back to older mechanisms (which may or may not work depending on the operation). If you're having trouble with physical devices on iOS 17+, check:
 
