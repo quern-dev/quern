@@ -107,7 +107,7 @@ A whole call tree is large: one 5 s simulator recording's was 1.8 MB, 17,000 row
 
 **Bare addresses for the app's own frames** (the summary's symbols says so): a stripped build whose dSYM was not found. Give dsym_path (owner key only) and the app's frames in a show or leak_stacks answer are named from it, with symbols saying how many.
 
-When xctrace refuses (a track or detail that is not there), the error is xctrace's own words, which name what is there. iOS only: an Android profile is a perfetto trace, for download_profile and ui.perfetto.dev. A client key queries only its own profiles.`,
+When xctrace refuses (a track or detail that is not there), the error is xctrace's own words, which name what is there (422). A profile still recording or finishing answers 409: ask again once get_profile says it has finished. A query xctrace takes over 120 s to answer is a 504, and the same query will time out again: narrow it (a time window, min_weight_percent, max_depth) rather than repeating it. leak_stacks needs a profile recorded with the memory preset (422). iOS only: an Android profile is a perfetto trace, for download_profile and ui.perfetto.dev. A client key queries only its own profiles.`,
     inputSchema: strictParams({
       profile_id: z.string().describe("The profile's id, from start_profile or get_profile"),
       what: z.enum(["toc", "tracks", "show", "leak_stacks"]).optional().describe("toc (default): tracks and their details. tracks: the tracks of one dynamic type. show: one detail. leak_stacks: a memory profile's leaks, each with where it was allocated"),
