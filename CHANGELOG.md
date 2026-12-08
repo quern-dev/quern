@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-08
+
 ### Added
 - **Web pages are in a simulator's UI tree** (#817, second part). The tree walk never reaches a web view's page: Safari's tree is its toolbar, and a `WKWebView` in any other app is missing altogether, its identifier included. So `tap_element` on a page element missed, and said to call `get_web_content` first.
   - **sim-bridge finds the page by hit test.** It asks a grid of points no native element covers; a point in a page answers from WebKit, and climbing from it reaches the whole page. The page goes under the app, every node marked `web_page: true`, and is found, tapped, waited for and typed into by label like any other element.
@@ -1176,7 +1178,8 @@ First versioned release — MVP with iOS and Android support.
 - Live device preview (CoreMediaIO for iOS, MJPEG streaming for Android).
 - `quern --version` command.
 
-[Unreleased]: https://github.com/quern-dev/quern/compare/v0.27.0...main
+[Unreleased]: https://github.com/quern-dev/quern/compare/v0.28.0...main
+[0.28.0]: https://github.com/quern-dev/quern/releases/tag/v0.28.0
 [0.27.0]: https://github.com/quern-dev/quern/releases/tag/v0.27.0
 [0.26.0]: https://github.com/quern-dev/quern/releases/tag/v0.26.0
 [0.25.0]: https://github.com/quern-dev/quern/releases/tag/v0.25.0
