@@ -161,7 +161,7 @@ def test_order_list_server_error(setup_device):
 
 This is illustrative — your agent will generate something tailored to your actual app, endpoints, and UI structure.
 
-Or skip writing the script: run the scenario inside `start_recording`, add an `add_check` while the bug is on screen, and `replay_path` runs the kept path again with no agent, answering `bug`, `fixed` or `inconclusive` ([replay paths](https://github.com/quern-dev/quern/blob/main/docs/agent-guide/logs/replay-paths.md)).
+Or skip writing the script: run the scenario inside `start_recording`, add an `add_check` while the bug is on screen, and `replay_path` runs the kept path again with no agent, answering `bug`, `fixed` or `inconclusive`; a replay doesn't set mocks, so set the scenario's mocks again before each one, or `fixed` may only mean the real server answered ([replay paths](https://github.com/quern-dev/quern/blob/main/docs/agent-guide/logs/replay-paths.md)).
 
 ## Step 3: Run It
 
