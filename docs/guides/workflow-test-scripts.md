@@ -91,7 +91,7 @@ def test_order_list_loads(setup_device):
         "udid": udid
     }, headers=HEADERS).json()
 
-    assert any("Order #" in el.get("label", "") for el in screen["elements"]), \
+    assert any("Order #" in el.get("label", "") for el in screen["interactive_elements"]), \
         "No order items visible on screen"
 
 def test_order_list_empty_state(setup_device):
@@ -121,7 +121,7 @@ def test_order_list_empty_state(setup_device):
         "udid": udid
     }, headers=HEADERS).json()
 
-    assert any("No orders" in el.get("label", "") for el in screen["elements"]), \
+    assert any("No orders" in el.get("label", "") for el in screen["interactive_elements"]), \
         "Empty state message not shown"
 
     # Clean up mock
@@ -153,13 +153,15 @@ def test_order_list_server_error(setup_device):
     }, headers=HEADERS).json()
 
     assert any("error" in el.get("label", "").lower() or "retry" in el.get("label", "").lower()
-               for el in screen["elements"]), \
+               for el in screen["interactive_elements"]), \
         "No error state or retry button shown"
 
     requests.delete(f"{BASE}/proxy/mocks", headers=HEADERS)
 ```
 
 This is illustrative — your agent will generate something tailored to your actual app, endpoints, and UI structure.
+
+Or skip writing the script: run the scenario inside `start_recording`, add an `add_check` while the bug is on screen, and `replay_path` runs the kept path again with no agent, answering `bug`, `fixed` or `inconclusive` ([replay paths](https://github.com/quern-dev/quern/blob/main/docs/agent-guide/logs/replay-paths.md)).
 
 ## Step 3: Run It
 

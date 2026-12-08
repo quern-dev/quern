@@ -30,7 +30,9 @@ far behind while every declared floor stays satisfied. Every dependency floor qu
 declares is a `>=`, and most are far below what currently ships, so "satisfies the
 constraint" says very little about how current the venv is. `pymobiledevice3` is the
 exception: its floor is the version quern was last verified on (11.63.1, from
-0.26.0-beta.8), so a copy below it is one quern was never tested with.
+0.26.0-beta.8), so a copy below it is one quern was never tested with. One dependency
+has a ceiling too: `opentelemetry-api` is held below 1.46, which breaks every request
+under FastAPI 0.165, so an eager update leaves it below that until the cap is lifted.
 
 Starting the server stays non-eager: it compares two mtimes, and invokes pip only when
 the venv is actually stale or a previous install failed — never the eager transitive

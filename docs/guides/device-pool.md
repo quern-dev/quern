@@ -71,6 +71,8 @@ Every operation tries the modern path first and falls back automatically. Your a
 
 The tunneld daemon creates persistent IPv6 tunnels to iOS 17+ devices. It's a LaunchDaemon that runs in the background and serves tunnel addresses to any tool that needs them.
 
+`list_devices` shows which tunnel reaches each iPhone in `via` (`tunneld`, `native` for one on Wi-Fi, `none` or `unknown`), and `via_note` says why for the last two.
+
 If it's not running, iOS 17+ physical device features fall back to older mechanisms (which may or may not work depending on the operation). If you're having trouble with physical devices on iOS 17+, check:
 
 ```bash
@@ -94,5 +96,5 @@ If no Android emulator is running, Quern discovers available AVDs and boots one.
 - **OS version prefixes work.** Asking for "iOS 18" matches 18.0, 18.1, 18.2, etc. You don't need to specify the exact point release.
 - **Models work as well as names.** Asking for "iPad Pro 11-inch (M4)" finds a simulator of that model even if it was renamed.
 - **Multi-device is supported.** You can ask your agent to boot and manage multiple devices for parallel testing. Quern ranks and selects the best candidates.
-- **Physical devices must be plugged in.** Unlike simulators, physical devices can't be "booted" on demand. They need to be connected, trusted, and (on iOS 17+) have developer mode enabled.
+- **Physical devices must be connected.** Unlike simulators, physical devices can't be "booted" on demand. They need to be connected (by USB, or paired and on the same Wi-Fi), trusted, and (on iOS 17+) have developer mode enabled.
 - **Restart Quern after installing new simulators.** If you create a new simulator runtime in Xcode, the server needs a refresh to see it. Either restart the server or ask your agent to refresh the device list.

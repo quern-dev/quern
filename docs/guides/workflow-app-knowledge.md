@@ -42,7 +42,7 @@ Your agent logs in, handles any onboarding screens, and arrives at the home scre
 
 - *"That screen has a detail section that expands when you tap the username"*
 - *"The first time you interact with each item type, an explainer modal pops up"*
-- *"That's a web view — on iOS the tree walk won't see inside it, so ask whether it's `isInspectable`"*
+- *"That's a web view — on a simulator quern finds its page when a lookup misses, but on a phone the tree walk won't see inside it, so ask whether it's `isInspectable`"*
 - *"There's also a celebration screen that appears after every successful submission"*
 
 These corrections become the most valuable entries in the knowledge base.
@@ -226,7 +226,7 @@ tap_element(label="Post", element_type="button")
 tap_element(identifier="_Continue button")
 ```
 
-The knowledge base tells the script exactly which interceptors to handle and how. See [Agent-Generated Test Scripts](workflow-test-scripts.md) for the full pattern.
+The knowledge base tells the script exactly which interceptors to handle and how. See [Agent-Generated Test Scripts](workflow-test-scripts.md) for the full pattern. Loaded, the same knowledge base lets a kept path check which screen it reached (`add_check` with `check: "screen"`), and a replay that wanders off names the screen it found instead.
 
 ### State-Driven Test Scenarios
 

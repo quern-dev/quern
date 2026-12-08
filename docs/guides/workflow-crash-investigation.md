@@ -64,6 +64,8 @@ After you fix the code:
 
 If you saved the crash-triggering state as a checkpoint, restoration is instant. If you're using mocked responses, the mock is still active. One sentence to verify.
 
+To check every fix the same way, record the reproduction with `start_recording`, add an `add_check` with `check: "app"` and `condition: "not_running"` once it has crashed, and `replay_path` after each fix answers `bug` or `fixed`.
+
 ## The Full Loop
 
 ```

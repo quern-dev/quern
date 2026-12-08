@@ -42,7 +42,7 @@ For physical devices on iOS 17+, the build system needs different identifiers th
 
 ## Tips
 
-- **Use Debug configuration** (the default) during development. Release builds strip debug info and make debugging harder.
+- **Use Debug configuration** (the default) during development. Release builds strip debug info and make debugging harder. Keep the dSYM of a stripped build you profile: quern names its functions from it, found by UUID in its build records or by Spotlight, or given as `dsym_path`.
 - **Build errors are structured.** If the build fails, ask your agent to parse the build output — it'll give you a summary of errors with file/line references instead of pages of xcodebuild output.
 - **Watch for signing issues** on physical devices. If the build succeeds but install fails, it's usually a provisioning profile mismatch.
 - **Combine with multi-device workflows.** Ask your agent to boot three simulators, build and install, then run your test scenario on each — all in one conversation.

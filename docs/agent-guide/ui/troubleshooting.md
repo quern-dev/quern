@@ -2,7 +2,7 @@
 
 *`quern://guide/ui/troubleshooting` -- part of `quern://guide/ui` in the Quern agent guide. Start from `quern://guide`.*
 
-**"No element found matching label"** — The element may not exist, the label may be wrong, or multiple elements match. Use `get_screen_summary` to see what's actually on screen, then refine your query with the exact label and an element_type. If the element is inside a web view, the summary and the UI tree cannot see it on an iOS simulator: use `get_web_content` (see `quern://guide/ui/debugging`).
+**"No element found matching label"** — The element may not exist, the label may be wrong, or multiple elements match. Use `get_screen_summary` to see what's actually on screen, then refine your query with the exact label and an element_type. If the element is on a web page on an iOS simulator, a lookup through sim-bridge already looks in the page when it misses (`quern://guide/ui/reading`); if it still misses, or the simulator is read through idb, use `get_web_content` (see `quern://guide/ui/debugging`).
 
 **"Wait for element timed out"** — The element may never have appeared (a bug or wrong expectation), the timeout may be too short, or the label may differ from what you expect. Check what actually appeared with `get_screen_summary`.
 
