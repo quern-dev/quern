@@ -28,8 +28,8 @@ BREW_PY = "/opt/homebrew/opt/python@3.13/bin/python3.13"
 
 def _ci_matrix() -> list[tuple[int, int]]:
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    m = re.search(r'python-version:\s*\[([^\]]+)\]', text)
-    assert m, "ci.yml has no python-version matrix to compare against"
+    m = re.search(r"PYTHON_VERSIONS:\s*'\[([^\]]+)\]'", text)
+    assert m, "ci.yml has no PYTHON_VERSIONS list to compare against"
     return sorted(tuple(int(p) for p in v.strip().strip("\"'").split("."))
                   for v in m.group(1).split(","))
 
