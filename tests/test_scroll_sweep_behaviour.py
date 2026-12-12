@@ -1300,7 +1300,7 @@ TAB_BAR = [UIElement(type="Button", identifier=f"tab_{i}", label=f"Tab {i}",
 def test_a_row_under_the_tab_bar_is_not_in_view():
     """Row 15's tap point is y=782, inside the bar at 769 and above the home
     indicator: taken as in view, the tap went to the tab (#709)."""
-    from server.device.controller_ui import _footer_top
+    from server.device.ui.scroll_geometry import _footer_top
 
     assert _footer_top(TAB_BAR, SCREEN["height"], SCREEN["width"]) == 769.0
 
@@ -1316,7 +1316,7 @@ async def test_a_pushed_sweep_brings_a_row_clear_of_the_tab_bar():
 
 def test_a_list_s_last_rows_are_no_bar():
     """Full-width Buttons, one per height, as Settings' cells are."""
-    from server.device.controller_ui import _footer_top
+    from server.device.ui.scroll_geometry import _footer_top
 
     cells = [UIElement(type="Button", identifier=f"cell_{i}", label="",
                        frame={"x": 0, "y": 760 + 44 * i, "width": 393, "height": 44})
@@ -1328,7 +1328,7 @@ def test_a_list_s_last_rows_are_no_bar():
 
 def test_a_two_tab_bar_is_a_bar():
     """Two tabs are half the width each (CodeRabbit on #712)."""
-    from server.device.controller_ui import _footer_top
+    from server.device.ui.scroll_geometry import _footer_top
 
     two = [UIElement(type="Button", identifier=f"tab_{i}", label=f"Tab {i}",
                      frame={"x": 196.5 * i, "y": 769, "width": 196.5, "height": 49})
@@ -1359,7 +1359,7 @@ SEARCH = [UIElement(type="TextField", identifier="", label="", value="Search",
 def test_a_floating_search_field_is_bottom_chrome_from_above_its_frame():
     """Drags moved the list from y=770 and below, never from 775: the field
     takes touches well above its frame (measured, iPhone 11)."""
-    from server.device.controller_ui import _FIELD_REACH, _footer_top
+    from server.device.ui.scroll_geometry import _FIELD_REACH, _footer_top
 
     assert _footer_top(SEARCH, 896, 414) == 830 - _FIELD_REACH
 
@@ -1372,7 +1372,7 @@ async def test_a_sweep_does_not_start_its_drags_on_a_floating_search_field():
                       frame={"x": 28, "y": 800, "width": 337, "height": 28})
     screen = PushedListScreen(footer=[field])
     await _sweep(screen, "row_150", pushed=True)
-    from server.device.controller_ui import _FIELD_REACH, _FOOTER_DRAG_MARGIN
+    from server.device.ui.scroll_geometry import _FIELD_REACH, _FOOTER_DRAG_MARGIN
 
     assert screen.starts
     assert max(screen.starts) <= 800 - _FIELD_REACH - _FOOTER_DRAG_MARGIN + 0.5
