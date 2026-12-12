@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A venv whose Python Homebrew removed no longer locks quern out** (#555). The installed `quern` command ran the venv's Python directly, so when `brew autoremove` deleted the Python it was built on, every command died before any of quern ran, with a "No such file or directory" naming a file `ls` shows is there. `quern doctor` and `quern setup` were among them. Now the command names the missing interpreter and falls back to a supported system Python, which is enough for `quern setup` to rebuild the venv. Commands that need the venv say to run `quern setup` instead of ending in a traceback. Existing installs get the new `quern` command at their next `quern setup` or `quern update`.
+
+### Added
+- **Setup warns when Homebrew may remove the venv's Python** (#555). A venv built on a Homebrew Python installed only as a dependency stops working when that Python is autoremoved. Setup says so and offers to mark it installed on request (`brew tab --installed-on-request`), which `brew autoremove` respects.
+
 ## [0.28.0] - 2026-12-08
 
 ### Added
