@@ -1207,7 +1207,7 @@ def _capture_env_usage() -> None:
     print("With no FILE, prints to stdout.")
 
 
-def main() -> None:
+def _main() -> None:
     # Before the re-exec, deliberately, and the ordering is the whole point:
     # this is the command people reach for when quern is broken, and
     # `_maybe_reexec_in_venv` is one of the things that can be broken. A venv
@@ -1371,6 +1371,42 @@ def main() -> None:
     # All other commands need the full server stack
     from server.main import cli
     cli()
+
+
+def _dependencies_missing_message(missing: str, project_root: Path | None) -> str:
+    """What to say when a command needs quern's dependencies and has none.
+
+    Reached outside any venv: before setup has run, or through the installed
+    wrapper's fallback after the venv's Python was removed (#555). Both used to
+    end in a traceback naming `uvicorn` or `fastapi`, which points the reader at
+    a dependency instead of at the venv.
+    """
+    lines = [f"quern: this command needs quern's Python dependencies, and '{missing}' "
+             "could not be imported."]
+    venv_python = project_root / ".venv" / "bin" / "python" if project_root else None
+    if venv_python is not None and venv_python.is_symlink() and not venv_python.exists():
+        lines.append(f"       The venv's Python is missing: {os.path.realpath(venv_python)}")
+        lines.append("       (a package manager upgrade probably removed it).")
+    elif venv_python is not None and not venv_python.exists():
+        lines.append(f"       There is no venv at {venv_python.parent.parent}.")
+    elif venv_python is not None:
+        lines.append(f"       The venv at {venv_python.parent.parent} can't be used.")
+    lines.append("       Run 'quern setup' to build it.")
+    return "\n".join(lines)
+
+
+def main() -> None:
+    try:
+        _main()
+    except ModuleNotFoundError as exc:
+        # Only outside a venv, and only for a third-party module. Inside the
+        # venv a missing module is a real bug and keeps its traceback, and a
+        # missing `server.*` module is a broken tree, not a missing venv.
+        top = (exc.name or "").split(".")[0]
+        if sys.prefix != sys.base_prefix or not top or top == "server":
+            raise
+        print(_dependencies_missing_message(top, _find_project_root()), file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

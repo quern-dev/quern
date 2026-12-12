@@ -650,6 +650,55 @@ record install-precommit-hook "entries:$(hook_entries)"
 check_real_server "diagnostics"
 
 # --------------------------------------------------------------------------
+step "A venv whose Python was removed (#555)"
+# --------------------------------------------------------------------------
+# Homebrew removes a Python that was only another formula's dependency at the
+# next minor bump, and the venv's `python` link is left pointing at nothing.
+# The installed wrapper used to exec it and die before any Python ran, so
+# `doctor` and `setup` -- the diagnosis and the repair -- were unreachable.
+# Run through the wrapper, from outside the tree, the way a person types it.
+qw() {
+  local proxy="${Q_HTTPS_PROXY-$Q_OFFLINE}"
+  ( cd "$HOME_SB" && env -i \
+      HOME="$HOME_SB" QUERN_STATE_DIR="$STATE" \
+      QUERN_RELEASES_URL="http://127.0.0.1:9/unreachable" \
+      PATH="$SANDBOX_PATH" \
+      PIP_CACHE_DIR="$PIP_CACHE_DIR" npm_config_cache="$npm_config_cache" \
+      https_proxy="$proxy" HTTPS_PROXY="$proxy" TERM=dumb \
+      python3 -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' \
+      "$WRAPPER" "$@" ) < /dev/null
+}
+GONE="$SB/gone/opt/python@3.13/bin/python3.13"
+ln -sfn "$GONE" "$TREE/.venv/bin/python"
+[[ -L "$TREE/.venv/bin/python" && ! -e "$TREE/.venv/bin/python" ]] \
+  && ok "the venv's python now points at an interpreter that does not exist" \
+  || bad "could not stage a dangling venv python"
+
+for cmd in status doctor; do
+  run "dangling-$cmd" qw "$cmd"
+  refused "$cmd with the venv's Python gone" "quern setup"
+  grep -qF "$GONE" "$LOG" && ok "$cmd names the missing interpreter" \
+    || { bad "$cmd does not name $GONE"; show_log; }
+  grep -q "Traceback" "$LOG" && { bad "$cmd ended in a traceback"; show_log; } \
+    || ok "$cmd says what is wrong instead of a traceback"
+  record "dangling-$cmd" "named:$(grep -qF "$GONE" "$LOG" && echo y || echo n) traceback:$(grep -q Traceback "$LOG" && echo y || echo n)"
+done
+
+# The repair, through the same wrapper. Online, for pip.
+Q_HTTPS_PROXY="" run dangling-setup qw setup --yes
+expect_rc "setup with the venv's Python gone" 0 "rebuilds the venv"
+[[ -x "$TREE/.venv/bin/python" ]] && ok "the venv has a working python again" \
+  || bad "the venv's python is still missing after setup"
+record dangling-setup "venv-python-ok:$([[ -x $TREE/.venv/bin/python ]] && echo y || echo n)"
+
+run dangling-after qw version
+expect_rc "the wrapper after the rebuild" 0 "runs the venv again"
+grep -q "missing" "$LOG" && { bad "the wrapper still reports a missing Python"; show_log; } \
+  || ok "and no longer reports a missing Python"
+record dangling-after "$(head -1 "$LOG" | cut -c1-40)"
+check_real_server "the dangling-venv case"
+
+# --------------------------------------------------------------------------
 step "uninstall"
 # --------------------------------------------------------------------------
 run uninstall-no-tty q uninstall

@@ -76,6 +76,42 @@ Three of those need a sudo password or a click that no flag can supply, so
 answering yes on your behalf would leave the run waiting on something that
 never comes. The other two outlive Quern itself.
 
+## When Homebrew removes the venv's Python
+
+Quern's venv runs on the Python it was built with. Homebrew removes a Python
+that was installed only as another formula's dependency when `brew autoremove`
+runs after a minor-version bump, and the venv stops working with it.
+
+`quern` then says so on every command and names the interpreter that is gone:
+
+```text
+quern: the Python this install's venv was built on is missing: /opt/homebrew/opt/python@3.13/bin/python3.13
+       (a package manager upgrade probably removed it).
+       Run 'quern setup' to rebuild the venv.
+```
+
+`quern setup` still runs in that state and rebuilds the venv on a Python that
+exists. A `quern` command installed by 0.28.0 or earlier runs the venv's Python
+directly, so it fails with "No such file or directory" instead, and `quern
+setup` with it. Run setup by its path once, `<install>/quern setup` (where
+`<install>` is the folder Quern is installed in), and it replaces that command
+with the one that copes. That runs `python3`, so if yours is older than 3.11
+(macOS's own is 3.9), name a supported one instead:
+
+```sh
+PYTHONPATH=<install> python3.13 -P -m server setup
+```
+
+To stop it happening, setup checks whether Homebrew keeps the venv's Python,
+and offers to mark it installed on request, which `brew autoremove` leaves
+alone. You can do the same by hand, naming the formula setup reports on its
+"Venv Python" line. That is the Python the venv runs on now, which after a
+rebuild is not the one the message above named:
+
+```sh
+brew tab --installed-on-request python@3.14
+```
+
 ## Uninstall
 
 ```bash
