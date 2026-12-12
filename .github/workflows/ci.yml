@@ -8,6 +8,11 @@ on:
     # without this a PR there had no CI at all, and merge-pr.sh rightly
     # refused to read that as passing.
     branches: [main, "stabilize/**"]
+  # Every version on any branch, by hand: `gh workflow run CI --ref <branch>`.
+  # A PR into main tests one version, which is not enough for a change about a
+  # version -- adding one to the list, say -- so this runs the full matrix on
+  # the PR's commit before it merges.
+  workflow_dispatch:
 
 # Every job only reads the repository; a pull request's code must not get a
 # token that can write to it (CodeRabbit, #548).
@@ -26,8 +31,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Which Python versions the test job runs. A push to main, or a PR into a
-  # stabilize/ branch (a patch release), runs every supported version. A PR
+  # Which Python versions the test job runs. A push to main, a PR into a
+  # stabilize/ branch (a patch release), or a run started by hand runs every
+  # supported version. A PR
   # into main runs one, chosen from its head commit: a re-run of the same
   # commit tests the same version, and successive pushes move through them, so
   # a PR costs one macOS test job instead of one per version. A failure on a
@@ -48,7 +54,9 @@ jobs:
           # upper bound, so it was already claimed and merely untested.
           # Verified before adding: the full suite passes on 3.14.5, collecting
           # the same 2273 tests as 3.12 rather than quietly skipping any.
-          PYTHON_VERSIONS: '["3.11", "3.12", "3.13", "3.14"]'
+          # 3.15 added once Homebrew shipped it (3.15.2), because a Mac whose
+          # only Python is 3.15 was told it needed an older one.
+          PYTHON_VERSIONS: '["3.11", "3.12", "3.13", "3.14", "3.15"]'
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
