@@ -17,6 +17,7 @@ import ast
 import importlib
 import inspect
 import pkgutil
+from types import ModuleType
 
 import pydantic
 import pytest
@@ -24,14 +25,14 @@ import pytest
 import server.models as models
 
 
-def _submodules():
+def _submodules() -> list[ModuleType]:
     return [
         importlib.import_module(f"server.models.{m.name}")
         for m in pkgutil.iter_modules(models.__path__)
     ]
 
 
-def _defined_in(module):
+def _defined_in(module: ModuleType) -> set[str]:
     """Names a submodule defines at its top level (classes, functions and
     assignments), as opposed to names it imports."""
     tree = ast.parse(inspect.getsource(module))
@@ -46,7 +47,7 @@ def _defined_in(module):
     return names
 
 
-def test_every_name_a_submodule_defines_is_exported():
+def test_every_name_a_submodule_defines_is_exported() -> None:
     exported = set(models.__all__)
     missing = sorted(
         f"{module.__name__}.{name}"
@@ -57,13 +58,13 @@ def test_every_name_a_submodule_defines_is_exported():
     assert not missing, f"defined but not re-exported from server.models: {missing}"
 
 
-def test_all_names_exist_once():
+def test_all_names_exist_once() -> None:
     assert len(models.__all__) == len(set(models.__all__))
     absent = [name for name in models.__all__ if not hasattr(models, name)]
     assert not absent
 
 
-def test_the_scan_sees_every_kind_of_name():
+def test_the_scan_sees_every_kind_of_name() -> None:
     """Guard the guard: it has to see classes, functions and constants, or a
     dropped constant would pass unnoticed."""
     seen = {name for module in _submodules() for name in _defined_in(module)}
@@ -79,7 +80,7 @@ def test_the_scan_sees_every_kind_of_name():
         and issubclass(getattr(models, name), pydantic.BaseModel)
     ],
 )
-def test_every_model_is_fully_defined(name):
+def test_every_model_is_fully_defined(name: str) -> None:
     """Builds the schema, which resolves every annotation now rather than on
     the first request that uses the model."""
     getattr(models, name).model_json_schema()
