@@ -91,12 +91,19 @@ quern: the Python this install's venv was built on is missing: /opt/homebrew/opt
 ```
 
 `quern setup` still runs in that state and rebuilds the venv on a Python that
-exists. To stop it happening, setup checks whether Homebrew keeps the venv's
-Python, and offers to mark it installed on request, which `brew autoremove`
-leaves alone. You can do the same by hand:
+exists. A `quern` command installed by 0.28.0 or earlier runs the venv's Python
+directly, so it fails with "No such file or directory" instead, and `quern
+setup` with it. Run setup by its path once, `<install>/quern setup` (where
+`<install>` is the folder Quern is installed in), and it replaces that command
+with the one that copes.
+
+To stop it happening, setup checks whether Homebrew keeps the venv's Python,
+and offers to mark it installed on request, which `brew autoremove` leaves
+alone. You can do the same by hand, naming the formula from the message above
+(here `python@3.13`):
 
 ```sh
-brew tab --installed-on-request python@3.14
+brew tab --installed-on-request python@3.13
 ```
 
 ## Uninstall

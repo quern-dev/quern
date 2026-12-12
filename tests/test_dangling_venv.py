@@ -26,10 +26,15 @@ from server.lifecycle.setup import CheckStatus
 BASH = "/bin/bash"
 
 
-def _stub(path: Path, body: str, version: tuple[int, int] = (3, 13)) -> Path:
-    """A fake interpreter: answers the wrapper's version probe, else runs `body`."""
-    old = "0" if version >= setup.PYTHON_MIN else "1"
-    path.write_text(f'#!/bin/sh\nif [ "$1" = "-c" ]; then exit {old}; fi\n{body}\n')
+def _stub(path: Path, body: str, version: tuple[int, int] = (3, 13),
+          base: str = "$0") -> Path:
+    """A fake interpreter: answers the wrapper's probe, else runs `body`.
+
+    The probe fails for a version too old, and otherwise prints the base
+    interpreter, which is the stub itself unless `base` says it is in a venv.
+    """
+    probe = "exit 1" if version < setup.PYTHON_MIN else f'echo "{base}"; exit 0'
+    path.write_text(f'#!/bin/sh\nif [ "$1" = "-c" ]; then {probe}; fi\n{body}\n')
     path.chmod(0o755)
     return path
 
@@ -49,6 +54,19 @@ def install(tmp_path):
 def _write_wrapper(root: Path, wrapper: Path) -> None:
     wrapper.write_text(setup._wrapper_script(root, root / ".venv" / "bin" / "python"))
     wrapper.chmod(0o755)
+
+
+def _run_isolated(wrapper: Path, bindir: Path, *args: str) -> subprocess.CompletedProcess:
+    """Run with only `bindir` on PATH, plus the three tools the wrapper needs.
+
+    For tests where a host Python in /usr/bin would change which one is picked.
+    """
+    for tool in ("dirname", "readlink", "env"):
+        src = next(Path(d, tool) for d in ("/usr/bin", "/bin") if Path(d, tool).exists())
+        (bindir / tool).symlink_to(src)
+    return subprocess.run([BASH, str(wrapper), *args],
+                          env={"PATH": str(bindir), "HOME": str(bindir.parent)},
+                          capture_output=True, text=True, timeout=30)
 
 
 def _run(wrapper: Path, bindir: Path, *args: str) -> subprocess.CompletedProcess:
@@ -97,10 +115,44 @@ class TestTheWrapper:
         _stub(bindir / f"python{oldest}", f'echo "python{oldest}"')
         _write_wrapper(root, wrapper)
 
-        out = _run(wrapper, bindir, "doctor")
+        out = _run_isolated(wrapper, bindir, "doctor")
 
         # A bare python3 can be macOS's 3.9, which has no -P.
         assert out.stdout.strip() == f"python{oldest}"
+
+    def test_a_python_from_another_venv_runs_as_its_base_interpreter(self, install, tmp_path):
+        # An active venv's python3.X would make the bootstrap believe it is in
+        # quern's venv, and setup would skip the rebuild.
+        root, venv_bin, bindir, wrapper = install
+        (venv_bin / "python").symlink_to(tmp_path / "nowhere" / "python3")
+        oldest = setup._supported_versions()[-1]
+        base = _stub(tmp_path / "base-python", 'echo "base $*"')
+        _stub(bindir / f"python{oldest}", 'echo "venv python ran"', base=str(base))
+        _write_wrapper(root, wrapper)
+
+        out = _run_isolated(wrapper, bindir, "setup")
+
+        assert "venv python ran" not in out.stdout
+        assert out.stdout.strip() == "base -P -m server setup"
+
+    def test_the_probe_rejects_an_old_python_and_names_the_base_of_a_new_one(self, install):
+        # The stubs answer the probe without running it; this runs its Python.
+        root, _, _, wrapper = install
+        _write_wrapper(root, wrapper)
+        lines = [ln for ln in wrapper.read_text().splitlines() if ln.startswith("probe=")]
+        probe = subprocess.run([BASH, "-c", "\n".join(lines) + '\nprintf %s "$probe"'],
+                               capture_output=True, text=True, timeout=30).stdout
+        assert probe
+
+        new = subprocess.run([sys.executable, "-c", probe],
+                             capture_output=True, text=True, timeout=30)
+        assert new.returncode == 0
+        assert new.stdout.strip() == (sys._base_executable or sys.executable)
+
+        old = subprocess.run([sys.executable, "-c", "import sys; sys.version_info = (3, 9, 0)\n"
+                              + probe], capture_output=True, text=True, timeout=30)
+        assert old.returncode == 1
+        assert old.stdout == ""
 
     def test_with_no_python_at_all_it_says_how_to_recover(self, install, tmp_path):
         root, venv_bin, bindir, wrapper = install
@@ -206,8 +258,9 @@ class TestTheBootstrapSaysWhatIsWrong:
             bootstrap.main()
 
 
-def _brew_info(on_request) -> str:
-    return json.dumps({"formulae": [{"installed": [{"installed_on_request": on_request}]}]})
+def _brew_info(on_request, formula: str = "python@3.14") -> str:
+    return json.dumps({"formulae": [
+        {"name": formula, "installed": [{"installed_on_request": on_request}]}]})
 
 
 class TestTheHomebrewCheck:
@@ -272,6 +325,37 @@ class TestTheHomebrewCheck:
         assert result.status is CheckStatus.WARNING
         assert "could not ask" in result.message
 
+    def test_the_named_formula_is_read_not_the_first_listed(self, monkeypatch):
+        # `brew info --installed <f>` ignores <f> and lists everything; `git`,
+        # kept on request, sorted first and passed for the Python.
+        calls = []
+
+        def fake_run(cmd, timeout=None, **_):
+            calls.append(cmd)
+            return 0, json.dumps({"formulae": [
+                {"name": "git", "installed": [{"installed_on_request": True}]},
+                {"name": "python@3.14", "installed": [{"installed_on_request": False}]},
+            ]}), ""
+
+        monkeypatch.setattr(setup, "_run", fake_run)
+        assert setup._installed_on_request("python@3.14") is False
+        assert "--installed" not in calls[0]
+        assert setup._installed_on_request("python@3.13") is None
+
+    def test_querns_own_venv_is_checked_not_the_running_one(self, brew, tmp_path):
+        # Setup can run from some other venv; its base says nothing of quern's.
+        target = tmp_path / "opt" / "python@3.12" / "bin" / "python3.12"
+        target.parent.mkdir(parents=True)
+        target.write_text("")
+        venv_python = tmp_path / ".venv" / "bin" / "python"
+        venv_python.parent.mkdir(parents=True)
+        venv_python.symlink_to(target)
+        brew["on_request"] = True
+
+        setup.check_venv_python_kept(venv_python)
+
+        assert brew["calls"][0][-1] == "python@3.12"
+
     def test_a_venv_not_on_homebrew_python_says_nothing(self, monkeypatch):
         monkeypatch.setattr(setup.sys, "base_prefix", "/usr/local/python3.12", raising=False)
         monkeypatch.setattr(setup, "_run", lambda *a, **k: pytest.fail("asked brew"))
@@ -301,7 +385,8 @@ def test_setup_runs_the_homebrew_check_once_it_is_inside_the_venv(monkeypatch, t
     class Reached(Exception):
         pass
 
-    def reached():
+    def reached(venv_python=None):
+        assert venv_python == tmp_path / ".venv" / "bin" / "python"
         raise Reached
 
     monkeypatch.setattr(setup, "check_venv_python_kept", reached)

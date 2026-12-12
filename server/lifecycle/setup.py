@@ -708,11 +708,16 @@ echo "quern: the Python this install's venv was built on is missing: $target" >&
 echo "       (a package manager upgrade probably removed it)." >&2
 echo "       Run 'quern setup' to rebuild the venv." >&2
 # Version-checked, not just found: macOS's /usr/bin/python3 can be 3.9, which
-# has no -P and is too old for the bootstrap.
+# has no -P and is too old for the bootstrap. And run as its base interpreter:
+# a `python3.X` found in some other active venv would make the bootstrap think
+# it is already in quern's venv and skip the rebuild.
+probe="import sys; ok = sys.version_info >= {PYTHON_MIN}"
+probe="$probe; ok and print(sys._base_executable or sys.executable); sys.exit(not ok)"
 for candidate in {candidates}; do
-    if command -v "$candidate" >/dev/null 2>&1 \\
-        && "$candidate" -c "import sys; sys.exit(sys.version_info < {PYTHON_MIN})" 2>/dev/null; then
-        exec env PYTHONPATH="{root}${{PYTHONPATH:+:$PYTHONPATH}}" "$candidate" -P -m server "$@"
+    command -v "$candidate" >/dev/null 2>&1 || continue
+    base="$("$candidate" -c "$probe" 2>/dev/null)" || continue
+    if [ -n "$base" ] && [ -x "$base" ]; then
+        exec env PYTHONPATH="{root}${{PYTHONPATH:+:$PYTHONPATH}}" "$base" -P -m server "$@"
     fi
 done
 echo "quern: no Python {PYTHON_MIN[0]}.{PYTHON_MIN[1]} or newer found to fall back on." >&2
@@ -1766,18 +1771,21 @@ def _brew_formula_of(base_prefix: str) -> str | None:
 
 def _installed_on_request(formula: str) -> bool | None:
     """Whether Homebrew keeps `formula` through `brew autoremove`. None: could not tell."""
-    rc, out, _ = _run(["brew", "info", "--json=v2", "--installed", formula], timeout=60)
+    # Not `--installed`: with it, brew ignores the name and lists every
+    # installed formula, so `formulae[0]` was whichever sorts first.
+    rc, out, _ = _run(["brew", "info", "--json=v2", formula], timeout=60)
     if rc != 0:
         return None
     try:
-        installed = json.loads(out)["formulae"][0]["installed"]
+        entry = next(f for f in json.loads(out)["formulae"] if f.get("name") == formula)
+        installed = entry["installed"]
         value = installed[0]["installed_on_request"]
-    except (ValueError, KeyError, IndexError, TypeError):
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, StopIteration):
         return None
     return value if isinstance(value, bool) else None
 
 
-def check_venv_python_kept() -> CheckResult | None:
+def check_venv_python_kept(venv_python: Path | None = None) -> CheckResult | None:
     """Warn when the venv's Python is one `brew autoremove` may delete (#555).
 
     A venv's `python` is a link to the interpreter it was built from, so
@@ -1787,10 +1795,17 @@ def check_venv_python_kept() -> CheckResult | None:
     and the same happens at every minor bump after. Marking it installed on
     request is what `brew autoremove` respects.
 
+    `venv_python` is quern's own `.venv/bin/python`: setup can run from some
+    other venv, whose `sys.base_prefix` says nothing about quern's. Without
+    one, the running interpreter's base is used.
+
     None when the venv is not built on a Homebrew Python, which is most
     non-Homebrew setups and not worth a line.
     """
-    formula = _brew_formula_of(sys.base_prefix)
+    if venv_python is not None and venv_python.exists():
+        formula = _brew_formula_of(str(venv_python))
+    else:
+        formula = _brew_formula_of(sys.base_prefix)
     if formula is None or not _which("brew"):
         return None
     name = "Venv Python"
@@ -4125,7 +4140,8 @@ def run_setup(assume_yes: bool = False, after_update: bool | None = None) -> int
         status=CheckStatus.OK,
         message=sys.prefix,
     ))
-    kept = check_venv_python_kept()
+    kept = check_venv_python_kept(
+        project_root / ".venv" / "bin" / "python" if project_root else None)
     if kept is not None:
         report.add(kept)
 
