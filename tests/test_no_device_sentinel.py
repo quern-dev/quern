@@ -124,12 +124,14 @@ def test_the_scan_reaches_the_field_that_caused_the_bug():
     through that, because eleven other sites still matched.
     """
     found = {
-        (path.name, lineno): value for path, lineno, value in _device_id_defaults()
+        (path.relative_to(_SERVER).as_posix(), lineno): value
+        for path, lineno, value in _device_id_defaults()
     }
-    models = {k: v for k, v in found.items() if k[0] == "models.py"}
+    # LogEntry lives in server/models/logs.py since models.py became a package.
+    models = {k: v for k, v in found.items() if k[0] == "models/logs.py"}
 
     assert any(v == "" for v in models.values()), (
-        "the scan found no models.py device_id default -- it is not reading "
+        "the scan found no models/logs.py device_id default -- it is not reading "
         "`Field(default=...)`, which is how LogEntry spells it"
     )
     assert len(found) >= 8, f"only found {len(found)} device_id defaults; scan is broken"

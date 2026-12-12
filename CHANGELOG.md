@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Internal
+
+- **`server/models.py` is now the `server/models/` package**, with one module per area (logs, crashes, builds, flows, recordings, trace, proxy, proxy rules, devices, profiles, errors, UI, landmarks, certificates, app state, and shared building blocks). Every name is still importable from `server.models`. Nothing an API caller sees changes: every model's JSON schema and the OpenAPI document are identical to before. New tests fail if a model defined in a submodule is not exported, or if one names a class its module does not import.
+
 ## [0.28.0] - 2026-12-08
 
 ### Added

@@ -122,7 +122,7 @@ def test_an_unknown_source_is_rejected_not_ignored(
 # -- filtering actually filters ----------------------------------------------
 
 
-#: `LogLevel` in `server/models.py`, least to most severe. `level=` is a
+#: `LogLevel` in `server/models/logs.py`, least to most severe. `level=` is a
 #: *minimum*, not an exact match: the ring buffer filters on
 #: `LogLevel.at_least(params.level)`, so `level=error` correctly includes
 #: `fault`. Duplicated here rather than imported because this suite tests the
