@@ -319,7 +319,7 @@ async def test_every_cli_site_is_asked_whether_its_path_survives_a_shell(monkeyp
     monkeypatch.setattr(tv.shutil, "which", lambda _n, path=None: volatile)
     monkeypatch.setattr(tv, "which", lambda _n: volatile)
     monkeypatch.setattr(tv, "brew_provenance", _no_provenance)
-    monkeypatch.setattr(tv, "binary_version", _no_version)
+    monkeypatch.setattr(tv, "probe_version", _no_probe)
 
     for site in await tv.collect_sites():
         if site.role != "cli" or not site.path:
@@ -333,8 +333,8 @@ async def _no_provenance(_formula):
     return None, []
 
 
-async def _no_version(*_a, **_kw):
-    return None
+async def _no_probe(*_a, **_kw):
+    return None, None
 
 
 class TestAWarningOnStderrCannotOutrankTheVersion:
