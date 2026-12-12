@@ -333,7 +333,7 @@ async def _no_provenance(_formula):
     return None, []
 
 
-async def _no_probe(*_a, **_kw):
+async def _no_probe(*_a: object, **_kw: object) -> tuple[None, None]:
     return None, None
 
 
