@@ -34,7 +34,7 @@ dependencies = [
     # nothing but 500s. Measured in clean venvs on 2026-12-04: FastAPI 0.165.0
     # and 0.165.1 each work with 1.45.2 and fail with 1.46.0. Lift the cap once
     # a FastAPI or OpenTelemetry release works together, and CI says so.
-    "opentelemetry-api<1.46",
+    "opentelemetry-api<1.47",
     "uvicorn[standard]>=0.34.0",        # inherited
     # Also pulled in by uvicorn[standard], and named because quern now uses it
     # directly: the held-session socket (#254) on the server, and
