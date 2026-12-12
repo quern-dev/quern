@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Internal
 
 - **`server/models.py` is now the `server/models/` package**, with one module per area (logs, crashes, builds, flows, recordings, trace, proxy, proxy rules, devices, profiles, errors, UI, landmarks, certificates, app state, and shared building blocks). Every name is still importable from `server.models`. Nothing an API caller sees changes: every model's JSON schema and the OpenAPI document are identical to before. New tests fail if a model defined in a submodule is not exported, or if one names a class its module does not import.
+- **`controller_ui.py`'s module-level helpers moved to `server/device/ui/`**: hit-testing, Safari's viewport, scroll geometry, per-lookup notes, web page choice and keyboard correction, about 1,200 lines in six modules. `DeviceControllerUI` itself stays put for now. A new test, `tests/test_patch_targets.py`, fails on a test patch that no server code can read, which is how a moved function's old patches would otherwise go quiet. It found one such patch on main, now fixed.
 
 ## [0.28.0] - 2026-12-08
 
