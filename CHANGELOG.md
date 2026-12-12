@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Python 3.15 is supported.** CI tests it, and setup takes a 3.15 interpreter as it is instead of offering to install an older Python next to it. Homebrew's current Python is 3.15.2. The version setup installs when it finds none stays 3.13.
 
+### Changed
+- **opentelemetry-api may be 1.46.1 or later, but never 1.46.0.** The cap below 1.46 is lifted to below 1.47 (#862): 1.46.1 fixed the crash, and FastAPI 0.165.2 and later work with 1.46.0 too. 1.46.0 is excluded by name, since with FastAPI 0.165.0 or 0.165.1 it still makes every request fail.
+
 ## [0.28.0] - 2026-12-08
 
 ### Added
