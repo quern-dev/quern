@@ -25,7 +25,10 @@ jobs:
         # upper bound, so it was already claimed and merely untested.
         # Verified before adding: the full suite passes on 3.14.5, collecting
         # the same 2273 tests as 3.12 rather than quietly skipping any.
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        # 3.15 added once Homebrew shipped it (3.15.2), because a Mac whose only
+        # Python is 3.15 was told it needed an older one (#555 is how a
+        # dependency-only older Python later disappears under a venv).
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
       - uses: actions/checkout@v7

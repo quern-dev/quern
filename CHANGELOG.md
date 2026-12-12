@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Python 3.15 is supported.** CI tests it, and setup takes a 3.15 interpreter as it is instead of offering to install an older Python next to it. Homebrew's current Python is 3.15.2. The version setup installs when it finds none stays 3.13.
+
 ## [0.28.0] - 2026-12-08
 
 ### Added
