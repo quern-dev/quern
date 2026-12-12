@@ -713,6 +713,18 @@ The corollary for anything that is *not* source: a worktree isolates the tree
 and nothing else, so `~/.quern`, `~/.local/bin/quern` and the MCP
 registrations are still shared. See the worktree notes above.
 
+### A pull request tests one Python version, main tests them all
+
+The macOS runners are the scarce part of CI: the free plan runs about five at
+once, shared by every run, and a full matrix is one job per supported Python.
+So a PR into `main` tests on one version, picked from its head commit: the same
+commit always draws the same version, and successive pushes move through the
+list. A push to `main`, and a PR into a `stabilize/` branch, runs every
+version. A failure on a version a PR did not draw shows up on `main`'s run
+after the merge. The job log's first step says which version it drew
+(`versions` in `.github/workflows/ci.yml`, where the list lives). A new push to
+a PR also cancels that PR's run still in progress.
+
 ### The Linux job is a backstop, not a readiness signal
 
 CI runs the suite on `ubuntu-latest` as well as macOS. Two things to know, and

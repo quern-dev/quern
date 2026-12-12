@@ -14,18 +14,60 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels that PR's run still in progress: its
+# verdict is about a commit nobody will merge, and it holds macOS runners the
+# free plan has few of (about five at once, shared by every run). Pushes to
+# main are never cancelled, so every merged commit gets its own full run. That
+# takes a group per run, not per branch: a group holds one running and one
+# pending run, and a newer pending run replaces the older one even with
+# cancel-in-progress off, so two merges during a main run would drop the first.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Which Python versions the test job runs. A push to main, or a PR into a
+  # stabilize/ branch (a patch release), runs every supported version. A PR
+  # into main runs one, chosen from its head commit: a re-run of the same
+  # commit tests the same version, and successive pushes move through them, so
+  # a PR costs one macOS test job instead of one per version. A failure on a
+  # version the PR did not draw shows up on main's run after the merge.
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          # Every supported version. setup's PYTHON_MIN and PYTHON_MAX are
+          # tied to this list by tests/test_setup_python_range.py.
+          #
+          # 3.14 added after #154 arrived from a machine running it. The bug
+          # there was ours, not 3.14's, but the report is the first evidence
+          # anyone runs quern on it -- and `requires-python = ">=3.11"` has no
+          # upper bound, so it was already claimed and merely untested.
+          # Verified before adding: the full suite passes on 3.14.5, collecting
+          # the same 2273 tests as 3.12 rather than quietly skipping any.
+          PYTHON_VERSIONS: '["3.11", "3.12", "3.13", "3.14"]'
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          versions = json.loads(os.environ["PYTHON_VERSIONS"])
+          if os.environ["EVENT"] == "pull_request" and os.environ["BASE"] == "main":
+              versions = [versions[int(os.environ["SHA"][:8], 16) % len(versions)]]
+          print("Testing on:", ", ".join(versions))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("matrix=" + json.dumps({"python-version": versions}) + "\n")
+          PY
+
   test:
+    needs: versions
     runs-on: macos-latest
     strategy:
-      matrix:
-        # 3.14 added after #154 arrived from a machine running it. The bug
-        # there was ours, not 3.14's, but the report is the first evidence
-        # anyone runs quern on it -- and `requires-python = ">=3.11"` has no
-        # upper bound, so it was already claimed and merely untested.
-        # Verified before adding: the full suite passes on 3.14.5, collecting
-        # the same 2273 tests as 3.12 rather than quietly skipping any.
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+      matrix: ${{ fromJSON(needs.versions.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v7

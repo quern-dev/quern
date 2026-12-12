@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Setup warns when Homebrew may remove the venv's Python** (#555). A venv built on a Homebrew Python installed only as a dependency stops working when that Python is autoremoved. Setup says so and offers to mark it installed on request (`brew tab --installed-on-request`), which `brew autoremove` respects.
 
+### Changed
+- **opentelemetry-api may be 1.46.1 or later, but never 1.46.0.** The cap below 1.46 is lifted to below 1.47 (#862): 1.46.1 fixed the crash, and FastAPI 0.165.2 and later work with 1.46.0 too. 1.46.0 is excluded by name, since with FastAPI 0.165.0 or 0.165.1 it still makes every request fail.
+
 ## [0.28.0] - 2026-12-08
 
 ### Added
