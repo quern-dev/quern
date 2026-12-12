@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -175,6 +176,21 @@ class TestTheWrapper:
         out = _run_isolated(wrapper, bindir, "status")
         assert out.stdout.strip() == str(root)
         assert not list(tmp_path.rglob("pwned"))
+
+    @pytest.mark.parametrize("name", ["quern", "my quern", "it's quern"])
+    def test_the_recovery_command_can_be_pasted(self, tmp_path, name):
+        root = tmp_path / name
+        (root / ".venv" / "bin").mkdir(parents=True)
+        (root / ".venv" / "bin" / "python").symlink_to(tmp_path / "nowhere")
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        wrapper = tmp_path / "quern-wrapper"
+        _write_wrapper(root, wrapper)
+
+        out = _run_isolated(wrapper, bindir, "status")
+
+        line = out.stderr.splitlines()[-1].strip()
+        assert shlex.split(line) == [f"{root}/quern", "setup"]
 
     def test_with_no_python_at_all_it_says_how_to_recover(self, install, tmp_path):
         root, venv_bin, bindir, wrapper = install
