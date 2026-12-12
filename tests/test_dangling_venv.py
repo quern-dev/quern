@@ -154,6 +154,28 @@ class TestTheWrapper:
         assert old.returncode == 1
         assert old.stdout == ""
 
+    def test_shell_characters_in_the_install_path_are_text(self, tmp_path):
+        root = tmp_path / 'q$HOME`touch pwned`"x'
+        venv_bin = root / ".venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        wrapper = tmp_path / "quern-wrapper"
+        _stub(venv_bin / "python", 'echo "venv $*"')
+        _write_wrapper(root, wrapper)
+
+        out = _run(wrapper, bindir, "status")
+        assert out.stdout.strip() == "venv -m server status"
+
+        # And the fallback hands the bootstrap the path as written.
+        (venv_bin / "python").unlink()
+        (venv_bin / "python").symlink_to(tmp_path / "nowhere" / "python3")
+        oldest = setup._supported_versions()[-1]
+        _stub(bindir / f"python{oldest}", 'echo "$PYTHONPATH"')
+        out = _run_isolated(wrapper, bindir, "status")
+        assert out.stdout.strip() == str(root)
+        assert not list(tmp_path.rglob("pwned"))
+
     def test_with_no_python_at_all_it_says_how_to_recover(self, install, tmp_path):
         root, venv_bin, bindir, wrapper = install
         (venv_bin / "python").symlink_to(tmp_path / "nowhere" / "python3")
@@ -341,6 +363,30 @@ class TestTheHomebrewCheck:
         assert setup._installed_on_request("python@3.14") is False
         assert "--installed" not in calls[0]
         assert setup._installed_on_request("python@3.13") is None
+
+    def test_with_several_kegs_the_linked_one_is_read(self, monkeypatch):
+        # `brew tab` marks the linked keg; the list starts at the oldest.
+        kegs = [{"version": "3.14.6", "installed_on_request": False},
+                {"version": "3.14.7", "installed_on_request": True}]
+        info = {"name": "python@3.14", "installed": kegs, "linked_keg": "3.14.7"}
+        monkeypatch.setattr(setup, "_run",
+                            lambda *a, **k: (0, json.dumps({"formulae": [info]}), ""))
+        assert setup._installed_on_request("python@3.14") is True
+        info["linked_keg"] = None
+        assert setup._installed_on_request("python@3.14") is None
+
+    def test_a_missing_quern_venv_is_not_replaced_by_the_running_python(
+            self, brew, tmp_path):
+        assert setup.check_venv_python_kept(tmp_path / ".venv" / "bin" / "python") is None
+        assert brew["calls"] == []
+
+    def test_yes_does_not_answer_the_mark(self, brew, monkeypatch):
+        # It outlasts setup and changes what autoremove keeps: -y is not consent.
+        monkeypatch.setattr(setup, "_ASSUME_YES", True)
+        monkeypatch.setattr(setup, "_UNASKED", [])
+        result = setup.check_venv_python_kept()
+        assert result.status is CheckStatus.WARNING
+        assert not any(c[:2] == ["brew", "tab"] for c in brew["calls"])
 
     def test_querns_own_venv_is_checked_not_the_running_one(self, brew, tmp_path):
         # Setup can run from some other venv; its base says nothing of quern's.

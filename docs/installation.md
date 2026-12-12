@@ -95,15 +95,21 @@ exists. A `quern` command installed by 0.28.0 or earlier runs the venv's Python
 directly, so it fails with "No such file or directory" instead, and `quern
 setup` with it. Run setup by its path once, `<install>/quern setup` (where
 `<install>` is the folder Quern is installed in), and it replaces that command
-with the one that copes.
+with the one that copes. That runs `python3`, so if yours is older than 3.11
+(macOS's own is 3.9), name a supported one instead:
+
+```sh
+PYTHONPATH=<install> python3.13 -P -m server setup
+```
 
 To stop it happening, setup checks whether Homebrew keeps the venv's Python,
 and offers to mark it installed on request, which `brew autoremove` leaves
-alone. You can do the same by hand, naming the formula from the message above
-(here `python@3.13`):
+alone. You can do the same by hand, naming the formula setup reports on its
+"Venv Python" line. That is the Python the venv runs on now, which after a
+rebuild is not the one the message above named:
 
 ```sh
-brew tab --installed-on-request python@3.13
+brew tab --installed-on-request python@3.14
 ```
 
 ## Uninstall
