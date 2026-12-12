@@ -34,8 +34,9 @@ dependencies = [
     # answers nothing but 500s. Both sides fixed it: measured in clean venvs on
     # 2026-12-12, FastAPI 0.165.1 works with 1.46.1, and FastAPI 0.165.2,
     # 0.166.0, 0.167.0 and 0.168.0 work with 1.46.0. Only 1.46.0 with those two
-    # FastAPI releases breaks, so 1.46.0 is excluded outright. The ceiling stays so that a new minor reaches
-    # installs only after Dependabot raises it and CI passes.
+    # FastAPI releases breaks, so 1.46.0 is excluded outright. The ceiling
+    # stays so that a new minor reaches installs only after Dependabot raises
+    # it and CI passes.
     "opentelemetry-api!=1.46.0,<1.47",
     "uvicorn[standard]>=0.34.0",        # inherited
     # Also pulled in by uvicorn[standard], and named because quern now uses it
