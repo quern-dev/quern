@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **opentelemetry-api may be 1.46.1 or later, but never 1.46.0.** The cap below 1.46 is lifted to below 1.47 (#862): 1.46.1 fixed the crash, and FastAPI 0.165.2 and later work with 1.46.0 too. 1.46.0 is excluded by name, since with FastAPI 0.165.0 or 0.165.1 it still makes every request fail.
 
+### Internal
+
+- **`server/models.py` is now the `server/models/` package**, with one module per area (logs, crashes, builds, flows, recordings, trace, proxy, proxy rules, devices, profiles, errors, UI, landmarks, certificates, app state, and shared building blocks). Every name is still importable from `server.models`. Nothing an API caller sees changes: every model's JSON schema and the OpenAPI document are identical to before. New tests fail if a model defined in a submodule is not exported, or if one names a class its module does not import.
+
 ## [0.28.0] - 2026-12-08
 
 ### Added
