@@ -283,3 +283,28 @@ def test_the_bootstrap_entry_point_is_still_main():
     assert callable(bootstrap.main) and bootstrap.main is not bootstrap._main
     assert "server.__main__:main" in Path(sys.modules["server"].__file__).parent.parent.joinpath(
         "pyproject.toml").read_text()
+
+
+def test_setup_runs_the_homebrew_check_once_it_is_inside_the_venv(monkeypatch, tmp_path):
+    """The check is worth nothing unless run_setup calls it."""
+    from tests.test_setup import _stub_the_checks_before_the_venv
+
+    _stub_the_checks_before_the_venv(monkeypatch)
+    (tmp_path / "pyproject.toml").write_text("")
+    venv = tmp_path / ".venv"
+    venv.mkdir()
+    monkeypatch.setattr(setup, "_find_project_root", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(setup.sys, "prefix", str(venv), raising=False)
+    monkeypatch.setattr(setup.sys, "base_prefix", "/opt/homebrew/opt/python@3.14", raising=False)
+    monkeypatch.setattr(setup, "_venv_is_usable", lambda *a, **k: True)
+
+    class Reached(Exception):
+        pass
+
+    def reached():
+        raise Reached
+
+    monkeypatch.setattr(setup, "check_venv_python_kept", reached)
+
+    with pytest.raises(Reached):
+        setup.run_setup()
