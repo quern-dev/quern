@@ -2009,7 +2009,7 @@ def check_platform() -> CheckResult:
 
 
 PYTHON_MIN = (3, 11)
-PYTHON_MAX = (3, 14)
+PYTHON_MAX = (3, 15)
 #: The version setup installs when there is no supported one. Not simply
 #: PYTHON_MAX: what is put on someone's machine should be the release with the
 #: broadest wheel coverage among those CI tests, not the newest one CI has just
@@ -2019,7 +2019,7 @@ RECOMMENDED_PYTHON = (3, 13)
 
 
 def _supported_versions() -> list[str]:
-    """Every supported minor version, newest first: ["3.14", ..., "3.11"]."""
+    """Every supported minor version, newest first: ["3.15", ..., "3.11"]."""
     return [f"{PYTHON_MIN[0]}.{minor}"
             for minor in range(PYTHON_MAX[1], PYTHON_MIN[1] - 1, -1)]
 

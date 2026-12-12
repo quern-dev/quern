@@ -14,7 +14,7 @@ curl -fsSL https://quern.dev/install.sh | bash
 
 That's it. The installer downloads the latest release to `~/.local/share/quern`, then runs `quern setup`, which does everything else:
 
-1. **Installs Python** (via Homebrew) if you don't already have a supported one (3.11–3.14), then creates a virtual environment and installs server dependencies
+1. **Installs Python** (via Homebrew) if you don't already have a supported one (3.11–3.15), then creates a virtual environment and installs server dependencies
 2. **Checks for system tools** and offers to install what's missing:
    - **Xcode Command Line Tools** — for `simctl` (simulator control) and `devicectl` (iOS 17+ devices). An Apple Silicon Mac that only drives iPhones on iOS 27 or later can do without them. A release install ships the screen-mirror app already built; a git clone needs the tools to build it
    - **idb + idb-companion** — only with Xcode before 26, on Apple Silicon or Intel. With Xcode 26 or later, simulator UI automation (accessibility tree, tapping, typing) runs on sim-bridge, which is built into Quern, and setup doesn't install idb or mention it. If sim-bridge can't load on a Mac, Quern says so and uses idb where it's installed; `quern setup` can install it

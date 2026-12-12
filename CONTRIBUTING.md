@@ -721,7 +721,9 @@ So a PR into `main` tests on one version, picked from its head commit: the same
 commit always draws the same version, and successive pushes move through the
 list. A push to `main`, and a PR into a `stabilize/` branch, runs every
 version. A failure on a version a PR did not draw shows up on `main`'s run
-after the merge. The job log's first step says which version it drew
+after the merge. When a PR is about a version (adding one to the list, say),
+run every version on it before merging: `gh workflow run CI --ref <branch>`
+reports on the same commit, so `merge-pr.sh` sees it. The job log's first step says which version it drew
 (`versions` in `.github/workflows/ci.yml`, where the list lives). A new push to
 a PR also cancels that PR's run still in progress.
 
