@@ -17,9 +17,12 @@ permissions:
 # A new push to a pull request cancels that PR's run still in progress: its
 # verdict is about a commit nobody will merge, and it holds macOS runners the
 # free plan has few of (about five at once, shared by every run). Pushes to
-# main are never cancelled, so every merged commit gets its own full run.
+# main are never cancelled, so every merged commit gets its own full run. That
+# takes a group per run, not per branch: a group holds one running and one
+# pending run, and a newer pending run replaces the older one even with
+# cancel-in-progress off, so two merges during a main run would drop the first.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
