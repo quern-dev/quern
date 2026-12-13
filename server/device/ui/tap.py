@@ -360,9 +360,14 @@ class TapMixin:
                 # defect this object exists to prevent, reintroduced on the
                 # other platform.
                 sweep["attempted"] = True
-                found = await backend.scroll_into_view(
-                    resolved_fast, identifier=identifier, label=label, report=sweep,
-                )
+                try:
+                    found = await backend.scroll_into_view(
+                        resolved_fast, identifier=identifier, label=label, report=sweep,
+                    )
+                finally:
+                    # It swiped, found or not, and a miss falls through to a
+                    # tree read that must not come from the cache (#879).
+                    self._invalidate_ui_cache(resolved_fast)
                 if found is not None:
                     # Let the scroll settle before clicking -- a tap landing
                     # while the list is still coming to rest gets absorbed as a

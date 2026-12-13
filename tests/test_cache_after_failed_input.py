@@ -11,7 +11,7 @@ Each test fails its backend after the call and asserts the cache was dropped.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -118,3 +118,43 @@ async def test_scrolling_out_from_under_the_home_indicator_drops_the_cache_when_
             identifier="row_40", element_type=None, screen_height=852)
     backend.swipe.assert_awaited()
     ctrl._invalidate_ui_cache.assert_called_with(UDID)
+
+
+def _android_ctrl() -> DeviceController:
+    ctrl = _ctrl()
+    ctrl._device_type_cache[UDID] = DeviceType.ANDROID_EMULATOR
+    return ctrl
+
+
+async def test_tap_elements_android_sweep_drops_the_cache_when_it_raises():
+    ctrl = _android_ctrl()
+    backend = MagicMock()
+    backend.tap_by_selector = AsyncMock(return_value=None)  # off-screen
+    backend.scroll_into_view = AsyncMock(side_effect=Landed("scroll failed", tool="fake"))
+    ctrl._ui_backend = MagicMock(return_value=backend)
+    with pytest.raises(Landed):
+        await ctrl.tap_element(identifier="row_40")
+    ctrl._invalidate_ui_cache.assert_called_with(UDID)
+
+
+async def test_tap_elements_android_sweep_that_missed_reads_the_tree_afresh():
+    # It swiped and found nothing; the tree read it falls through to must not
+    # be the one from before the swipes.
+    ctrl = _android_ctrl()
+    order: list[str] = []
+    ctrl._invalidate_ui_cache = MagicMock(side_effect=lambda u: order.append("invalidate"))
+    backend = MagicMock()
+    backend.tap_by_selector = AsyncMock(return_value=None)
+    backend.scroll_into_view = AsyncMock(return_value=None)
+    ctrl._ui_backend = MagicMock(return_value=backend)
+
+    async def read(*_a, **_k):
+        order.append("read")
+        return ([], UDID)
+
+    ctrl.get_ui_elements = read
+    with patch("server.device.ui.lookup._capture_screenshot", AsyncMock(return_value=None)):
+        result = await ctrl.tap_element(identifier="row_40")
+    assert result["status"] == "not_found"
+    assert "read" in order
+    assert order.index("invalidate") < order.index("read")
