@@ -17,9 +17,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from server.device.controller import DeviceController
-from server.device.controller_ui import _keyboard_correction
 from server.device.ios import coredevice_ax
 from server.device.ios.coredevice_ax import front_app, parse_tree, set_value, set_value_request
+from server.device.ui.keyboard import _keyboard_correction
 from server.models import DeviceError, DeviceType, UIElement
 from tests.test_coredevice_ax import (  # noqa: F401  (phone_address is a fixture)
     SAFARI,

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from server.device.controller import DeviceController
-from server.device.controller_ui import _covering_element
+from server.device.ui.hit_testing import _covering_element
 from server.models import DeviceError, DeviceType, UIElement
 
 SIM = "AAAA-1111"

@@ -27,7 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from server.device.controller import DeviceController
-from server.device.controller_ui import (
+from server.device.ui.safari import (
     _page_viewport,
     _safari_bars,
     _safari_side,
@@ -550,7 +550,7 @@ async def test_scroll_to_element_stops_on_a_row_inside_the_page():
 # the first the chrome took.
 
 def _outside(side, y, viewport):
-    from server.device.controller_ui import _outside_viewport
+    from server.device.ui.safari import _outside_viewport
     return _outside_viewport(side, y, viewport)
 
 
