@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import contextvars
-import json
 import logging
 import math
 import re
@@ -14,7 +12,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from server.config import get_device_ui_reader
 from server.device import gestures
-from server.device.element_types import equivalence, related_type_names
+from server.device.element_types import related_type_names
 from server.device.ios import coredevice_ax
 from server.device.ios.coredevice_ax import (
     COREDEVICE_MIN_IOS,
@@ -33,6 +31,84 @@ from server.device.probing import (
     fill_incomplete_note,
     frame_key,
 )
+from server.device.ui.hit_testing import (
+    _AMBIGUOUS_CHECKED,
+    _LANDING_UNCHECKED,
+    _TREE_FRESH_S,
+    _VISIBLE_CHECKED,
+    _covering_element,
+    _fold_nested_matches,
+    _hit_at,
+    _note_collapsed,
+    _note_excluded,
+    _occlusion_of,
+    _same_element,
+    _sharing_the_point,
+    covering_name,
+)
+from server.device.ui.keyboard import (
+    _BACKEND_FAILURE_TOOLS,
+    _inserted_into,
+    _keyboard_correction,
+)
+from server.device.ui.lookup import (
+    _DEEP_TIMED_OUT,
+    _DEEPEN_TRIED,
+    _DEEPENED,
+    _FAST_PATH_NOTE,
+    _PENDING_RESTORE,
+    _READ_BY,
+    _READ_NOTE,
+    _VANISHED_NOTE,
+    DEEP_QUERY_TIMEOUT,
+    PUSHED_ABSENT_NOTE,
+    PUSHED_CHILDREN_NOTE,
+    PUSHED_MISS_DETAIL,
+    WEB_CUT_SHORT_MISS_NOTE,
+    WEB_CUT_SHORT_NOTE,
+    _bare_and_wda_failed,
+    _begin_lookup,
+    _deepen_allowed,
+    _depth_detail,
+    _joined,
+    _note_deepened,
+    _note_equivalence,
+    _note_merged_label,
+    _with_queried_identifier,
+    children_by_frame,
+)
+from server.device.ui.safari import (
+    _BAR_NAMES,
+    _SAFARI_BAR_REACH,
+    _SAFARI_BUNDLE,
+    _SAFARI_MIN_DRAG,
+    _SAFARI_SLOP_ABOVE,
+    _SAFARI_SLOP_BELOW,
+    _VIEWPORT_LOCK_WAIT_S,
+    _VIEWPORT_SCRIPT,
+    _VIEWPORT_TIMEOUT_S,
+    _outside_viewport,
+    _page_viewport,
+    _safari_bars,
+    _safari_cover,
+    _safari_side,
+)
+from server.device.ui.scroll_geometry import (
+    _FOOTER_DRAG_MARGIN,
+    _footer,
+    _footer_key,
+    _header_bottom,
+    _scroll_report,
+    _sweep_drag,
+)
+from server.device.ui.web_pages import (
+    _WEB_JS,
+    _choose_web_page,
+    _no_answer,
+    _page_fields,
+    _web_content_hint,
+    _WebPage,
+)
 from server.device.ui_elements import (
     _INTERACTIVE_TYPES,
     find_children_of,
@@ -40,7 +116,6 @@ from server.device.ui_elements import (
     generate_screen_summary,
     get_center,
     get_tap_point,
-    matched_by_title,
     parse_elements,
 )
 from server.device.web.web_probing import WebSweepResult
@@ -80,158 +155,10 @@ def _hold(duration: float | None) -> dict:
     return {"hold": float(duration)}
 
 
-def covering_name(result: dict) -> str:
-    """What an obstructed result says is in the way, for a sentence."""
-    covering = result.get("covered_by") or {}
-    what = f"{covering.get('type') or 'an element'} '{covering.get('label') or ''}'"
-    return what.replace(" ''", "")
-
-
 def _selector_deferred(tapped: dict | None) -> bool:
     """`tap_by_selector` pressed nothing and left the call to the dump path:
     the name matched several elements, or could not be counted (#512)."""
     return isinstance(tapped, dict) and "defer" in tapped
-
-
-def _scroll_report(sweep: dict, requested: bool | None) -> dict:
-    """What happened about scrolling, said positively either way.
-
-    Four cases and they need different things from the reader:
-
-    - a sweep ran: how many swipes, and whether anything moved. The screen may
-      have changed under them.
-    - the caller said no: nothing to add.
-    - the screen is recorded as fixed: the element is not here, and retrying
-      with a sweep cannot help -- saying so saves a wasted round trip.
-    - nobody has said: a sweep might help, so name the retry.
-
-    The last two behave identically and read differently, which is the whole
-    reason `scrollable` is tri-state rather than a boolean.
-    """
-    if sweep.get("attempted"):
-        # `swipes`, `moved`, `ends` and `no_progress` only when something
-        # measured them: Android's `scroll_into_view` compares a frame after
-        # each swipe (#515), and an iOS sweep counts its swipes. Defaulting
-        # them would state facts nobody established -- "swiped 0 times,
-        # nothing moved" alongside `attempted: true` is a contradiction the
-        # reader has to resolve. Absent means unmeasured; present means
-        # measured.
-        measured = {
-            k: sweep[k] for k in ("swipes", "moved", "ends", "no_progress", "timed_out",
-                                  "deadline_s") if k in sweep
-        }
-        return {
-            "attempted": True,
-            **measured,
-            "screen": sweep.get("screen"),
-            "detail": (
-                "the screen was swiped to look for this element, so it may have "
-                "moved or changed since you last read it"
-            ),
-        }
-    if requested is False:
-        return {"attempted": False, "reason": "scroll_to_find=false"}
-    if sweep.get("platform") == "android":
-        # Android's sweep is the selector-based `scroll_into_view` on the fast
-        # path, which no knowledge base gates -- so neither iOS remedy applies
-        # here. `scroll_to_find=true` is already the effective default, and
-        # nothing on this platform reads `scrollable`. Saying either would send
-        # the caller somewhere that cannot help.
-        return {
-            "attempted": False,
-            "reason": "not_searchable",
-            "detail": (
-                "this query did not take the selector path, which is the only "
-                "one that scrolls on Android. Re-run with just label= or "
-                "identifier= -- no element_type or value -- to have quern "
-                "scroll looking for it."
-            ),
-        }
-    if requested is True:
-        # Asked for and not done, which only happens when the search was not
-        # eligible: `scroll_to_element` can only reach an exact label or
-        # identifier, so `label_contains`, `label_prefix` and a bare
-        # `element_type` fall through. Telling that caller to "retry with
-        # scroll_to_find=true" -- which the unknown branch below does -- is
-        # advice they have already taken.
-        return {
-            "attempted": False,
-            "reason": "not_searchable",
-            "detail": (
-                "scrolling can only search for an exact label or identifier, "
-                "so this query was not eligible. Re-run with label= or "
-                "identifier= to have quern scroll looking for it."
-            ),
-        }
-    known = sweep.get("known_scrollable")
-    if known is False:
-        return {
-            "attempted": False,
-            "reason": "screen_not_scrollable",
-            "screen": sweep.get("screen"),
-            "detail": (
-                f"{sweep.get('screen')!r} is recorded as not scrolling, so the "
-                "element is not on it. Scrolling will not find it."
-            ),
-        }
-    if sweep.get("why") == "read_failed":
-        return {
-            "attempted": False,
-            "reason": "screen_unreadable",
-            "detail": (
-                "the screen could not be read, so quern cannot tell which "
-                "screen this is or whether it scrolls. Retry, or pass "
-                "scroll_to_find explicitly."
-            ),
-        }
-    if sweep.get("why") == "needs_page_urls":
-        return {
-            "attempted": False,
-            "reason": "needs_page_urls",
-            "screen": None,
-            "detail": (
-                "this app's screens are identified by web page URL, which the "
-                "scrollability lookup does not read, so it cannot tell whether "
-                "this screen scrolls. Pass scroll_to_find explicitly. "
-                "(`identified_as` on the screen context may still name the "
-                "screen -- identification does read the page listing, so the "
-                "two can disagree about how much is known.)"
-            ),
-        }
-    if sweep.get("why") == "ambiguous":
-        # Distinct from "nobody recorded it", because the fix is different and
-        # the usual cause is mundane: landmarks loaded for two apps at once,
-        # where one screen matches both. Folding this into "unknown" told the
-        # caller to record something they had already recorded.
-        candidates = sweep.get("candidates") or []
-        named = ", ".join(repr(c) for c in candidates)
-        return {
-            "attempted": False,
-            "reason": "screen_ambiguous",
-            "screen": None,
-            # Named, because the remedy needs them. "Load landmarks for one app
-            # at a time" is unactionable if the caller cannot tell which two
-            # collided -- and this list was computed and then dropped on the
-            # way out, so the advice arrived without the one fact it needed.
-            "candidates": candidates,
-            "detail": (
-                f"more than one known screen matches what is on the device"
-                f"{' (' + named + ')' if named else ''}, so quern will not "
-                "guess which one's scrollability applies. Load landmarks for "
-                "one app at a time, or pass scroll_to_find explicitly."
-            ),
-        }
-    return {
-        "attempted": False,
-        "reason": "scrollability_unknown",
-        "screen": sweep.get("screen"),
-        "detail": (
-            "no sweep was attempted because nothing records whether this screen "
-            "scrolls. If the element may be off-screen, retry with "
-            "scroll_to_find=true; to make that automatic, add `scrollable: true` "
-            "to the screen's knowledge-base entry."
-        ),
-    }
 
 
 #: What a simulator's accessibility read says while SpringBoard is still
@@ -265,7 +192,6 @@ def _build_screen_context(elements: list[UIElement]) -> dict:
         return {}  # best-effort — don't mask the original error
 
 
-
 def _natively_there(web: UIElement, native: list[UIElement]) -> bool:
     """A web element the native tree carries too, in its own box (#708).
 
@@ -293,110 +219,6 @@ def _natively_there(web: UIElement, native: list[UIElement]) -> bool:
     return False
 
 
-_WEB_JS = "web-js"
-
-
-class _WebPage:
-    """The page a web call acts on, whichever Web Inspector reaches it: `send`
-    one protocol message and get its reply (None when it did not answer), or
-    read its `console` history (#713, #714)."""
-
-    def __init__(self, send: Callable[[str, dict], Awaitable[dict | None]],
-                 console: Callable[[], Awaitable[list[dict]]]) -> None:
-        self.send = send
-        self.console = console
-
-
-async def _choose_web_page(
-        apps: list[dict], pages_of: Callable[[str], Awaitable[list[dict]]],
-        on_screen: Callable[[str, int], Awaitable[bool]], bundle_id: str | None,
-        page_id: int | None) -> tuple[dict, dict]:
-    """The app and page `evaluate_web_js` runs in (#713): `page_id` among the
-    listed pages, or else the one page on screen. A refusal names the pages,
-    so the caller can choose."""
-    if bundle_id:
-        apps = [a for a in apps if a.get("bundle_id") == bundle_id]
-        if not apps:
-            raise InvalidDeviceRequestError(
-                f"{bundle_id} is not connected to the Web Inspector: it must be running, "
-                "with an inspectable web view (isInspectable = true).", tool=_WEB_JS)
-    listed = [(a, p) for a in apps for p in await pages_of(a["application_id"])]
-    if page_id is not None:
-        chosen = [(a, p) for a, p in listed if p.get("page_id") == page_id]
-        if len(chosen) == 1:
-            return chosen[0]
-        if chosen:
-            raise InvalidDeviceRequestError(
-                f"page {page_id} is listed by several apps "
-                f"({', '.join(str(a.get('bundle_id')) for a, _ in chosen)}); "
-                "pass bundle_id too.", tool=_WEB_JS)
-        raise InvalidDeviceRequestError(
-            f"no page {page_id} is listed{_listing(listed)}. On a physical iPhone only "
-            "pages on screen are listed: a Safari tab in the background does not "
-            "answer.", tool=_WEB_JS)
-    shown = [(a, p) for a, p in listed if await on_screen(a["application_id"], p["page_id"])]
-    if len(shown) == 1:
-        return shown[0]
-    if not shown:
-        raise InvalidDeviceRequestError(
-            f"no web page is on screen{_listing(listed)}. An app's web view must set "
-            "isInspectable = true to be listed.", tool=_WEB_JS)
-    raise InvalidDeviceRequestError(
-        f"several web pages are on screen{_listing(shown)}; pass page_id.", tool=_WEB_JS)
-
-
-def _listing(pages: list[tuple[dict, dict]]) -> str:
-    if not pages:
-        return ""
-    return " (listed: " + "; ".join(
-        f"page_id {p.get('page_id')} in {a.get('bundle_id')}, {p.get('url')}"
-        for a, p in pages) + ")"
-
-
-def _page_fields(app: dict, page: dict) -> dict:
-    return {"bundle_id": app.get("bundle_id"), "page_id": page.get("page_id"),
-            "url": page.get("url"), "title": page.get("title")}
-
-
-def _no_answer(page: dict, timeout: float) -> str:
-    return (f"page {page.get('page_id')} ({page.get('url')}) did not answer within "
-            f"{timeout:g} s. A script that waits on something that never comes -- a "
-            "Promise that never settles, a loop -- holds the page; anything it changed "
-            "before then stays changed.")
-
-
-def _web_content_hint(elements: list[UIElement]) -> str | None:
-    """Why a lookup may have missed: the screen is web content the
-    accessibility tree cannot see, and `get_web_content` is what reads it.
-
-    Said only on a sign the tree is blind here, so it is not noise on every
-    miss. Two signs, both from the native tree (docs/proposals/
-    webview-automation-approach.md): Safari is in front, or the tree has
-    collapsed to a bare Application that still has its name and a real frame --
-    a presented web modal. Measured on iOS 26.5: after get_web_content, a
-    Safari field was found and typed into by label. A tree collapsed by a
-    poisoned bridge (#66) has a null label and a 0x0 frame, and gets no hint:
-    get_web_content would not help there. Pass the whole tree; a filtered list
-    of one looks collapsed.
-    """
-    apps = [e for e in elements if e.type == "Application"]
-    if not apps:
-        return None
-    app = apps[0]
-    if (app.label or "") == "Safari":
-        why = "Safari is in front"
-    elif len(elements) == 1 and app.label and app.frame \
-            and app.frame.get("width") and app.frame.get("height"):
-        why = "the accessibility tree holds nothing but the app itself"
-    else:
-        return None
-    return (
-        f"This looks like web content ({why}), which the accessibility tree "
-        "does not include. Call get_web_content to read the page; its elements "
-        "can then be found by label."
-    )
-
-
 async def _capture_screenshot(controller, udid: str, label: str) -> str | None:
     """Best-effort screenshot capture. Returns file path or None."""
     from server import screenshots
@@ -419,1018 +241,13 @@ def _effective_filter_label(
 
 logger = logging.getLogger(__name__)
 
-#: The deeper WDA look after a miss at the action depth (#470). Per request, as
-#: context variables rather than per-device state: two requests on one device
-#: must not read each other's result (#470 review). A caller resets them before
-#: a lookup and reads them after it.
-_DEEPENED: contextvars.ContextVar[int | None] = contextvars.ContextVar("_deepened", default=None)
-_DEEPEN_TRIED: contextvars.ContextVar[bool] = contextvars.ContextVar("_deepen_tried", default=False)
-#: The deeper query ran out of time: it established nothing, and WDA may still
-#: be walking, so the caller must not queue a full read behind it.
-_DEEP_TIMED_OUT: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "_deep_timed_out", default=False,
-)
-#: A deep hit tap_element is still using: (udid, shallow depth) to put back
-#: once the tap is done.
-_PENDING_RESTORE: contextvars.ContextVar[tuple[str, int] | None] = contextvars.ContextVar(
-    "_pending_restore", default=None,
-)
-
-#: Said on the answer when Android's fast path saw its target vanish while
-#: confirming it was at rest, and handed the call to the full-tree read (#514).
-#: That read matches labels case-insensitively and can scroll some layouts,
-#: so the caller is told it was taken (review).
-_FAST_PATH_NOTE: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "_FAST_PATH_NOTE", default=None)
-_VANISHED_NOTE = ("the element moved or vanished while quern checked it was at rest, "
-                  "so it was looked for again by reading the whole screen")
-
 #: Look deeper only when the shallow look was this quick. A slow shallow query
 #: means a dense screen, where a deep walk is slower still: the 200-row table
 #: that took 34.5s at full depth (F35) is exactly the screen to leave alone.
 DEEPEN_MAX_SHALLOW_SECONDS = 1.0
-#: The deeper query's own bound. It times out without being re-sent or dropping
-#: the connection, so a miss costs at most this much (#470 review).
-DEEP_QUERY_TIMEOUT = 5.0
 #: A deep miss slower than this is a dense screen, like a slow shallow one: no
 #: /source fallback behind a runner that may still be walking.
 SLOW_DEEP_MISS_SECONDS = 3.0
-
-
-def _begin_lookup() -> None:
-    _DEEPENED.set(None)
-    _DEEPEN_TRIED.set(False)
-    _DEEP_TIMED_OUT.set(False)
-
-
-
-def _with_queried_identifier(raw: list[dict], identifier: str | None) -> list[dict]:
-    """Restore the identifier a WDA query matched on, where WDA left it out.
-
-    A query naming the identifier -- `name == '...'` in a predicate -- returns
-    only elements carrying it, but WDA's compact response often echoes the
-    class name in `name`, which the mapper rightly discards. The element then
-    came back with no identifier, and the caller's own `find_element`, which
-    checks the identifier again, dropped it: `tap_element` with an identifier
-    *and* an element type was not_found on every WDA device, while the same
-    identifier alone worked. `find_elements_by_query` already does this for the
-    `accessibility id` strategy; this is the predicate path, which does not
-    pass through that branch.
-    """
-    if identifier:
-        for item in raw:
-            if not item.get("AXUniqueId"):
-                item["AXUniqueId"] = identifier
-    return raw
-
-
-def _deepen_allowed(snapshot_depth: int | None, deepen: bool) -> bool:
-    """Whether a miss at the read depth may look again deeper (#494).
-
-    An explicit depth below the full depth is a floor, not a ceiling: it used
-    to turn the deeper look off, so a caller pinning the default 12 for speed
-    got a 404 for an element at 14 that a caller passing nothing found (the
-    conformance driver hit it on the probe's Lazy tab). The look itself keeps
-    its gates (#470): only after a quick shallow miss, bounded, never /source.
-    `deepen=False` keeps an exact-depth read, for diagnostics and for checking
-    a recorded depth (#375).
-    """
-    from server.device.ios.wda_client import SNAPSHOT_MAX_DEPTH
-
-    # At or above the full depth there is nothing deeper to try; _deeper_query
-    # also returns early there, so this is the reason rather than the guard.
-    return deepen and (snapshot_depth is None or snapshot_depth < SNAPSHOT_MAX_DEPTH)
-
-
-def _depth_detail(
-    read_depth: int, *, tried: bool, timed_out: bool, opted_out: bool,
-) -> str:
-    """How deep a WDA miss looked, and how to look deeper (#470, #494).
-
-    Every not-found from a depth-limited read says this: without it "not
-    found" reads as "not there", which a shallow miss is not.
-    """
-    from server.device.ios.wda_client import SNAPSHOT_MAX_DEPTH
-
-    if read_depth >= SNAPSHOT_MAX_DEPTH:
-        # deepen has nothing to add here, so it is not offered as the way on.
-        return (
-            f" (read through WDA at snapshot_depth={read_depth}, the full depth; "
-            "if the element is nested deeper still, pass a larger snapshot_depth)"
-        )
-    if opted_out:
-        return (
-            f" (read through WDA at snapshot_depth={read_depth} only, as deepen=false "
-            "asked; drop it, or pass a larger snapshot_depth, to look deeper)"
-        )
-    if timed_out:
-        return (
-            f" (read through WDA at snapshot_depth={read_depth}; the deeper "
-            f"query at {SNAPSHOT_MAX_DEPTH} timed out, so this screen may be "
-            "too dense to search deeper automatically -- pass snapshot_depth "
-            "if the element is nested deeper)"
-        )
-    if tried:
-        return (
-            f" (read through WDA at snapshot_depth={read_depth}, and "
-            f"queried again at {SNAPSHOT_MAX_DEPTH}; if the element is "
-            "nested deeper still, retry with a larger snapshot_depth)"
-        )
-    return (
-        f" (read through WDA at snapshot_depth={read_depth}; if the "
-        "element is nested deeper, retry with a larger snapshot_depth)"
-    )
-
-
-def _note_deepened(result: dict, deepened: int | None, shallow: int | None) -> None:
-    """Say a lookup found its element only by reading deeper (#470), and how to
-    skip the shallow miss next time on this screen."""
-    if deepened is None:
-        return
-    result["snapshot_depth"] = deepened
-    result["depth_note"] = (
-        f"found only at snapshot_depth={deepened}, after a miss at {shallow}; "
-        f"pass snapshot_depth={deepened} on this screen to skip the shallow read"
-    )
-
-
-def _note_equivalence(result: dict, element_type: str | None, element: UIElement) -> None:
-    """Add `matched_via` when `element_type` matched only through equivalence.
-
-    So a caller can tell a `RadioButton` filter that found a `Button` (the same
-    tab item, read through WDA) from one that matched exactly. Exact matches,
-    and calls with no type, carry nothing -- see `element_types.equivalence`.
-    """
-    if element_type and (via := equivalence(element_type, element.type)):
-        result["matched_via"] = via
-
-
-#: Tools whose failure means the *backend* broke, not that the device
-#: answered. Swallowing one of these turns "I could not look" into "I looked
-#: and found nothing", which downstream reads as a fact about the app.
-_BACKEND_FAILURE_TOOLS = frozenset({"sim-bridge", "idb", "wda", "u2"})
-
-
-def _changed_by_keyboard(segment: str, keys: str) -> bool:
-    """Whether `segment` is what the phone's keyboard or input method made of
-    the ASCII `keys` (#664): characters outside ASCII where only ASCII was
-    typed -- kana, full-width symbols -- and nothing that is neither. An app's
-    own change (a phone-number mask's "-", a validator dropping a character,
-    autocorrect's "the") is ASCII from ASCII and is not this.
-    """
-    return (keys.isascii() and not segment.isascii()
-            and all(c in keys or not c.isascii() for c in segment))
-
-
-def _keyboard_correction(before: str, after: str, keys: str, text: str) -> str | None:
-    """What the field should be set to when typing `keys` (for `text`) turned
-    `before` into `after`, or None when it should not be set at all (#664).
-
-    Set only for what the phone did: its keyboard changed the keys, or quern
-    typed only the part of `text` US keys type (`keys` then differs from it).
-    Anything else -- an input mask, a validator, autocorrect rewriting an
-    earlier word -- is the app's or iOS's doing, which a set would overwrite
-    and report as success, so it stays an error as it is through WDA (#682
-    review).
-
-    Typing inserts, so a field that held `before` holds it around what arrived.
-    When it does not, `before` was an empty field's placeholder, which the
-    first key replaces: the field is set to `text` only if everything in it is
-    the keyboard's making. And when where the keys went is ambiguous -- "ab"
-    becoming "açab" could be either side of the "a" -- nothing is set rather
-    than a guess.
-    """
-    def explained(segment: str) -> bool:
-        return _changed_by_keyboard(segment, keys) or (keys != text and segment == keys)
-
-    shortest = min(len(before), len(after))
-    prefix = 0
-    while prefix < shortest and before[prefix] == after[prefix]:
-        prefix += 1
-    suffix = 0
-    while suffix < shortest and before[-1 - suffix] == after[-1 - suffix]:
-        suffix += 1
-    if prefix + suffix < len(before):
-        return text if explained(after) else None
-    results = set()
-    for k in range(len(before) - suffix, min(prefix, len(before)) + 1):
-        inserted = after[k:len(after) - (len(before) - k)]
-        if not explained(inserted):
-            return None
-        results.add(before[:k] + text + before[k:])
-    return results.pop() if len(results) == 1 else None
-
-
-def _inserted_into(before: str, after: str, text: str) -> bool:
-    """Whether `after` is exactly `before` with `text` inserted at one place."""
-    if len(after) != len(before) + len(text):
-        return False
-    start = after.find(text)
-    while start != -1:
-        if after[:start] + after[start + len(text):] == before:
-            return True
-        start = after.find(text, start + 1)
-    return False
-
-
-
-#: Labels of system overlays that enclose everything under them, so the
-#: containment rule below would read them as a container. UIKit's popover
-#: dimming view: a Safari tip left it over the whole screen, taking every tap.
-_OVERLAY_LABELS = frozenset({"dismiss popup"})
-
-
-def _contains(outer: dict, inner: dict, slack: float = 1.0) -> bool:
-    return (outer["x"] - slack <= inner["x"]
-            and outer["y"] - slack <= inner["y"]
-            and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + slack
-            and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + slack)
-
-
-#: The outer element a part may be folded into: something a tap is aimed at.
-_CONTROL_TYPES = frozenset({
-    "Button", "Cell", "Link", "RadioButton", "Switch", "Toggle", "TextField",
-    "SecureTextField", "SearchField", "MenuItem", "Tab", "CheckBox",
-})
-#: The parts that may be folded: decoration a control carries -- its icon, its
-#: title -- never something a tap could mean on its own.
-_DECORATION_TYPES = frozenset({"Image", "Icon", "StaticText", "Text", "Heading"})
-
-
-def _fold_nested_matches(matches: list[UIElement]) -> tuple[list[UIElement], list[UIElement]]:
-    """Fold matches that are parts of another match into it (#490).
-
-    A tab-bar item and its own icon both carry the label "More"; a cell and
-    its text, a button and its title, the same. Each pair is one control, and
-    answering `ambiguous` made the caller add an element_type to tap the one
-    obvious thing -- on WDA, where both "More"s read as Button once a More
-    screen is pushed, the probe README had to say to tell them apart by
-    position.
-
-    A decoration match (an image, text) whose frame lies inside a control
-    match's (a button, a cell) with the same, non-empty label is folded into
-    the control. Nothing else folds, and each limit is a case review found
-    tapping the wrong thing:
-    - a control inside a container -- a Switch in its Cell, a Delete button in
-      an Alert titled "Delete" -- stays ambiguous: the outer one's centre is
-      not the inner control;
-    - unlabelled matches never fold: two empty labels are not "the same", and
-      an identifier SwiftUI copies onto a container's children would fold the
-      button into the container;
-    - matches side by side, with different labels or without a frame stay.
-
-    Returns (kept, folded).
-    """
-    def key(e: UIElement) -> str:
-        return (e.label or "").strip().lower()
-
-    def absorbs(outer: UIElement, part: UIElement) -> bool:
-        return (outer.type in _CONTROL_TYPES and part.type in _DECORATION_TYPES
-                and key(outer) != "" and key(outer) == key(part)
-                and _contains(outer.frame, part.frame))
-
-    def area(e: UIElement) -> float:
-        return e.frame["width"] * e.frame["height"] if e.frame else 0.0
-
-    framed = [m for m in matches if m.frame]
-    if len(framed) < 2:
-        return matches, []
-    # Largest first; among equals, a control before its text or icon.
-    order = sorted(framed, key=lambda e: (-area(e), e.type not in _CONTROL_TYPES))
-    kept: list[UIElement] = []
-    folded: list[UIElement] = []
-    for m in order:
-        if any(absorbs(k, m) for k in kept):
-            folded.append(m)
-        else:
-            kept.append(m)
-    if not folded:
-        return matches, []
-    # The caller's order, so the rest of the code sees what it saw before.
-    # By identity: two equal elements, one folded and one kept, compare equal.
-    folded_ids = {id(f) for f in folded}
-    survivors = [m for m in matches if id(m) not in folded_ids]
-    return survivors, folded
-
-
-def _note_collapsed(result: dict, folded: list[UIElement]) -> None:
-    """Say which matches were folded into the tapped one, so a tap on a
-    container is never silent (#490)."""
-    if folded:
-        result["collapsed"] = [
-            {"type": f.type, "label": f.label, "identifier": f.identifier} for f in folded
-        ]
-
-
-def _note_excluded(result: dict, excluded: list[UIElement]) -> None:
-    """Say which matches were dropped as unreachable, so a tap that chose one
-    of several is never silent about the others (#816)."""
-    if excluded:
-        result["excluded_occluded"] = [
-            {"type": e.type, "label": e.label, "identifier": e.identifier,
-             "occluded_by": e.occluded_by} for e in excluded
-        ]
-
-
-def _hit_owner(screen: list[UIElement], frame: dict[str, float]) -> UIElement | None:
-    """The smallest element on `screen` whose frame holds `frame`, the
-    application aside; None when none does."""
-    owners = []
-    for e in screen:
-        if e.type == "Application" or not e.frame:
-            continue
-        try:
-            ef = {k: float(e.frame[k]) for k in ("x", "y", "width", "height")}
-        except (KeyError, TypeError, ValueError):
-            continue
-        if _contains(ef, frame):
-            owners.append((ef["width"] * ef["height"], e))
-    return min(owners, key=lambda o: o[0])[1] if owners else None
-
-
-def _encloses(e: UIElement, frame: dict[str, float]) -> bool:
-    """`e`'s frame holds `frame`: a container of it, not something on top."""
-    try:
-        ef = {k: float(e.frame[k]) for k in ("x", "y", "width", "height")}
-    except (KeyError, TypeError, ValueError):
-        return False
-    return _contains(ef, frame)
-
-
-#: How old a cached read may be and still say whose a hit is (#816). The read
-#: the target was found in is normally the newest, written moments before the
-#: hit-test. A read that skipped containers is not cached, so the entry can be
-#: an earlier one; this bound, and the target having to be in it at the same
-#: frame, are what keep an earlier screen from deciding.
-_TREE_FRESH_S = 10.0
-
-#: A warning for a tap whose landing could not be checked: a Safari page
-#: element near the chrome, when the page could not say where it shows. Set by
-#: `_safari_landing`, read by the tap that called it.
-_LANDING_UNCHECKED: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "_LANDING_UNCHECKED", default=None)
-
-#: How many of a tap's matches are hit-tested before it is called ambiguous
-#: (#816): an element and the copies an overlay leaves behind it, not a label
-#: every row of a list shares.
-_AMBIGUOUS_CHECKED = 6
-
-#: How many of a `visible` wait's matches are hit-tested a poll (#816): enough
-#: for an element and the copies an overlay leaves behind it, bounded so a
-#: label every row shares does not cost a quarter-second a row.
-_VISIBLE_CHECKED = 4
-
-
-def _is_the_hit(e: UIElement, frame: dict[str, float], hit: dict | None,
-                slack: float = 0.5) -> bool:
-    """`e` is the element the hit-test answered with: at its frame, to within
-    `slack` points on each edge, and saying what it says -- type, label and,
-    where both have one, identifier. A frame alone cannot tell an overlay
-    from a part of the target that has moved to where the overlay was."""
-    try:
-        if not all(abs(float(e.frame[k]) - frame[k]) <= slack
-                   for k in ("x", "y", "width", "height")):
-            return False
-    except (KeyError, TypeError, ValueError):
-        return False
-    if hit is None:
-        return True
-    if (hit.get("type") or "") != (e.type or ""):
-        return False
-    if str(hit.get("AXLabel") or "").strip() != (e.label or "").strip():
-        return False
-    ident = hit.get("AXUniqueId")
-    return not (ident and e.identifier and ident != e.identifier)
-
-
-def _hit_is_the_targets(target: UIElement, frame: dict[str, float],
-                        tree: list[UIElement], hit: dict | None = None) -> bool | None:
-    """Whether a hit inside the target's frame is the target or one of its
-    own parts, judged by where the hit sits in the tree it was read from.
-
-    `tree` is a read flattened in tree order with each element's depth, as
-    sim-bridge's is, so the target's own parts are the run of elements after
-    it that sit deeper. The hit belongs to the smallest element whose frame
-    holds the hit's. True when that is the target or one of its parts, False
-    when it is some other element -- an overlay that happens to fit inside the
-    target, such as Settings' floating search field (28,808 346x28) inside the
-    StandBy row (16,796 370x52), which took the tap while tap_element answered
-    ok (#816). None when the tree cannot say: the target is not in it, it
-    carries no depths, the owner holds the target too (a wrapper the same
-    size as it, which is a container and not something on top), the owner
-    was placed by probing, which gives no depth, or no element in the tree
-    is the hit itself: at its frame and, given `hit`, saying what it says. A
-    refusal needs the hit in the tree, or the tree is not the screen the hit
-    came from.
-    """
-    index = next((i for i, e in enumerate(tree) if _same_element(e, target)), None)
-    if index is None or tree[index].depth is None or not target.frame:
-        return None
-    depth = tree[index].depth
-    own = [tree[index]]
-    for e in tree[index + 1:]:
-        if e.depth is None:
-            continue
-        if e.depth <= depth:
-            break
-        own.append(e)
-    # The hit is the element in the tree that says what it says, where there
-    # is one. Smallest-holding alone breaks a tie by tree order, and a part of
-    # the target listed before an overlay of the same frame would win it, so
-    # the overlay's tap would answer ok (CodeRabbit on #824).
-    exact = [e for e in tree if e.type != "Application" and e.frame
-             and _is_the_hit(e, frame, hit)] if hit is not None else []
-    if exact:
-        mine = [any(e is o for o in own) for e in exact]
-        if all(mine):
-            return True
-        if any(mine):
-            return None  # the target's part and something else, alike: cannot say
-        owner = exact[0]
-    else:
-        owner = _hit_owner(tree, frame)
-        if owner is None:
-            return None
-        if any(owner is e for e in own):
-            return True
-    tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
-    if owner.depth is None or _encloses(owner, tframe):
-        return None
-    if not _is_the_hit(owner, frame, hit):
-        # The tree does not show the hit as the hit-test found it, so it is
-        # not the screen the hit came from: a part of the target that has
-        # moved since the read, even to where the overlay was, would be
-        # placed in an overlay that has since gone, and its tap refused
-        # (CodeRabbit on #824).
-        return None
-    return False
-
-
-def _sharing_the_point(target: UIElement, x: float, y: float,
-                       screen: list[UIElement] | None) -> list[UIElement]:
-    """The other controls on a pushed screen that also hold the tap point,
-    overlapping the target without one holding the other.
-
-    A phone's tree push lists an overlay's rows and the rows hidden beneath
-    it, and its hit-test calls both reachable: measured on an iPhone 11 with
-    Settings' search open, the "Wi-Fi" row behind it hit-tested as itself,
-    and `tap_element` answered ok for a tap the search took. Rows sit edge to
-    edge and a control's own parts sit inside it, so two controls that
-    cross like this are layered. Which is on top the push does not say, so
-    this is a warning, never a refusal: it would refuse the visible one too.
-    """
-    if not screen or not target.frame:
-        return []
-    try:
-        tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
-    except (KeyError, TypeError, ValueError):
-        return []
-    found = []
-    for other in screen:
-        if other.type not in _CONTROL_TYPES or not other.frame or _same_element(other, target):
-            continue
-        try:
-            oframe = {k: float(other.frame[k]) for k in ("x", "y", "width", "height")}
-        except (KeyError, TypeError, ValueError):
-            continue
-        holds = (oframe["x"] <= x <= oframe["x"] + oframe["width"]
-                 and oframe["y"] <= y <= oframe["y"] + oframe["height"])
-        if holds and not _contains(tframe, oframe) and not _contains(oframe, tframe):
-            found.append(other)
-    return found
-
-
-def _same_element(a: UIElement, b: UIElement) -> bool:
-    return (a.type, a.identifier, a.label, a.frame) == (b.type, b.identifier, b.label, b.frame)
-
-
-#: How much of the smaller frame two frames must share to be one element.
-_SAME_PLACE = 0.8
-
-
-def _same_place(label: str, frame: dict[str, float], target_label: str | None,
-                tframe: dict[str, float]) -> bool:
-    """The hit says what the target says and covers most of where it is.
-
-    The overlap is of the smaller frame, so a row's text, inset from the
-    row's edges, counts; a navigation bar's title that says the same as a row
-    scrolled under it does not -- a short title shares a sliver of a row's
-    area -- and stays covering, as it is."""
-    if not label.strip() or label.strip() != (target_label or "").strip():
-        return False
-    w = (min(frame["x"] + frame["width"], tframe["x"] + tframe["width"])
-         - max(frame["x"], tframe["x"]))
-    h = (min(frame["y"] + frame["height"], tframe["y"] + tframe["height"])
-         - max(frame["y"], tframe["y"]))
-    if w <= 0 or h <= 0:
-        return False
-    smaller = min(frame["width"] * frame["height"], tframe["width"] * tframe["height"])
-    return smaller > 0 and w * h >= _SAME_PLACE * smaller
-
-
-#: Safari's bundle, whose page a landing check asks for its viewport.
-_SAFARI_BUNDLE = "com.apple.mobilesafari"
-
-#: How far past Safari's chrome a page element's tap point is checked against
-#: the page's viewport. Safari draws the page under its translucent bars, and
-#: they take every touch outside the viewport, across the whole width; their
-#: background is no accessibility element, so the hit-test sees the page
-#: through them. Measured on iOS 27.2 -- iPhone SE (3rd gen), 17 Pro and 17
-#: Pro Max, the 17 Pro at the largest accessibility text size and in
-#: landscape, and an iPad Air 11-inch, each with the bar expanded and
-#: collapsed -- the viewport ended 16 pt above the expanded bottom bar's
-#: nearest control and 21 pt above the collapsed one's on every phone, 40 pt at
-#: the largest text size, whose bar has two rows; and began 2-12 pt below a
-#: top bar (landscape, iPad).
-_SAFARI_BAR_REACH = 60.0
-
-#: The least drag the sweep makes in Safari between its bars' reach: less, and
-#: it does not drag at all.
-_SAFARI_MIN_DRAG = 40.0
-
-#: The top band's least extent, from the top of the app: the status bar is not
-#: in the tree, and the page starts below it (y=20 on an iPhone SE, 62 on a
-#: 17 Pro).
-_SAFARI_TOP_REACH = 100.0
-
-#: Points inside the viewport's edge that the bar still takes. Measured: the
-#: collapsed bottom bar took touches 4 pt above the viewport's foot on every
-#: phone (812 against 816 on a 17 Pro), and a collapsed top bar 2 pt below its
-#: top; an expanded bar took none. A tap that close is refused, at the cost of
-#: a few points an expanded bar would have let through.
-_SAFARI_SLOP_BELOW = 6.0
-_SAFARI_SLOP_ABOVE = 3.0
-
-#: How far the page root's height may differ from the document's and still be
-#: it: 3003 against 3000 was measured with the bar collapsed.
-_ROOT_SLACK_PT = 6.0
-
-#: What a landing check asks the page: how far it is scrolled, how tall its
-#: viewport is, the pinch zoom, and how tall the document is -- the last to
-#: confirm the accessibility tree's page root is this document.
-_VIEWPORT_SCRIPT = (
-    "JSON.stringify([window.scrollY, window.innerHeight, "
-    "window.visualViewport ? window.visualViewport.scale : 1, "
-    "document.documentElement.scrollHeight])")
-
-#: Long enough for a cold Web Inspector connection (2.4 s measured), which a
-#: landing check pays once; a warm one answers in about 0.45 s.
-_VIEWPORT_TIMEOUT_S = 4.0
-
-#: How long the viewport question waits for another web call to finish before
-#: the landing goes unchecked.
-_VIEWPORT_LOCK_WAIT_S = 1.0
-
-
-#: Where get_web_content's elements came from (`extra_attrs["source"]`): merged
-#: into later reads for a minute, with no `web_page`.
-_WEB_OVERLAY_SOURCES = frozenset({"web-inspector", "web-probe"})
-
-
-def _from_a_page(element: UIElement) -> bool:
-    """Whether `element` is on a web page: found there by sim-bridge
-    (`web_page`), or read by get_web_content and merged into the tree."""
-    return bool(element.web_page) or (
-        (element.extra_attrs or {}).get("source") in _WEB_OVERLAY_SOURCES)
-
-
-def _safari_bars(elements: list[UIElement]) -> tuple[float, float, float] | None:
-    """Where Safari's chrome is, from the tree: (top of the app, the lowest edge
-    of the chrome in the screen's upper half, the top of the chrome in its lower
-    half) -- the app's own top and foot where a half has none. None when Safari
-    is not in front.
-
-    Halves, because the bars move: at the largest text size the bottom bar is
-    two rows, and its address row sat above the screen's bottom 15% on an
-    iPhone SE (y=548 of 667); in landscape and on an iPad the bar is at the top.
-    """
-    apps = [e for e in elements if e.type == "Application"]
-    if not apps or (apps[0].label or "") != "Safari" or not apps[0].frame:
-        return None
-    oy = float(apps[0].frame.get("y", 0))
-    height = float(apps[0].frame.get("height", 0))
-    if not height:
-        return None
-    middle = oy + height / 2
-    native = [e.frame for e in elements
-              if e.frame and not _from_a_page(e) and e.type != "Application"]
-    lower = [float(f["y"]) for f in native if float(f["y"]) >= middle]
-    upper = [float(f["y"]) + float(f.get("height", 0)) for f in native
-             if float(f["y"]) + float(f.get("height", 0)) <= middle]
-    return oy, (max(upper) if upper else oy), (min(lower) if lower else oy + height)
-
-
-def _safari_side(target: UIElement, y: float, elements: list[UIElement]) -> str | None:
-    """"below" or "above" when `target` is a Safari page element whose tap
-    point (at `y`) is close enough to Safari's chrome that only the page can
-    say whether the point is inside its viewport; None when the question does
-    not arise.
-
-    The tree decides only when to ask, never the answer: where the viewport
-    ends moved by 40 pt between the bar's two states, and how far it sits from
-    the bar's controls differed between them and with the text size.
-    """
-    if not target.web_page:
-        return None
-    bars = _safari_bars(elements)
-    if bars is None:
-        return None
-    oy, top_bar, bar = bars
-    below = y >= bar - _SAFARI_BAR_REACH
-    above = y <= max(oy + _SAFARI_TOP_REACH, top_bar + _SAFARI_BAR_REACH)
-    if below and above:
-        # Bars close enough together that the point is in reach of both:
-        # either edge may be the one it is past (CodeRabbit on #856).
-        return "both"
-    if below:
-        return "below"
-    if above:
-        return "above"
-    return None
-
-
-def _page_viewport(elements: list[UIElement], answer: dict | None) -> tuple[float, float] | None:
-    """The page's viewport on screen, (top, bottom), from the page's own
-    answer to `_VIEWPORT_SCRIPT`, or None when it cannot be placed.
-
-    The page root -- the first page element, as sim-bridge lists it -- spans
-    the whole document, so its top plus `scrollY` is the viewport's top.
-    Measured: a root at y=-441 scrolled 503 put the viewport at 62, where the
-    page's own touches placed it. Only believed when the root is as tall as
-    the document and the page is not zoomed: anything else is a pairing this
-    arithmetic does not describe.
-    """
-    if not answer or answer.get("threw") or not isinstance(answer.get("value"), str):
-        return None
-    root = next((e for e in elements if e.web_page and e.frame), None)
-    if root is None:
-        return None
-    try:
-        scroll_y, inner_h, scale, doc_h = (float(v) for v in json.loads(answer["value"]))
-        top = float(root.frame["y"])
-        root_h = float(root.frame["height"])
-    except (TypeError, ValueError, KeyError):
-        return None
-    if inner_h <= 0 or abs(scale - 1.0) > 0.01 or abs(root_h - doc_h) > _ROOT_SLACK_PT:
-        return None
-    viewport_top = top + scroll_y
-    return viewport_top, viewport_top + inner_h
-
-
-def _outside_viewport(side: str, y: float,
-                      viewport: tuple[float, float]) -> str | None:
-    """Which chrome takes a tap at `y`, "below" or "above", or None when it
-    lands on the page; each takes the few points inside the edge it reaches
-    (`_SAFARI_SLOP_*`). `side` is `_safari_side`'s: the edges to check."""
-    top, bottom = viewport
-    if side in ("below", "both") and y >= bottom - _SAFARI_SLOP_BELOW:
-        return "below"
-    if side in ("above", "both") and y < top + _SAFARI_SLOP_ABOVE:
-        return "above"
-    return None
-
-
-#: The chrome `_safari_side` names, as the unchecked warning says it.
-_BAR_NAMES = {"below": "toolbar", "above": "status bar", "both": "toolbar or status bar"}
-
-
-def _safari_cover(side: str) -> dict:
-    """What a Safari page element outside the viewport is under, in
-    `covered_by`'s shape."""
-    label = "Safari's toolbar" if side == "below" else "the status bar"
-    return {"type": "Other", "label": label, "identifier": None, "frame": None}
-
-
-def _hit_at(hit: dict | None, x: float, y: float) -> dict | None:
-    """A hit-test's answer, if its frame holds the point it was asked about.
-
-    Anything else says nothing about the point. The phone's hit-test answers
-    on the home screen with the icon beside the one there: measured on an
-    iPhone 11 (iOS 27.2.1), FaceTime's centre answered Calendar and Calendar's
-    FaceTime, Photos and Camera likewise, so every icon tapped by name was
-    refused as covered by its neighbour; inside apps it answered correctly.
-    The web probes learned the same of whitespace (`hit_contains`).
-    """
-    from server.device.web.web_probing import hit_contains
-
-    return hit if hit and hit_contains(hit.get("frame"), x, y) else None
-
-
-def _occlusion_of(target: UIElement, hit: dict,
-                  tree: list[UIElement] | None) -> tuple[bool | None, dict | None]:
-    """Whether a tap at `target`'s point reaches it, as `get_ui_tree
-    occlusion=true` reports it (#816): (True, what covers it), (False, None)
-    when the hit is shown to be the target's, or (None, None) when nothing
-    says either way.
-
-    `_covering_element` answers None both for a hit that is the target and
-    for one it cannot judge, which is right for a tap -- a check that could
-    not run must not refuse one -- and wrong for a report, where None would
-    read as clear (CodeRabbit on #834). So clear is only what is established:
-    the hit is the target's own frame, or the target read a moment apart, or
-    sits inside it and is in `tree`, in the target's own subtree. A hit
-    that encloses the target is a container and proves nothing, and one
-    inside it with no tree to place it, or a tree that cannot, is unknown.
-    """
-    covering = _covering_element(target, hit, tree=tree)
-    if covering is not None:
-        return True, {k: covering.get(k) for k in ("type", "label", "identifier")}
-    try:
-        frame = {k: float(hit["frame"][k]) for k in ("x", "y", "width", "height")}
-        tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
-    except (KeyError, TypeError, ValueError):
-        return None, None
-    inside, around = _contains(tframe, frame), _contains(frame, tframe)
-    if inside and around:
-        return False, None
-    if inside:
-        # Clear only with the hit itself in the read: where it is not, the
-        # tree places it by the smallest element holding it, which may be a
-        # part of the target while the hit is something the read never saw.
-        # True there lets a tap through, as it should; it does not show the
-        # tap reaches the target (CodeRabbit on #834).
-        seen = bool(tree) and any(
-            e.type != "Application" and e.frame and _is_the_hit(e, frame, hit)
-            for e in tree)
-        placed = _hit_is_the_targets(target, frame, tree, hit) if seen else None
-        return (False, None) if placed is True else (None, None)
-    if around:
-        return None, None
-    if _same_place(str(hit.get("AXLabel") or ""), frame, target.label, tframe):
-        return False, None
-    return None, None
-
-
-def _covering_element(target: UIElement, hit: dict | None, *,
-                      leaf: bool = False,
-                      screen: list[UIElement] | None = None,
-                      tree: list[UIElement] | None = None) -> dict | None:
-    """What a tap at the target's point would land on instead, or None.
-
-    `hit` is the hit-test at that point. It is the target when its frame lies
-    inside the target's (the element itself, or a child such as a cell's
-    label), and inconclusive when it encloses the target (a container -- Maps'
-    "Legal" link hit-tests as the map, and tapping it works). Anything else is
-    on top: measured, a row scrolled under the navigation bar hit-tests as the
-    bar's title, a row under iOS 26 Settings' floating search bar as the
-    search field, a field under the edit menu as a menu item. No answer, or
-    no frame, is inconclusive -- the backends return None for a miss and for
-    a failed ask alike, and a check that could not run must not refuse a tap.
-
-    A pass is not proof. Something on top that fits entirely inside a large
-    target -- a floating button over the middle of a card -- reads as a child,
-    unless `tree` says otherwise. `tree` is the read the target was found in,
-    with depths (a simulator's): there a hit inside the target is the
-    target's only if it sits in the target's own subtree, so Settings'
-    floating search field inside the StandBy row covers it (#816). Without a
-    tree, or where it cannot say, the frames decide as before.
-
-    `leaf` is a hit-test that answers with the deepest element there: the
-    phone's own (#664), which answered with a button's title text, not the
-    button. So an overlay's title, small enough to sit inside the target's
-    frame, read as the target's child. There the screen decides, when there is
-    one: the hit belongs to the smallest element on it whose frame holds the
-    hit's -- the overlay's title to the overlay (140x44) over the button it
-    covers (160x44) -- and is the target's only if that is the target. Without
-    a screen, the label decides: a child of the target says part of what the
-    target says. That alone refused a button whose label is not its title
-    ("Submit order" titled "Buy"), which the screen does not (CodeRabbit on
-    #705).
-    """
-    if not hit or not target.frame:
-        return None
-    label = str(hit.get("AXLabel") or "")
-    frame = hit.get("frame") or {}
-    covering = {"type": hit.get("type"), "label": label,
-                "identifier": hit.get("AXUniqueId"), "frame": frame or None}
-    try:
-        frame = {k: float(frame[k]) for k in ("x", "y", "width", "height")}
-        tframe = {k: float(target.frame[k]) for k in ("x", "y", "width", "height")}
-    except (KeyError, TypeError, ValueError):
-        return None  # a frame that cannot be compared says nothing
-    inside, around = _contains(tframe, frame), _contains(frame, tframe)
-    if inside and around:
-        # The target itself -- checked before the overlay labels, or tapping
-        # a "dismiss popup" layer by name was refused as covered by itself.
-        return None
-    if _same_place(label, frame, target.label, tframe):
-        # The target again, read a moment apart: the hit-test answered with
-        # "Row 40" at y=167, x 20-394, where the tree had it a little apart,
-        # so neither frame held the other and it was refused as covered by
-        # itself (#709, iPhone 11). Unless the screen says the hit is some
-        # other element's, smaller than the target: an overlay with the same
-        # label, its title inside the target (CodeRabbit on #712). On a
-        # simulator the tree says the same of an overlay inside the target
-        # (CodeRabbit on #824).
-        if not leaf and inside and tree and _hit_is_the_targets(target, frame, tree, hit) is False:
-            return covering
-        owner = _hit_owner(screen, frame) if leaf and screen else None
-        if owner is None or _same_element(owner, target) or _encloses(owner, tframe):
-            return None
-        return covering
-    if label.strip().lower() in _OVERLAY_LABELS:
-        return covering
-    if leaf and inside and not around:
-        owner = _hit_owner(screen, frame) if screen else None
-        if owner is not None:
-            return None if _same_element(owner, target) else covering
-        if label.strip() and label.strip().lower() not in (target.label or "").lower():
-            return covering
-        return None
-    if inside and tree:
-        placed = _hit_is_the_targets(target, frame, tree, hit)
-        if placed is False:
-            return covering
-        return None
-    if inside or around:
-        return None
-    return covering
-
-
-#: Set by a read that had to say something about how it was made: today, that
-#: the tree push crashed the app (#669). Per request, so one caller's note
-#: never reaches another's response; the endpoints put it on the answer.
-_READ_NOTE: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "quern_read_note", default=None)
-
-
-#: Said on a children_of answered from the push (#780).
-PUSHED_CHILDREN_NOTE = (
-    "children_of on the accessibility push, which has no hierarchy: these are the "
-    "elements inside the parent's frame.")
-
-
-def children_by_frame(elements: list[UIElement], parent: str) -> list[UIElement]:
-    """The elements inside `parent`'s frame, for a flat tree (#780).
-
-    The parent is found by identifier first, then by label as a lookup finds
-    it on the push; none found is no children, as through WDA. An element is
-    inside when its whole frame is, so a neighbour that only overlaps is not.
-    """
-    found = ([e for e in elements if parent and e.identifier == parent]
-             or find_element(elements, label=parent, merged_labels=True))
-    if not found or found[0].frame is None:
-        return []
-    box = found[0].frame
-    left, top = box["x"], box["y"]
-    right, bottom = left + box["width"], top + box["height"]
-    slack = 0.5
-    inside = []
-    for e in elements:
-        if e is found[0] or e.frame is None:
-            continue
-        f = e.frame
-        if (f["x"] >= left - slack and f["y"] >= top - slack
-                and f["x"] + f["width"] <= right + slack
-                and f["y"] + f["height"] <= bottom + slack):
-            inside.append(e)
-    return inside
-
-
-def _joined(*notes: str | None) -> str:
-    """Notes said together, none lost to the one after it."""
-    return " ".join(n for n in notes if n)
-
-#: Which reader made this request's latest element read. Per request, for the
-#: reason `_last_read_backend` is not enough: that is shared per device, and a
-#: concurrent read rewrites it while a lookup is still deciding what its
-#: matches mean -- whether their labels are merged, whether WDA's own checks
-#: apply to them (#664 phase 2b).
-_READ_BY: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "quern_read_by", default=None)
-
-
-#: Said on a not_exists wait the tree push satisfied (#664): absent as
-#: VoiceOver sees the screen, which is not the same as absent from it.
-PUSHED_ABSENT_NOTE = (
-    "Not in the tree the device pushes (backend coredevice), where a row's texts "
-    "are merged into one label: text inside a row, such as its detail, is not an "
-    "element of its own there. Pass snapshot_depth to check through WDA.")
-
-#: Said on a miss read from the tree push (#664), so "not there" is read as
-#: what it is -- not there as VoiceOver sees the screen -- and the way to ask
-#: WDA instead is named.
-PUSHED_MISS_DETAIL = (
-    ". Looked for in the tree the device pushes (backend coredevice), which "
-    "holds what VoiceOver can reach, with a row's texts merged into one label; "
-    "pass snapshot_depth to look through WDA instead")
-
-#: Said on a wait that timed out while the last poll's web page search was
-#: cut short (#817): a not_exists wait does not pass on such a poll, so its
-#: timeout says why, rather than reading as an element it kept seeing.
-WEB_CUT_SHORT_NOTE = (
-    "The last poll's search for web pages on screen ran out of time before "
-    "reading every page, retry included, so an element it did not find there "
-    "was not shown to be absent. A not_exists wait does not pass on such a poll.")
-
-#: Said on a lookup's miss -- tap_element, get_element_state, type_text --
-#: after a web page search that was cut short, retry included (#817): the
-#: element was not found, which is not the same as found absent.
-WEB_CUT_SHORT_MISS_NOTE = (
-    "The search for web pages on screen ran out of time before reading every "
-    "page, retry included, so this element was not shown to be absent: look "
-    "again, or read the page with get_web_content.")
-
-
-#: Below the header's last control, an upward swipe starts this far down:
-#: the bar itself, which the push does not list, ends below its controls.
-#: Measured on the hosted Lazy screen, the Top button ending at 142: swipes
-#: up from 150 and 166 moved nothing, from 170 on they scrolled the list.
-_HEADER_MARGIN = 36.0
-_HEADER_TYPES = frozenset({"Button", "Heading"})
-
-
-def _header_bottom(elements: list[UIElement], clearance: float, screen_height: float) -> float:
-    """Where the header the screen shows ends, when it reaches past the usual
-    chrome clearance; 0.0 when it does not, or nothing says.
-
-    A navigation bar's controls and title are small elements that begin above
-    the clearance: their lowest edge, with a margin, is where content can
-    begin. Measured on the probe's SwiftUI-hosted Lazy screen (#664): two bars,
-    the list from y=156, and every upward swipe from 140 moved nothing -- the
-    sweep took that for the top of a 200-row list. From 250 it moved 10 rows.
-    Only a bar's own kinds of element count, its buttons and its title: a
-    list's rows scrolled up under the bar start above the clearance too, and
-    counted as header they pushed the start to 213 on that screen. A large
-    element is not a control either, and the answer is held to the upper 40%
-    of the screen, so a drag keeps its room.
-    """
-    small = screen_height * 0.15
-    bottoms = [
-        e.frame["y"] + e.frame["height"] for e in elements
-        if e.frame and e.type in _HEADER_TYPES
-        and e.frame["y"] < clearance and e.frame["height"] < small
-    ]
-    if not bottoms:
-        return 0.0
-    edge = max(bottoms) + _HEADER_MARGIN
-    return min(edge, screen_height * 0.4) if edge > clearance else 0.0
-
-
-def _footer_top(elements: list[UIElement], screen_height: float, screen_width: float) -> float:
-    """`_footer`'s top alone."""
-    return _footer(elements, screen_height, screen_width)[0]
-
-
-def _footer(elements: list[UIElement], screen_height: float,
-            screen_width: float) -> tuple[float, set[tuple]]:
-    """Where a bar along the bottom -- a tab bar, a toolbar -- begins, or the
-    screen's height when nothing says there is one (#709).
-
-    The push has no TabBar or Toolbar: its tab items are Buttons. What tells
-    a bar from a list's last rows, which can be Buttons too, is two or more
-    narrow controls side by side at one height in the bottom 15% of the
-    screen; a row spans the width. Measured on the probe's hosted tab bar,
-    iPhone 11: five Buttons 79x54 at y=817 on an 896 pt screen. Without this a
-    sweep took "Row 40" at y=831 for in view, and the tap the obstruction
-    check then refused was under the Scroll tab.
-
-    Returns the bar's top -- the screen's height when there is none -- and
-    its items (`_footer_key`), which are judged as being on it, not under it.
-    Narrow is under three quarters of the width: a two-tab bar's items are
-    half each (CodeRabbit on #712), a row is all of it.
-    """
-    low = screen_height * 0.85
-    narrow = screen_width * 0.75
-    rows: dict[int, list[UIElement]] = {}
-    for e in elements:
-        f = e.frame
-        if (f and e.type == "Button" and f["y"] >= low and f["width"] < narrow
-                and f["height"] < screen_height * 0.15):
-            rows.setdefault(round(f["y"]), []).append(e)
-    bars = {y: row for y, row in rows.items()
-            if len({round(e.frame["x"]) for e in row}) >= 2}
-    # A search field floating over the list's bottom, as iOS 26 and 27
-    # Settings' is: one wide field, so no bar by the rule above. It takes
-    # touches well above its own frame (`_FIELD_REACH`), and a sweep whose
-    # drags started there moved nothing and gave up "nothing scrollable"
-    # from Settings' top (#709).
-    fields = [e for e in elements
-              if e.frame and e.type in _FLOATING_FIELDS and e.frame["y"] >= low
-              and e.frame["height"] < screen_height * 0.15]
-    tops = [float(y) for y in bars] + [e.frame["y"] - _FIELD_REACH for e in fields]
-    if not tops:
-        return screen_height, set()
-    items = {_footer_key(e) for row in bars.values() for e in row}
-    items |= {_footer_key(e) for e in fields}
-    return min(tops), items
-
-
-#: Fields that float over a list's bottom rather than scroll with it.
-_FLOATING_FIELDS = frozenset({"TextField", "SearchField"})
-#: How far above its own frame a floating field takes touches. Measured on an
-#: iPhone 11 (iOS 27.2.1), Settings' top level: the search field's frame
-#: starts at y=830 (its glass capsule is drawn from about 820), and a drag
-#: moved the list from y=770 and below, never from 775 and above.
-_FIELD_REACH = 48.0
-#: How far above the bottom chrome a drag starts.
-_FOOTER_DRAG_MARGIN = 16.0
-
-
-def _footer_key(e: UIElement) -> tuple:
-    """A bar item as the same item in a later read: a tab does not move."""
-    f = e.frame or {}
-    return (e.type, e.identifier, e.label, round(f.get("x", 0)), round(f.get("y", 0)))
 
 
 _INDEXED = re.compile(r"(.*?)(\d+)")
@@ -1465,41 +282,6 @@ def _index_direction(identifier: str | None, fingerprint: object) -> bool | None
     if wanted < min(seen):
         return False
     return None
-
-
-def _sweep_drag(backend) -> tuple[float, float] | None:
-    """A backend's own sweep drag speed (pt/s) and end hold, when it names
-    them (#678); None for the rest, which drag in 0.3 s. Only numbers count:
-    a test double answers every attribute."""
-    rate = getattr(backend, "sweep_drag_pt_s", None)
-    hold = getattr(backend, "sweep_hold_s", None)
-    if isinstance(rate, (int, float)) and isinstance(hold, (int, float)) and rate > 0:
-        return float(rate), float(hold)
-    return None
-
-
-def _bare_and_wda_failed(bare: DeviceError, wda: DeviceError) -> DeviceError:
-    """WDA's error, for a push that answered bare and a WDA read that could
-    not stand in for it (#664), with the bare tree named first: WDA's message
-    alone -- often that it is not set up -- says nothing about the cause.
-
-    The same exception, so its status stays its own: not set up is a 400 and
-    a lost session a 503, which a new plain DeviceError would make a 500
-    (#681 review).
-    """
-    wda.args = (f"{bare}. WDA could not read the screen instead: {wda}",
-                *wda.args[1:])
-    return wda
-
-
-def _note_merged_label(result: dict, label: str | None, element: UIElement,
-                       pushed: bool) -> None:
-    """Add `matched_via: "merged_label"` when `label` found a pushed row by its
-    title alone (#664): "Wi-Fi" matching "Wi-Fi, ExampleNetwork". Beside a
-    type equivalence, both are said."""
-    if pushed and matched_by_title(element, label):
-        via = result.get("matched_via")
-        result["matched_via"] = f"merged_label; {via}" if via else "merged_label"
 
 
 class DeviceControllerUI:

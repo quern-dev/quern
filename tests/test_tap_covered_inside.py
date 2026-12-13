@@ -16,7 +16,8 @@ import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from server.device.controller import DeviceController
-from server.device.controller_ui import _covering_element, _hit_is_the_targets
+from server.device.controller_ui import _covering_element
+from server.device.ui.hit_testing import _hit_is_the_targets
 from server.models import DeviceType, UIElement
 
 SIM = "AAAA-1111"
