@@ -90,7 +90,7 @@ class TreeMixin:
     it relies on.
     """
 
-    def _remember_screen(self, udid: str, raw) -> None:
+    def _remember_screen(self, udid: str, raw: list[dict] | None) -> None:
         """Keep the screen's size from a raw tree, for reads that filter it out."""
         for item in raw or []:
             if isinstance(item, dict) and item.get("type") == "Application":

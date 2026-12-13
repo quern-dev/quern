@@ -257,7 +257,7 @@ def _footer_key(e: UIElement) -> tuple:
     return (e.type, e.identifier, e.label, round(f.get("x", 0)), round(f.get("y", 0)))
 
 
-def _sweep_drag(backend) -> tuple[float, float] | None:
+def _sweep_drag(backend: object) -> tuple[float, float] | None:
     """A backend's own sweep drag speed (pt/s) and end hold, when it names
     them (#678); None for the rest, which drag in 0.3 s. Only numbers count:
     a test double answers every attribute."""

@@ -360,7 +360,8 @@ class TextInputMixin:
                 "it (auto-capitalization, auto-correction or smart punctuation), or "
                 "keystrokes were lost.")
 
-    def _matching_fields(self, elements, label: str | None, identifier: str | None):
+    def _matching_fields(self, elements: list[UIElement], label: str | None,
+                         identifier: str | None) -> list[UIElement]:
         """Text fields matching every selector given."""
         fields = [e for e in elements if e.type.lower() in self._TEXT_FIELD_TYPES and e.frame]
         return find_element(fields, label=label, identifier=identifier)
@@ -368,7 +369,7 @@ class TextInputMixin:
     async def _find_text_field(
         self, udid: str, *, label: str | None, identifier: str | None,
         snapshot_depth: int | None = None, whole_screen: bool = False,
-    ):
+    ) -> UIElement:
         # Read fresh. A cached tree can describe a screen that has since
         # changed, and typing at stale coordinates would put the text in
         # whatever now occupies them -- which the read-back afterwards, looking
@@ -404,7 +405,7 @@ class TextInputMixin:
         return matches[0]
 
     async def _read_field_value(
-        self, udid: str, target, label: str | None, identifier: str | None,
+        self, udid: str, target: UIElement, label: str | None, identifier: str | None,
         snapshot_depth: int | None = None, whole_screen: bool = False,
     ) -> str | None:
         """The field's value now, read fresh.

@@ -45,7 +45,7 @@ class WebInspectorMixin:
     it relies on.
     """
 
-    async def _connected_web_inspector(self):
+    async def _connected_web_inspector(self) -> SimulatorWebInspector:
         """The shared Web Inspector connection, opening one if needed.
 
         A connection the daemon drops during its handshake is opened once
@@ -110,7 +110,7 @@ class WebInspectorMixin:
         booted = await self._booted_simulator_count()
         require_match = booted is None or booted > 1
 
-        async def attempt() -> bool:
+        async def attempt() -> bool | None:
             async with self._web_inspector_op_lock:
                 inspector = await self._connected_web_inspector()
                 for application in await inspector.connected_applications():
@@ -589,7 +589,7 @@ class WebInspectorMixin:
         booted = await self._booted_simulator_count()
         require_match = booted is None or booted > 1
 
-        async def choose():
+        async def choose() -> tuple[SimulatorWebInspector, dict, dict]:
             inspector = await self._connected_web_inspector()
             apps = []
             for app in await inspector.connected_applications():

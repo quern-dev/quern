@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 
 from server.device.ios.hinge import DEFAULT_SWEEP_MS, POSES
 from server.models import (
@@ -295,7 +296,7 @@ class DeviceStateMixin:
             result["note"] = " ".join(notes)
         return result
 
-    async def _await_standby(self, udid: str, done) -> str | None:
+    async def _await_standby(self, udid: str, done: Callable[[str], bool]) -> str | None:
         """StandBy's state once `done(state)` holds, else the last reading after
         _STANDBY_SETTLE_S. None when the last read failed: an earlier reading
         may be from before the change, and reporting it would call a change

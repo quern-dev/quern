@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import TYPE_CHECKING
 
 from server.config import get_device_ui_reader
 from server.device.ios.coredevice_ax import (
@@ -27,6 +28,17 @@ from server.models import (
     DeviceType,
 )
 
+if TYPE_CHECKING:
+    from server.device.android.u2_client import U2Backend
+    from server.device.ios.coredevice_ax import CoreDeviceAxReader
+    from server.device.ios.coredevice_input import CoreDeviceInput
+    from server.device.ios.idb import IdbBackend
+    from server.device.ios.sim_bridge import SimBridgeBackend
+    from server.device.ios.wda_client import WdaBackend
+
+    #: The backends `_ui_backend` chooses between.
+    UIBackend = U2Backend | WdaBackend | SimBridgeBackend | IdbBackend
+
 #: Logged under controller_ui's name, as before these methods moved here.
 logger = logging.getLogger("server.device.controller_ui")
 
@@ -38,7 +50,7 @@ class BackendMixin:
     it relies on.
     """
 
-    def _ui_backend(self, udid: str):
+    def _ui_backend(self, udid: str) -> UIBackend:
         """Return the appropriate UI automation backend for a device.
 
         Android devices use U2Backend; iOS physical devices use WdaBackend;
@@ -100,7 +112,7 @@ class BackendMixin:
 
         return known_reason() if get_device_ui_reader() == "wda" else None
 
-    def _device_tree_reader(self, udid: str):
+    def _device_tree_reader(self, udid: str) -> CoreDeviceAxReader | None:
         """The CoreDevice tree reader when it should serve this device's
         whole-screen reads, else None (#664).
 
@@ -169,8 +181,9 @@ class BackendMixin:
         # No-WDA mode (#780) last: on a Mac with no WDA, that is the answer.
         return self.wda_client.no_auto_start_reason(udid)
 
-    async def _push_after_a_crash(self, reader, udid: str, crash: DeviceError, no_wda: str,
-                                  source_timeout: float | None, probe: bool):
+    async def _push_after_a_crash(self, reader: CoreDeviceAxReader, udid: str,
+                                  crash: DeviceError, no_wda: str,
+                                  source_timeout: float | None, probe: bool) -> list[dict]:
         """The push's read of what a crash left, where there is no WDA to read
         it instead (#664). Recorded as a crash all the same, so an action
         whose own read it was still refuses (#698)."""
@@ -190,7 +203,7 @@ class BackendMixin:
             "again.")
         return raw
 
-    def _input_backend(self, udid: str):
+    def _input_backend(self, udid: str) -> CoreDeviceInput | UIBackend:
         """Who delivers a tap, swipe or button press to this device.
 
         CoreDevice HID when it serves the device (#664, phase 2a), which falls
