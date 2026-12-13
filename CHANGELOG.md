@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Two more mixins: backend routing and screen reading.** `BackendMixin` covers which backend serves a device and the crash latch. `TreeMixin` covers `get_ui_elements`, the native read, WDA's deeper and direct queries, the web overlay and `get_screen_summary`. `controller_ui.py` is now 3,408 lines. The deep-query budgets `DEEPEN_MAX_SHALLOW_SECONDS` and `SLOW_DEEP_MISS_SECONDS` moved to `server/device/ui/lookup.py` and are read through the module, so tests patch them in one place.
 - **The last three mixins: lookups and waits, scrolling, taps.** `controller_ui.py` is now only `DeviceControllerUI` composing its nine mixins (54 lines, from 8,099 at the start of the split). `_capture_screenshot` moved to `server/device/ui/lookup.py` and is called through the module, so tests patch it in one place. Two tests that counted call sites in `controller_ui.py`'s source now read the modules the call sites live in.
 - **`quern doctor` moved to `server/cli/doctor.py`.** Its 18 functions, about 700 lines, leave `server/main.py`, which goes from 3,358 to 2,629 lines. The command and its output are unchanged. This is the first piece of a `server/cli/` package for the commands still in `main.py`.
+- **`quern enable-local-capture` and `disable-local-capture` moved to `server/cli/local_capture.py`**, with the certificate check the CLI runs first. `server/main.py` is now 2,436 lines. The commands and their output are unchanged.
 
 ## [0.28.0] - 2026-12-08
 

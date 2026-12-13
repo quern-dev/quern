@@ -530,7 +530,7 @@ class TestTheCliCommandIsGatedToo:
         ca = tmp_path / "mitmproxy-ca-cert.pem"
         ca.write_text("-----BEGIN CERTIFICATE-----\n")
         monkeypatch.setattr("server.proxy.cert_manager.get_cert_path", lambda: ca)
-        from server import main
+        from server.cli import local_capture as main
 
         monkeypatch.setattr(main, "get_local_capture_processes", lambda: [])
         monkeypatch.setattr(main, "read_state", lambda: None)
@@ -554,7 +554,7 @@ class TestTheCliCommandIsGatedToo:
         but the person running the command still has to learn which simulator
         quern cannot see into, and how to change that. This is their only
         report: proxy_status is HTTP-only."""
-        from server import main
+        from server.cli import local_capture as main
 
         self._refuses(monkeypatch, [{"udid": "AAAA1111", "name": "iPhone 16 Pro"}])
         monkeypatch.setattr("server.config.get_auto_install_cert", lambda: False)
@@ -574,7 +574,7 @@ class TestTheCliCommandIsGatedToo:
         )
 
     def test_the_skip_flag_lets_it_through(self, monkeypatch):
-        from server import main
+        from server.cli import local_capture as main
 
         self._refuses(monkeypatch, [{"udid": "AAAA1111", "name": "iPhone 16 Pro"}])
         monkeypatch.setattr("server.config.get_auto_install_cert", lambda: False)
@@ -591,7 +591,7 @@ class TestTheCliCommandIsGatedToo:
         assert wrote and "MyApp" in wrote[0]
 
     def test_a_trusting_machine_is_not_slowed_into_refusing(self, monkeypatch):
-        from server import main
+        from server.cli import local_capture as main
 
         self._refuses(monkeypatch, [])
         wrote = []
@@ -609,7 +609,7 @@ class TestTheCliCommandIsGatedToo:
     def test_disabling_is_never_refused(self, monkeypatch):
         """Clearing the list stops capture. Refusing it would trap someone in
         the state they are trying to leave -- the same rule the endpoint has."""
-        from server import main
+        from server.cli import local_capture as main
 
         called = []
 
@@ -626,7 +626,7 @@ class TestTheCliCommandIsGatedToo:
     def test_a_broken_check_does_not_block_capture(self, monkeypatch, capsys):
         """Fails open, like the preflight it calls. A gate that refuses over
         its own bug is worse than the state it prevents."""
-        from server import main
+        from server.cli import local_capture as main
 
         async def _boom(_controller):
             raise RuntimeError("simctl exploded")
@@ -680,7 +680,7 @@ class TestAutoInstallCertClearsEveryGate:
         ca = tmp_path / "mitmproxy-ca-cert.pem"
         ca.write_text("-----BEGIN CERTIFICATE-----\n")
         monkeypatch.setattr("server.proxy.cert_manager.get_cert_path", lambda: ca)
-        from server import main
+        from server.cli import local_capture as main
 
         monkeypatch.setattr(main, "get_local_capture_processes", lambda: [])
         monkeypatch.setattr(main, "read_state", lambda: None)
@@ -708,7 +708,7 @@ class TestAutoInstallCertClearsEveryGate:
     def test_the_cli_command_is_not_refused(
         self, monkeypatch, _untrusting, _installs, capsys
     ):
-        from server import main
+        from server.cli import local_capture as main
 
         monkeypatch.setattr(
             "server.device.controller.DeviceController", lambda: object()
@@ -757,7 +757,7 @@ class TestAutoInstallCertClearsEveryGate:
         """It used to exit 1. The simulator the install failed on now has its
         TLS passed through rather than broken (#354), so capture is enabled --
         and the output names the failure and what it means for that device."""
-        from server import main
+        from server.cli import local_capture as main
 
         async def _boom(_controller, udid, device_name=None):
             raise RuntimeError("no CA file")
@@ -786,7 +786,7 @@ class TestAutoInstallCertClearsEveryGate:
         Shipping a refusal whose resolutions are unreachable is the exact bug
         this branch exists to fix.
         """
-        from server import main
+        from server.cli import local_capture as main
 
         called = []
 
