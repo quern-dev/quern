@@ -228,11 +228,12 @@ class TestTheRealMissResponseCarriesIt:
         return ctrl
 
     async def _tap_that_misses(self, ctrl):
-        with patch(
-            "server.device.ui.lookup._capture_screenshot",
-            AsyncMock(return_value=None),
-        ):
-            return await ctrl.tap_element(label="NotOnThisScreen")
+        shot = AsyncMock(return_value=None)
+        with patch("server.device.ui.lookup._capture_screenshot", shot):
+            result = await ctrl.tap_element(label="NotOnThisScreen")
+        # As for the wait timeout below: the patched binding is the one called.
+        shot.assert_awaited_once_with(ctrl, "AAAA-1111", "tap_not_found")
+        return result
 
     async def test_a_not_found_response_names_the_screen(self):
         ctrl = self._tapping_controller(_registry(_home()))
@@ -337,14 +338,17 @@ class TestTheTimeoutPathIdentifiesForReal:
 
     async def test_a_timeout_names_the_screen(self):
         ctrl = self._timing_out_controller(_registry(_home()))
+        shot = AsyncMock(return_value=None)
 
-        with patch(
-            "server.device.ui.lookup._capture_screenshot",
-            AsyncMock(return_value=None),
-        ):
+        with patch("server.device.ui.lookup._capture_screenshot", shot):
             result = await ctrl.wait_for_element(
                 label="NeverAppears", condition="exists", timeout=0,
             )
+
+        # The mock must be what the wait path called. Real capture can also
+        # return None, so without this the test passes when the wait path
+        # stops reading the patched binding (CodeRabbit on #878).
+        shot.assert_awaited_once_with(ctrl, "AAAA-1111", "wait_timeout")
 
         # Returns `(payload, resolved_udid)`, and reports `matched`, not `found`.
         payload, _ = result

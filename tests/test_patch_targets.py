@@ -202,3 +202,71 @@ def test_the_scan_finds_the_patches_it_must_judge() -> None:
 def test_the_scan_tells_readable_from_dead(module: str, name: str, readable: bool) -> None:
     bare, through = _readable()
     assert (name in bare.get(module, ()) or (module, name) in through) is readable
+
+
+#: Names tests patch that more than one module reads, kept as one binding: each
+#: reader looks the name up through the module object (`ui_lookup.X`) rather
+#: than importing it. `test_every_patch_on_a_server_module_can_reach_code`
+#: counts a target as readable if *any* module reads it, so if one of these
+#: readers went back to `from ... import X`, a patch here would still reach the
+#: others and the guard would stay green while that reader ran the real thing
+#: (CodeRabbit on #878). Hence a check per reader.
+SHARED_READERS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("server.device.ui.lookup", "_capture_screenshot"): (
+        "server.device.ui.tap",   # tap_element's not-found
+        "server.device.ui.wait",  # wait_for_element's timeout
+    ),
+    ("server.device.ui.lookup", "SLOW_DEEP_MISS_SECONDS"): (
+        "server.device.ui.tree",    # the tree read
+        "server.device.ui.scroll",  # the scroll sweep
+    ),
+    ("server.device.ui.lookup", "DEEPEN_MAX_SHALLOW_SECONDS"): (
+        "server.device.ui.tree",
+    ),
+}
+
+
+def _reads_through_module(source: str, module: str, name: str, here: str) -> tuple[bool, bool]:
+    """Whether `source` reads `module.name` through the module object, and
+    whether it binds `name` directly (a `from module import name`, anywhere)."""
+    tree = ast.parse(source)
+    aliases = {k for k, v in _aliases(tree, here).items() if v == module}
+    through = any(
+        isinstance(n, ast.Attribute) and n.attr == name
+        and isinstance(n.value, ast.Name) and n.value.id in aliases
+        for n in ast.walk(tree)
+    )
+    direct = any(
+        isinstance(n, ast.ImportFrom) and _absolute(n, here, False) == module
+        and any(a.name == name for a in n.names)
+        for n in ast.walk(tree)
+    )
+    return through, direct
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "reader"),
+    [(m, n, r) for (m, n), readers in SHARED_READERS.items() for r in readers],
+)
+def test_each_shared_reader_reads_through_the_module(module: str, name: str, reader: str) -> None:
+    path = ROOT / (reader.replace(".", "/") + ".py")
+    through, direct = _reads_through_module(path.read_text(), module, name, reader)
+    assert through and not direct, (
+        f"{reader} must read {name} as <{module.rsplit('.', 1)[1]} module>.{name}, "
+        f"not import it: tests patch {module}.{name}, and a direct import would "
+        f"keep the real one for {reader}"
+    )
+
+
+def test_the_shared_reader_check_can_fail() -> None:
+    """Guard the guard: a direct import is caught, and so is a reader that no
+    longer reads the name at all."""
+    m, n = "server.device.ui.lookup", "_capture_screenshot"
+    good = "from server.device.ui import lookup as ui_lookup\nui_lookup._capture_screenshot()\n"
+    direct = "from server.device.ui.lookup import _capture_screenshot\n_capture_screenshot()\n"
+    nested = ("from server.device.ui import lookup as ui_lookup\n"
+              "def f():\n    from server.device.ui.lookup import _capture_screenshot\n")
+    assert _reads_through_module(good, m, n, "server.device.ui.tap") == (True, False)
+    assert _reads_through_module(direct, m, n, "server.device.ui.tap") == (False, True)
+    assert _reads_through_module(nested, m, n, "server.device.ui.tap")[1] is True
+    assert _reads_through_module("x = 1\n", m, n, "server.device.ui.tap") == (False, False)
