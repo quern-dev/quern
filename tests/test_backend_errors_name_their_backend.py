@@ -158,11 +158,14 @@ class TestTheDispatcherDoesNotHardcodeAToolName:
             f"_backend_name(...) so it names the backend that ran: {offenders}"
         )
 
-    def test_the_scan_reads_the_mixins(self):
+    def test_the_scan_reads_the_mixins(self) -> None:
         """Guard the guard: the methods it exists for moved into mixins, so
         it has to be reading those files, not just the one they left."""
         names = {path.name for path in self.SOURCES}
-        assert {"controller_ui.py", "text_input.py", "occlusion.py"} <= names
+        assert {
+            "controller_ui.py", "device_state.py", "occlusion.py",
+            "text_input.py", "web_inspector.py",
+        } <= names
 
     @pytest.mark.parametrize(
         "snippet",
@@ -203,7 +206,9 @@ class TestTheDispatcherDoesNotHardcodeAToolName:
 
     def test_the_source_file_was_actually_read(self):
         """And that it read the real file rather than an empty string."""
-        source = "".join(path.read_text(encoding="utf-8") for path in self.SOURCES)
+        # The dispatcher on its own: joined with the mixins, an empty read of
+        # it would still pass on their text.
+        source = (self.DEVICE / "controller_ui.py").read_text(encoding="utf-8")
 
         assert "_backend_name" in source
         assert len(source) > 10_000, "the dispatcher source looks truncated"
