@@ -261,6 +261,8 @@ export function registerDeviceTools(server: McpServer): void {
   server.registerTool("launch_app", {
     description: `Launch an app by bundle ID (iOS) or package name (Android) on any device.
 
+On a simulator the answer carries front_confirmed: true when a screen read showed the app in front, false (with a warning) when it is running but reads still showed another app after 3 s, so the screen may still be the previous one, and null when quern could not tell. When it is not true, wait_for_element for one of the app's elements before acting on the screen.
+
 NOTE: If you want to capture network traffic from this app:
 1. Ensure the proxy is running (start_proxy)
 2. Enable system proxy (configure_system_proxy)

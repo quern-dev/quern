@@ -456,13 +456,14 @@ class TestAppDelegation:
         # deadline, so this delegation test took 4.56s where its siblings take
         # 0.06s (CodeRabbit on #247). Confirmation is covered on its own in
         # TestALaunchThatNeverCameUp.
-        ctrl._confirm_the_app_came_up = AsyncMock()
+        ctrl._confirm_the_app_came_up = AsyncMock(return_value=True)
         udid, info = await ctrl.launch_app("com.example.App")
         ctrl._confirm_the_app_came_up.assert_awaited_once()
         ctrl.simctl.launch_app.assert_called_once_with(
             "AAAA-1111", "com.example.App", env=None, restart=False)
         assert udid == "AAAA-1111"
-        assert info == {}, "no env, nothing to report"
+        # No env, so nothing about it: only whether the app reached the front (#808).
+        assert info == {"front_confirmed": True}
 
     async def test_terminate_app(self):
         ctrl = DeviceController()
@@ -2351,6 +2352,119 @@ class TestALaunchThatNeverCameUp:
         ctrl = self._ctrl(frontmost=False, alive=False, name=None)
         with pytest.raises(DeviceError, match="was launched and is not running"):
             await ctrl.launch_app("com.example.App")
+
+
+    async def test_a_launch_that_reached_the_front_says_so(self):
+        ctrl = self._ctrl(frontmost=True, alive=True)
+        _, info = await ctrl.launch_app("com.example.App")
+        assert info["front_confirmed"] is True
+        assert "warning" not in info
+
+    async def test_a_running_app_that_never_reached_the_front_is_reported(self):
+        """#808: a launch that returned before Safari was in front left
+        every read showing Settings, and said nothing."""
+        ctrl = self._ctrl(frontmost=False, alive=True)
+        _, info = await ctrl.launch_app("com.example.App")
+        assert info["front_confirmed"] is False
+        assert "previous app" in info["warning"]
+
+    async def test_a_launch_no_read_could_judge_claims_nothing(self):
+        """No name and no front process: the screen cannot answer, so the
+        report neither confirms nor warns (#816)."""
+        ctrl = self._ctrl(frontmost=False, alive=True, name=None)
+        _, info = await ctrl.launch_app("com.example.App")
+        assert info["front_confirmed"] is None
+        assert "warning" not in info
+
+    async def test_an_empty_read_is_not_another_app_in_front(self):
+        ctrl = self._ctrl(frontmost=False, alive=True)
+        ctrl.get_ui_elements = AsyncMock(return_value=([], "AAAA-1111"))
+        _, info = await ctrl.launch_app("com.example.App")
+        assert info["front_confirmed"] is None
+
+    @staticmethod
+    def _front(bundle_id: str | None, springboard: bool, label="Probe"):
+        attrs = {"front_pid": "77",
+                 "front_is_springboard": "true" if springboard else "false"}
+        if bundle_id:
+            attrs["front_bundle_id"] = bundle_id
+        return ([UIElement(type="Application", label=label, identifier="",
+                           frame={"x": 0, "y": 0, "width": 393, "height": 852},
+                           extra_attrs=attrs)], "AAAA-1111")
+
+    async def test_sim_bridge_s_bundle_id_beats_a_matching_label(self):
+        """The label is a display name two apps can share; the bundle id
+        sim-bridge reads is exact."""
+        ctrl = self._ctrl(frontmost=True, alive=True)
+        ctrl.get_ui_elements = AsyncMock(return_value=self._front("com.other.App", False))
+        _, info = await ctrl.launch_app("com.example.App")
+        assert info["front_confirmed"] is False
+
+    async def test_sim_bridge_s_bundle_id_confirms_without_the_label(self):
+        ctrl = self._ctrl(frontmost=False, alive=True)
+        ctrl.get_ui_elements = AsyncMock(
+            return_value=self._front("com.example.App", False, label=" "))
+        _, info = await ctrl.launch_app("com.example.App")
+        assert info["front_confirmed"] is True
+
+    async def test_springboard_in_front_is_not_the_app(self):
+        ctrl = self._ctrl(frontmost=True, alive=True)
+        ctrl.get_ui_elements = AsyncMock(
+            return_value=self._front("com.apple.springboard", True))
+        _, info = await ctrl.launch_app("com.example.App")
+        assert info["front_confirmed"] is False
+
+
+class TestHomeInFront:
+    """#808: after Home, sim-bridge's reads showed the app that left for
+    ~0.9 s (measured, iOS 27.2 simulator), so a tap aimed from one landed on
+    the home screen and reported success."""
+
+    def _ctrl(self, reads, device_type=DeviceType.SIMULATOR):
+        ctrl = DeviceController()
+        ctrl._device_type_cache["AAAA-1111"] = device_type
+        ctrl.get_ui_elements = AsyncMock(side_effect=reads)
+        ctrl.HOME_FRONT_TIMEOUT_S = 0.05
+        ctrl.HOME_FRONT_INTERVAL_S = 0.001
+        return ctrl
+
+    @staticmethod
+    def _read(springboard: bool | None):
+        attrs = None if springboard is None else {
+            "front_pid": "9", "front_is_springboard": "true" if springboard else "false"}
+        return ([UIElement(type="Application", label=" ", identifier="",
+                           frame={"x": 0, "y": 0, "width": 402, "height": 874},
+                           extra_attrs=attrs)], "AAAA-1111")
+
+    async def test_springboard_reached_is_true(self):
+        ctrl = self._ctrl([self._read(False), self._read(False), self._read(True)])
+        assert await ctrl.home_in_front("AAAA-1111") is True
+        for read in ctrl.get_ui_elements.await_args_list:
+            assert read.kwargs["use_cache"] is False   # a cached read is the stale one
+
+    async def test_an_app_until_the_deadline_is_false(self):
+        ctrl = self._ctrl(lambda *a, **k: self._read(False))
+        assert await ctrl.home_in_front("AAAA-1111") is False
+
+    async def test_a_backend_that_does_not_name_the_process_is_none(self):
+        """idb's tree has no front_* attributes: no evidence either way."""
+        ctrl = self._ctrl([self._read(None)])
+        assert await ctrl.home_in_front("AAAA-1111") is None
+        assert ctrl.get_ui_elements.await_count == 1
+
+    async def test_reads_that_fail_are_none_not_false(self):
+        ctrl = self._ctrl(None)
+        ctrl.get_ui_elements = AsyncMock(side_effect=RuntimeError("bridge gone"))
+        assert await ctrl.home_in_front("AAAA-1111") is None
+
+    async def test_a_read_with_no_root_is_retried(self):
+        ctrl = self._ctrl([([], "AAAA-1111"), self._read(True)])
+        assert await ctrl.home_in_front("AAAA-1111") is True
+
+    async def test_a_physical_device_is_not_checked(self):
+        ctrl = self._ctrl([], device_type=DeviceType.DEVICE)
+        assert await ctrl.home_in_front("AAAA-1111") is None
+        ctrl.get_ui_elements.assert_not_awaited()
 
 
 class TestScreenshotNamesItsDevice:

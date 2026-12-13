@@ -1597,8 +1597,18 @@ async def press_button(request: Request, body: PressButtonRequest):
             udid = await controller.press_button(button=body.button, udid=body.udid)
             act.udid = udid
             act.step = steps.step("press_button", button=body.button)
-            return _with_input_warning(
-                controller, udid, {"status": "ok", "udid": udid},
-            )
+            payload: dict = {"status": "ok", "udid": udid}
+            if body.button.upper() == "HOME":
+                # Until SpringBoard is in front of the reads, they show the
+                # app that left (#808): said here, not left for a tap to find.
+                in_front = await controller.home_in_front(udid)
+                payload["front_confirmed"] = in_front
+                if in_front is False:
+                    payload["warning"] = (
+                        "Home was pressed, but screen reads still showed the app "
+                        f"after {controller.HOME_FRONT_TIMEOUT_S:g} s. Use "
+                        "wait_for_element for a home-screen element before acting "
+                        "on the screen.")
+            return _with_input_warning(controller, udid, payload)
         except DeviceError as e:
             raise _handle_device_error(e)

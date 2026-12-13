@@ -1355,7 +1355,7 @@ Returns where the fingers went. An app's recogniser reports a little less than w
   });
 
   server.registerTool("press_button", {
-    description: `Press a hardware button on the device. iOS: HOME, LOCK, SIDE_BUTTON, SIRI, APPLE_PAY; a physical iPhone also takes volumeUp and volumeDown. By default on iOS 27+, home and the volume buttons on a physical iPhone go over CoreDevice HID rather than WDA. Android: home, back, recents, volumeUp, volumeDown, power, enter, delete, menu.`,
+    description: `Press a hardware button on the device. iOS: HOME, LOCK, SIDE_BUTTON, SIRI, APPLE_PAY; a physical iPhone also takes volumeUp and volumeDown. By default on iOS 27+, home and the volume buttons on a physical iPhone go over CoreDevice HID rather than WDA. Android: home, back, recents, volumeUp, volumeDown, power, enter, delete, menu. On a simulator, HOME waits up to 2 s for the home screen to be in front of screen reads, which show the app that left until it is: front_confirmed is true when it got there, false (with a warning) when reads still showed the app, null when quern could not tell. Act on the screen only once it is true, or after wait_for_element.`,
     inputSchema: strictParams({
       button: z
         .string()

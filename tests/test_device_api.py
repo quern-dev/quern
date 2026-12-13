@@ -129,6 +129,7 @@ def mock_controller(app):
         return_value={"udid": "AAAA-1111", "verified": False})
     ctrl.clear_text = AsyncMock(return_value="AAAA-1111")
     ctrl.press_button = AsyncMock(return_value="AAAA-1111")
+    ctrl.home_in_front = AsyncMock(return_value=True)
     ctrl.set_location = AsyncMock(return_value="AAAA-1111")
     ctrl.grant_permission = AsyncMock(return_value="AAAA-1111")
 
@@ -1111,6 +1112,40 @@ class TestPressButton:
         assert resp.status_code == 200
         assert resp.json()["status"] == "ok"
         mock_controller.press_button.assert_called_once_with(button="HOME", udid=None)
+
+    async def _press(self, app, auth_headers, button):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.post("/api/v1/device/ui/press", json={"button": button},
+                                     headers=auth_headers)
+
+    async def test_home_says_the_home_screen_reached_the_front(
+            self, app, auth_headers, mock_controller):
+        """#808: until SpringBoard is in front of the reads, they show the app."""
+        resp = await self._press(app, auth_headers, "HOME")
+        assert resp.json()["front_confirmed"] is True
+        assert "warning" not in resp.json()
+        mock_controller.home_in_front.assert_awaited_once_with("AAAA-1111")
+
+    async def test_home_whose_reads_still_show_the_app_warns(
+            self, app, auth_headers, mock_controller):
+        mock_controller.home_in_front = AsyncMock(return_value=False)
+        resp = await self._press(app, auth_headers, "home")
+        assert resp.json()["front_confirmed"] is False
+        assert "still showed the app" in resp.json()["warning"]
+
+    async def test_home_that_could_not_be_checked_claims_nothing(
+            self, app, auth_headers, mock_controller):
+        """A report needs evidence to clear, and to warn (#816)."""
+        mock_controller.home_in_front = AsyncMock(return_value=None)
+        resp = await self._press(app, auth_headers, "HOME")
+        assert resp.json()["front_confirmed"] is None
+        assert "warning" not in resp.json()
+
+    async def test_other_buttons_are_not_checked(self, app, auth_headers, mock_controller):
+        resp = await self._press(app, auth_headers, "LOCK")
+        assert "front_confirmed" not in resp.json()
+        mock_controller.home_in_front.assert_not_awaited()
 
     async def test_press_button_no_auth(self, app):
         transport = ASGITransport(app=app)
