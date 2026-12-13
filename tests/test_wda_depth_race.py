@@ -242,12 +242,12 @@ async def test_a_failed_set_is_tried_again_by_the_next_read(fails):
     client._request = flaky
 
     async def request():
-        ok = await client._set_snapshot_depth(UDID, 25)
+        ok = await client._set_snapshot_depth(UDID, 12)
         await client.find_elements_by_query(UDID, "accessibility id", "row_40")
         return ok
 
     assert await _in_own_request(request()) is (not fails)
-    assert _reads(wda, "row_40") == [25]
+    assert _reads(wda, "row_40") == [12]
 
 
 # ------------------------------------------- when the depth cannot be put back
@@ -269,10 +269,13 @@ def _failing_reapply(wda: _Wda, client: WdaBackend) -> None:
     client._request = request
 
 
-async def _deep_then_overtaken(client: WdaBackend, then):
+async def _shallow_then_overtaken(client: WdaBackend, then):
+    # Shallow: a read at another request's full depth could walk the whole
+    # tree. A set to the full depth that fails is read anyway, as
+    # `_require_depth` reads it.
     async def request():
-        await client._set_snapshot_depth(UDID, 25)
-        await _in_own_request(client._set_snapshot_depth(UDID, 12))   # another request
+        await client._set_snapshot_depth(UDID, 12)
+        await _in_own_request(client._set_snapshot_depth(UDID, 25))   # another request
         return await then()
     return await asyncio.wait_for(_in_own_request(request()), 5)
 
@@ -281,7 +284,7 @@ async def test_a_query_whose_depth_cannot_be_put_back_is_not_sent():
     wda = _Wda()
     client = _client(wda)
     _failing_reapply(wda, client)
-    found = await _deep_then_overtaken(
+    found = await _shallow_then_overtaken(
         client, lambda: client.find_elements_by_query(UDID, "accessibility id", "row_40"))
     assert found == []
     assert _reads(wda, "row_40") == [], "read at another request's depth"
@@ -291,7 +294,7 @@ async def test_an_attribute_whose_depth_cannot_be_put_back_is_unknown():
     wda = _Wda()
     client = _client(wda)
     _failing_reapply(wda, client)
-    hittable = await _deep_then_overtaken(
+    hittable = await _shallow_then_overtaken(
         client, lambda: client.is_hittable(UDID, identifier="row_40", label=None,
                                            center=(5, 5)))
     assert hittable is None
@@ -418,21 +421,21 @@ async def test_a_read_retried_on_a_replacement_session_runs_at_its_depth(monkeyp
     backend, udid, log, patches, _ = _recovering_wda(monkeypatch)
     try:
         async def request():
-            await backend._set_snapshot_depth(udid, 50)
+            await backend._set_snapshot_depth(udid, 12)
             return await backend.find_elements_by_query(udid, "accessibility id", "row_40")
 
         await asyncio.wait_for(_in_own_request(request()), 5)
     finally:
         for p in patches:
             p.stop()
-    assert log[-1] == ("read", 50), log
+    assert log[-1] == ("read", 12), log
 
 
 async def test_a_retry_whose_depth_cannot_be_set_again_is_not_sent(monkeypatch):
     backend, udid, log, patches, _ = _recovering_wda(monkeypatch, settings_fail=True)
     try:
         async def request():
-            await backend._set_snapshot_depth(udid, 50)
+            await backend._set_snapshot_depth(udid, 12)
             return await backend.find_elements_by_query(udid, "accessibility id", "row_40")
 
         found = await asyncio.wait_for(_in_own_request(request()), 5)
@@ -662,3 +665,19 @@ async def test_a_session_replaced_while_the_depth_goes_on_gets_it_again():
 
     assert await _in_own_request(request()) == "S2"
     assert applied == ["S1", "S2"]
+
+
+async def test_a_failed_set_to_the_full_depth_is_read_anyway():
+    # As `_require_depth` reads it: a new session starts there, and a refusal
+    # would be a certain miss where the read may yet find it.
+    wda = _Wda()
+    client = _client(wda)
+    _failing_reapply(wda, client)
+    found = await asyncio.wait_for(_in_own_request(_full_then_overtaken(client)), 5)
+    assert found, "a deep follow-up refused because its set failed"
+
+
+async def _full_then_overtaken(client: WdaBackend):
+    await client._set_snapshot_depth(UDID, 25)
+    await _in_own_request(client._set_snapshot_depth(UDID, 12))      # another request
+    return await client.find_elements_by_query(UDID, "accessibility id", "row_40")

@@ -1072,18 +1072,20 @@ class WdaBackend:
             return session_id
 
     @contextlib.asynccontextmanager
-    async def _own_depth(self, udid: str, *, force: bool = False) -> AsyncIterator[bool]:
+    async def _own_depth(self, udid: str, *, force: bool = False,
+                         apply: bool = True) -> AsyncIterator[bool]:
         """Hold the device's depth lock with the session at this request's
         depth (#880): the depth it last set, put back first if another request
         moved it. Yields whether the session is known to be there -- True when
         this request has set none, since then it relies on nothing.
 
         Taken once per context: a section inside a section re-applies the
-        depth and does not wait for the lock it holds.
+        depth and does not wait for the lock it holds. `apply=False` only
+        holds the lock, for a caller that sets the depth itself.
         """
         held = _DEPTH_HELD.get()
         if udid in held:
-            yield await self._apply_wanted_depth(udid, force)
+            yield await self._apply_wanted_depth(udid, force) if apply else True
             return
         # Through vars(): a backend made without __init__ (tests build them
         # with __new__) has no dict of its own yet.
@@ -1091,15 +1093,19 @@ class WdaBackend:
         async with lock:
             token = _DEPTH_HELD.set(held | {udid})
             try:
-                yield await self._apply_wanted_depth(udid, force)
+                yield await self._apply_wanted_depth(udid, force) if apply else True
             finally:
                 _DEPTH_HELD.reset(token)
 
     async def _apply_wanted_depth(self, udid: str, force: bool) -> bool:
+        """True when the session is at this request's depth, or when it asked
+        for the full depth: a set to that which fails is read anyway, as
+        `_require_depth` reads it, since a new session starts there."""
         wanted = (_WANTED_DEPTH.get() or {}).get(udid)
         if wanted is None:
             return True
-        return await self._apply_snapshot_depth(udid, wanted, force=force)
+        applied = await self._apply_snapshot_depth(udid, wanted, force=force)
+        return applied or wanted >= SNAPSHOT_MAX_DEPTH
 
     async def _set_snapshot_depth(self, udid: str, depth: int, *, force: bool = False) -> bool:
         """Put the session at `depth` for this request's reads that follow.
@@ -1899,14 +1905,13 @@ class WdaBackend:
             else self._source_timeout(udid)
         )
         start = time.perf_counter()
-        # Wanted before the section, so it puts back this read's depth and
-        # not the request's last one (#880 review).
-        _want_depth(udid, target_depth)
         try:
             # The depth and the read in one section, so no other request's
             # depth lands between them (#880). The fallback below runs outside
             # it: its probes and queries take the lock as they need it.
-            async with self._own_depth(udid):
+            # Only the lock: `_require_depth` sets this read's depth itself,
+            # so the request's previous one is not put back first.
+            async with self._own_depth(udid, apply=False):
                 await self._require_depth(udid, target_depth)
                 start = time.perf_counter()
                 resp = await self._request(
@@ -1980,14 +1985,13 @@ class WdaBackend:
             else self._source_timeout(udid)
         )
         start = time.perf_counter()
-        # Wanted before the section, so it puts back this read's depth and
-        # not the request's last one (#880 review).
-        _want_depth(udid, target_depth)
         try:
             # The depth and the read in one section, so no other request's
             # depth lands between them (#880). The fallback below runs outside
             # it: its probes and queries take the lock as they need it.
-            async with self._own_depth(udid):
+            # Only the lock: `_require_depth` sets this read's depth itself,
+            # so the request's previous one is not put back first.
+            async with self._own_depth(udid, apply=False):
                 await self._require_depth(udid, target_depth)
                 start = time.perf_counter()
                 resp = await self._request(
