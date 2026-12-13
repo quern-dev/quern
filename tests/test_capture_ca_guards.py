@@ -517,7 +517,7 @@ class TestSkipCertCheckIsDeprecated:
     def test_the_cli_flag_says_so(self, capsys):
         """A list starting with an exclusion is refused right after the warning,
         before anything is written: no config, no signal to a running server."""
-        from server import main
+        from server.cli import local_capture as main
 
         with pytest.raises(SystemExit):
             main._cmd_enable_local_capture(["!123"], skip_cert_check=True)
