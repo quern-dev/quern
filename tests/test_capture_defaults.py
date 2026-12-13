@@ -240,7 +240,7 @@ class TestTheCLIWidensWhatItWrites:
 
     def _run(self, monkeypatch, tmp_path, names):
         from server import config as cfg
-        from server import main as m
+        from server.cli import local_capture as m
 
         monkeypatch.setattr(cfg, "USER_CONFIG_FILE", tmp_path / "config.json")
         # The cert gate talks to devices; this command's subject is the list.
@@ -518,7 +518,7 @@ class TestAnExclusionFirstListIsRefused:
         import pytest
 
         from server import config as cfg
-        from server import main as m
+        from server.cli import local_capture as m
 
         monkeypatch.setattr(cfg, "USER_CONFIG_FILE", tmp_path / "config.json")
         monkeypatch.setattr(m, "_local_capture_cert_gate", lambda *a, **k: None)
@@ -534,7 +534,7 @@ class TestAnExclusionFirstListIsRefused:
 
     def test_the_cli_allows_it_when_asked(self, monkeypatch, tmp_path):
         from server import config as cfg
-        from server import main as m
+        from server.cli import local_capture as m
 
         monkeypatch.setattr(cfg, "USER_CONFIG_FILE", tmp_path / "config.json")
         monkeypatch.setattr(m, "_local_capture_cert_gate", lambda *a, **k: None)
