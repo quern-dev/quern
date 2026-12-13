@@ -1295,7 +1295,7 @@ class DeviceController(DeviceControllerUI):
         Only that failure is waited through. Any other is the answer at once,
         as the read itself would give it.
         """
-        from server.device.controller_ui import screen_not_ready
+        from server.device.ui.lookup import screen_not_ready
 
         limit = self.SCREEN_READY_TIMEOUT if timeout is None else timeout
         start = time.monotonic()

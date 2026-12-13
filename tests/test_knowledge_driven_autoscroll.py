@@ -54,7 +54,7 @@ def _controller(registry: LandmarkRegistry | None):
 
 async def _tap(ctrl, **kwargs):
     with patch(
-        "server.device.controller_ui._capture_screenshot", AsyncMock(return_value=None),
+        "server.device.ui.lookup._capture_screenshot", AsyncMock(return_value=None),
     ):
         return await ctrl.tap_element(label="Nope", **kwargs)
 
@@ -303,7 +303,7 @@ class TestTheReportSurvivesTheDetailsThatWereWrong:
         ctrl = _controller(None)
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.tap_element(
@@ -337,7 +337,7 @@ class TestAndroidSaysWhenItSwept:
         ctrl = self._android(backend)
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.tap_element(identifier="nope")
@@ -354,7 +354,7 @@ class TestAndroidSaysWhenItSwept:
         ctrl = self._android(backend)
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.tap_element(identifier="nope")
@@ -375,7 +375,7 @@ class TestASuccessfulTapAlsoReportsTheSweep:
         ctrl._ui_backend = MagicMock(return_value=MagicMock(tap=AsyncMock()))
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.tap_element(label="Target", skip_stability_check=True)
@@ -392,7 +392,7 @@ class TestASuccessfulTapAlsoReportsTheSweep:
         ctrl._ui_backend = MagicMock(return_value=MagicMock(tap=AsyncMock()))
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.tap_element(label="Here", skip_stability_check=True)
@@ -469,7 +469,7 @@ class TestAndroidGetsAdviceThatWorksOnAndroid:
 
     async def _miss_off_the_fast_path(self, ctrl):
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             # element_type keeps it off the selector path

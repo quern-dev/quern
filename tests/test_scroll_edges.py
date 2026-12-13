@@ -201,7 +201,7 @@ class TestTheAnswerSaysWhy:
     async def test_a_tap_element_miss_carries_the_ends(self):
         ctrl = self._ctrl()
         ctrl.get_ui_elements = AsyncMock(return_value=([], UDID))
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)):
             result = await ctrl.tap_element(label="Row 150")
         assert result["status"] == "not_found"
@@ -283,7 +283,7 @@ class TestTheFixedSleepIsGone:
 
         async def sleep(t):
             sleeps.append(t)
-        with patch("server.device.controller_ui.asyncio.sleep", sleep):
+        with patch("server.device.ui.tap.asyncio.sleep", sleep):
             result = await ctrl.tap_element(label="Row 150", skip_stability_check=skip)
         assert result["status"] == "ok"
         assert sleeps == slept

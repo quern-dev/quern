@@ -9,6 +9,7 @@ import contextvars
 from server.device.element_types import equivalence
 from server.device.ui_elements import (
     find_element,
+    generate_screen_summary,
     matched_by_title,
 )
 from server.models import (
@@ -288,3 +289,58 @@ def _note_merged_label(result: dict, label: str | None, element: UIElement,
     if pushed and matched_by_title(element, label):
         via = result.get("matched_via")
         result["matched_via"] = f"merged_label; {via}" if via else "merged_label"
+
+
+# Read as `ui_lookup._capture_screenshot`, never imported by name: a wait's
+# miss and a tap's both call it, and tests patch it here to keep a screenshot
+# from being taken, so there is one binding to patch wherever the callers live.
+async def _capture_screenshot(controller, udid: str, label: str) -> str | None:
+    """Best-effort screenshot capture. Returns file path or None."""
+    from server import screenshots
+
+    return await screenshots.capture(controller, udid, label)
+
+
+#: What a simulator's accessibility read says while SpringBoard is still
+#: starting after a boot (sim-bridge): the screen is not readable *yet*.
+SCREEN_NOT_READY_MARKERS = ("Failed to query accessibility tree",)
+
+
+def screen_not_ready(error: BaseException) -> bool:
+    """Whether a read failed only because the screen is not readable yet,
+    which waiting cures -- not a busy screen, a crash or a missing device,
+    which it does not."""
+    return isinstance(error, DeviceError) and any(
+        m in str(error) for m in SCREEN_NOT_READY_MARKERS)
+
+
+def _build_screen_context(elements: list[UIElement]) -> dict:
+    """Build a lightweight screen context dict from an existing elements list.
+
+    Used to enrich error responses so callers know what screen the app is on
+    when an action fails. Uses max_elements=10 for compact output.
+    """
+    try:
+        summary = generate_screen_summary(elements, max_elements=10)
+        return {
+            "screen_title": summary.get("screen_title", ""),
+            "summary": summary.get("summary", ""),
+            "element_count": summary.get("element_count", 0),
+            "interactive_elements": summary.get("interactive_elements", []),
+        }
+    except Exception:
+        return {}  # best-effort — don't mask the original error
+
+
+def _effective_filter_label(
+    label: str | None,
+    label_contains: str | None,
+    label_prefix: str | None,
+) -> str | None:
+    """Return the label value to use for get_ui_elements filter_label.
+
+    get_ui_elements uses filter_label for exact match optimization during
+    parsing. For contains/prefix, we skip that optimization (return None)
+    since the filter is applied post-parse by find_element.
+    """
+    return label

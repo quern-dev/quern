@@ -20,7 +20,7 @@ from tests.test_wait_probe_when_needed import SIM, _controller, _row, _Sim
 
 @pytest.fixture(autouse=True)
 def _no_screenshot():
-    with patch("server.device.controller_ui._capture_screenshot",
+    with patch("server.device.ui.lookup._capture_screenshot",
                AsyncMock(return_value=None)):
         yield
 

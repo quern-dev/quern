@@ -32,7 +32,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from server.device.controller_ui import _READ_BY, DeviceControllerUI
+from server.device.controller_ui import DeviceControllerUI
+from server.device.ui.lookup import _READ_BY
 from server.models import DeviceError, UIElement
 
 SCREEN = {"width": 393, "height": 852}
@@ -327,7 +328,7 @@ async def test_a_row_above_turns_the_sweep_around_at_the_bottom(monkeypatch):
     iPhone 11 -- swiping at an end that could not move. Blind, as a list
     whose rows carry no numbered identifiers is swept.
     """
-    monkeypatch.setattr("server.device.controller_ui._index_direction", lambda *a: None)
+    monkeypatch.setattr("server.device.ui.scroll._index_direction", lambda *a: None)
     screen = ListScreen().at_bottom()
     found = await _sweep(screen, "row_3")
 
@@ -587,7 +588,7 @@ async def test_the_deadline_can_end_the_sweep_mid_run(caplog):
     screen = Slow()
     with (
         caplog.at_level(logging.INFO, logger="server.device"),
-        patch("server.device.controller_ui.time.perf_counter", clock),
+        patch("server.device.ui.scroll.time.perf_counter", clock),
     ):
         found = await _sweep(screen, "row_150", deadline_s=50.0)
 
@@ -609,7 +610,7 @@ async def test_a_slow_success_is_traced(caplog):
     screen = Slow()
     with (
         caplog.at_level(logging.INFO, logger="server.device"),
-        patch("server.device.controller_ui.time.perf_counter", clock),
+        patch("server.device.ui.scroll.time.perf_counter", clock),
     ):
         found = await _sweep(screen, "row_150", deadline_s=100.0)
 
@@ -691,7 +692,7 @@ async def test_a_label_changing_in_place_does_not_hide_the_bottom(monkeypatch):
     Counted as movement it stopped end detection outright: from the bottom, a
     search for a row above swiped down 20 times first. Blind, as M25.
     """
-    monkeypatch.setattr("server.device.controller_ui._index_direction", lambda *a: None)
+    monkeypatch.setattr("server.device.ui.scroll._index_direction", lambda *a: None)
     screen = ListScreen(ticking=True).at_bottom()
     found = await _sweep(screen, "row_3")
 
@@ -1023,7 +1024,7 @@ async def test_a_settle_never_outlives_the_deadline():
             return await super().wait_for_settle(udid=udid, timeout=timeout)
 
     screen = Settling(controlled=False)
-    with patch("server.device.controller_ui.time.perf_counter", clock):
+    with patch("server.device.ui.scroll.time.perf_counter", clock):
         await _sweep(screen, "row_missing", max_swipes=3, deadline_s=4.0)
 
     assert timeouts, "the idb path did not settle at all"
@@ -1153,7 +1154,7 @@ async def test_a_pushed_sweep_starts_its_upward_swipes_below_a_tall_header():
 
 @pytest.mark.asyncio
 async def test_a_usual_header_leaves_the_swipes_where_they_were():
-    from server.device.controller_ui import _header_bottom
+    from server.device.ui.scroll_geometry import _header_bottom
 
     bar = [UIElement(type="Button", identifier="back", label="Back",
                      frame={"x": 8, "y": 52, "width": 60, "height": 36})]
@@ -1240,7 +1241,7 @@ async def test_a_numbered_row_below_is_swept_down_first():
 @pytest.mark.asyncio
 async def test_a_numbering_that_misleads_turns_back_at_the_top(monkeypatch):
     """An app's numbering need not run down the list: up first, then the rest."""
-    monkeypatch.setattr("server.device.controller_ui._index_direction", lambda *a: False)
+    monkeypatch.setattr("server.device.ui.scroll._index_direction", lambda *a: False)
     screen = ListScreen()                      # at the top already
     found = await _sweep(screen, "row_150", max_swipes=40)
 
@@ -1250,7 +1251,7 @@ async def test_a_numbering_that_misleads_turns_back_at_the_top(monkeypatch):
 
 
 def test_the_numbering_is_read_only_when_it_says_something():
-    from server.device.controller_ui import _index_direction
+    from server.device.ui.scroll import _index_direction
 
     def seen(*ids):
         return {("Cell", i, ""): [(0, 0)] for i in ids}
@@ -1268,7 +1269,7 @@ def test_the_numbering_is_read_only_when_it_says_something():
 async def test_after_an_upward_start_the_way_down_keeps_its_whole_budget(monkeypatch):
     """Up swipes counted against the downward budget cut the way down short
     (CodeRabbit on #704): a misleading hint, then a long way down."""
-    monkeypatch.setattr("server.device.controller_ui._index_direction", lambda *a: False)
+    monkeypatch.setattr("server.device.ui.scroll._index_direction", lambda *a: False)
     # Three swipes from the top, row 150 twelve below it: four swipes up
     # (three and one that does not move), then twelve down. With 7, the way
     # down has 14 -- but 10 if the four up are charged to it.

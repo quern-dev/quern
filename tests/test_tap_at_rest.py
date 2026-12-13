@@ -300,7 +300,7 @@ class TestTapElement:
         ctrl.get_ui_elements = AsyncMock(return_value=([UIElement(
             type="Button", label="Slider",
             frame={"x": 0, "y": 0, "width": 100, "height": 50})], UDID))
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)):
             result = await ctrl.tap_element(label="Slider", skip_stability_check=False)
         assert "vanished" in result.get("fast_path", ""), result
@@ -319,9 +319,9 @@ class TestTapElement:
         el = UIElement(type="Button", label="Slider",
                        frame={"x": 0, "y": 0, "width": 100, "height": 50})
         ctrl.get_ui_elements = AsyncMock(side_effect=[([el], UDID), ([], UDID)])
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)), \
-                patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+                patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Slider")
         assert result["status"] == "not_found", result
         backend.tap.assert_not_called()
@@ -342,9 +342,9 @@ class TestTapElement:
         ctrl.get_ui_elements = AsyncMock(side_effect=[([at(0)], UDID), ([at(40)], UDID),
                                                       ([], UDID)])
         ctrl.wait_for_settle = AsyncMock(return_value={"settled": True})
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)), \
-                patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+                patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Slider")
         assert result["status"] == "not_found", result
         backend.tap.assert_not_called()
@@ -362,9 +362,9 @@ class TestTapElement:
         el = UIElement(type="Button", label="Slider",
                        frame={"x": 0, "y": 0, "width": 100, "height": 50})
         ctrl.get_ui_elements = AsyncMock(side_effect=[([el], UDID), ([], UDID)])
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)), \
-                patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+                patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Slider")
         assert result["status"] == "not_found"
         assert result["scroll"]["attempted"] is True
@@ -372,7 +372,7 @@ class TestTapElement:
 
     async def test_the_note_does_not_outlive_its_call(self):
         ctrl, backend = self._ctrl({"defer": "vanished"})
-        from server.device.controller_ui import _FAST_PATH_NOTE
+        from server.device.ui.lookup import _FAST_PATH_NOTE
 
         _FAST_PATH_NOTE.set("left over")
         backend.tap_by_selector = AsyncMock(return_value=self._tapped())
@@ -387,7 +387,7 @@ class TestTapElement:
         ctrl._last_ui_change[UDID] = time.monotonic()
         backend.tap_by_selector = AsyncMock(side_effect=[None, self._tapped()])
         backend.scroll_into_view = AsyncMock(return_value={"label": "Slider"})
-        with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+        with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
             await ctrl.tap_element(label="Slider", skip_stability_check=True)
         assert [c.kwargs["confirm_rest"] for c in backend.tap_by_selector.await_args_list] \
             == [False, False]
@@ -400,7 +400,7 @@ class TestTapElement:
         backend.tap_by_selector = AsyncMock(side_effect=[None, self._tapped(
             waited_ms=220, settled=True)])
         backend.scroll_into_view = AsyncMock(return_value={"label": "Slider"})
-        with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+        with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Slider")
         assert [c.kwargs["confirm_rest"] for c in backend.tap_by_selector.await_args_list] \
             == [False, True]

@@ -1042,7 +1042,7 @@ class TestScreenshotAnnotated:
         ctrl.simctl.screenshot = AsyncMock(return_value=fake_png)
         ctrl.idb.describe_all = AsyncMock(return_value=_FAKE_IDB_OUTPUT)
 
-        with patch("server.device.controller_ui.annotate_screenshot") as mock_annotate:
+        with patch("server.device.ui.tap.annotate_screenshot") as mock_annotate:
             mock_annotate.return_value = (b"annotated-png", "image/png")
             result_bytes, media_type = await ctrl.screenshot_annotated(scale=0.5)
 
@@ -2114,7 +2114,7 @@ class TestTapElementIosScroll:
         ctrl._ios_scroll_to_element = AsyncMock(return_value=self._target())
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.tap_element(
@@ -2131,7 +2131,7 @@ class TestTapElementIosScroll:
         ctrl._ios_scroll_to_element = AsyncMock(return_value=None)
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             # Explicit, because the default is now to ask the knowledge base
@@ -2190,7 +2190,7 @@ class TestTapElementAutoScroll:
         # with scrolling disabled, it falls through to the dump path → not_found
         ctrl.get_ui_elements = AsyncMock(return_value=([], "emulator-5554"))
 
-        with patch("server.device.controller_ui._capture_screenshot", AsyncMock(return_value=None)):
+        with patch("server.device.ui.lookup._capture_screenshot", AsyncMock(return_value=None)):
             result = await ctrl.tap_element(identifier="button_log", scroll_to_find=False)
         assert result["status"] == "not_found"
         backend.scroll_into_view.assert_not_called()

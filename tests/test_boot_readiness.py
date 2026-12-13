@@ -15,8 +15,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from server.device.controller import DeviceController
-from server.device.controller_ui import screen_not_ready
 from server.device.ios.coredevice_ax import ScreenTooBusy
+from server.device.ui.lookup import screen_not_ready
 from server.models import DeviceError, DeviceType, UIElement
 
 #: The real methods, before conftest's autouse fixture stands them in.

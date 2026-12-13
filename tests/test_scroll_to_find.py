@@ -346,7 +346,7 @@ async def test_a_slow_success_is_traced_not_just_a_failure(controller, caplog):
 
     with (
         caplog.at_level(logging.INFO, logger="server.device"),
-        patch("server.device.controller_ui.time.perf_counter", lambda: next(ticks)),
+        patch("server.device.ui.scroll.time.perf_counter", lambda: next(ticks)),
     ):
         found = await controller._ios_scroll_to_element(
             "SIM", label=None, identifier="item_1", max_swipes=5,

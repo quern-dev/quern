@@ -178,7 +178,7 @@ def test_the_scan_finds_the_patches_it_must_judge() -> None:
     """Guard the guard: it has to see string patches and module-object
     patches, or every patch would pass by not being looked at."""
     targets = _patch_targets()
-    assert ("server.device.controller_ui", "_capture_screenshot") in targets
+    assert ("server.device.ui.lookup", "_capture_screenshot") in targets
     assert ("server.main", "read_state") in targets
     assert len(targets) > 500
 
@@ -187,7 +187,10 @@ def test_the_scan_finds_the_patches_it_must_judge() -> None:
     ("module", "name", "readable"),
     [
         # read as a bare name in its own module
-        ("server.device.controller_ui", "_capture_screenshot", True),
+        ("server.device.ui.backend", "get_device_ui_reader", True),
+        # read through the module object from another module
+        # (`ui_lookup._capture_screenshot(...)` in controller_ui)
+        ("server.device.ui.lookup", "_capture_screenshot", True),
         # read through the module object elsewhere (`wda.start_driver(...)`)
         ("server.device.ios.wda", "start_driver", True),
         # read by a function-level `from server.config import ...`

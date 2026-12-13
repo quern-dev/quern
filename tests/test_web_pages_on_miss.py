@@ -20,8 +20,8 @@ import pytest
 
 from server.device import probing
 from server.device.controller import DeviceController
-from server.device.controller_ui import _web_content_hint
 from server.device.ios.sim_bridge import SimBridgeBackend, SimBridgeManager
+from server.device.ui.web_pages import _web_content_hint
 from server.device.ui_elements import parse_elements
 from server.models import DeviceError, DeviceType, UIElement, WaitCondition
 
@@ -108,7 +108,7 @@ def _controller(bridge: _Bridge, *, via_bridge: bool = True) -> DeviceController
 
 @pytest.fixture(autouse=True)
 def _no_screenshot():
-    with patch("server.device.controller_ui._capture_screenshot",
+    with patch("server.device.ui.lookup._capture_screenshot",
                AsyncMock(return_value=None)):
         yield
 

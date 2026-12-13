@@ -48,7 +48,7 @@ def _phone(monkeypatch, *, before: str, reads: list[str | None], secure: bool = 
     ctrl.wda_client._device_os_versions[PHONE] = "iOS 27.2.1"
     monkeypatch.setattr("server.device.ui.backend.get_device_ui_reader",
                         lambda: "coredevice")
-    monkeypatch.setattr("server.device.controller_ui.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr("server.device.ui.text_input.asyncio.sleep", AsyncMock())
     target = _field(before, type_="SecureTextField" if secure else "TextField")
     ctrl._find_text_field = AsyncMock(return_value=target)
     ctrl._read_field_value = AsyncMock(side_effect=reads)
