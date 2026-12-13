@@ -636,3 +636,29 @@ async def test_an_element_clear_keeps_its_depth_between_the_query_and_the_clear(
     await asyncio.wait_for(asyncio.create_task(clear_request()), 5)
     await asyncio.wait_for(asyncio.gather(*other), 5)
     assert [e for e in wda.log if e[0] == "write"] == [("write", "clear", 25)], wda.log
+
+
+async def test_a_session_replaced_while_the_depth_goes_on_gets_it_again():
+    # The depth landed on the old session; the new one starts at the full
+    # depth, so it is put on again before anything is sent.
+    import server.device.ios.wda_client as wc
+
+    client = WdaBackend.__new__(WdaBackend)
+    conn = wc._WdaConnection(base_url="http://wda", session_id="S1")
+    client._connections = {UDID: conn}
+    applied: list[str | None] = []
+
+    async def apply(udid, force):
+        applied.append(conn.session_id)
+        if len(applied) == 1:
+            conn.session_id = "S2"         # replaced meanwhile
+        return True
+
+    client._apply_wanted_depth = apply
+
+    async def request():
+        wc._want_depth(UDID, 12)
+        return await client._held_depth_session(UDID)
+
+    assert await _in_own_request(request()) == "S2"
+    assert applied == ["S1", "S2"]
