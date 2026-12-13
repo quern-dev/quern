@@ -76,6 +76,46 @@ for section in KNOWN:
         for loc in re.findall(r"`(\d+-\d+)`", chunk)[:5]:
             print(f"     at lines {loc}")
         print()
+# The badge layout (#886, first seen on #885). A body section is a <details>
+# whose <summary> is only a badge image and a count, the section named only in
+# the image alt text:
+#   <summary><sub><picture>...<img alt="Nitpick" src=".../review-finding-badges-..."/>
+#   </picture></sub> 1</summary> ... <li><div><strong>Title</strong></div>
+#   <div><code>path</code>, lines <code>612</code> ...
+# Matching text headings alone printed nothing for it: an empty section, which
+# is what a clean review prints. Every badge summary is a section, whatever its
+# alt says, so a badge nobody has seen yet still lands here rather than nowhere.
+# The headline badges ("**2 actionable comments inline** · <badge> 2") are not
+# in a <summary>: those are inline threads, listed above.
+BADGE = re.compile(r"<summary>\s*<sub>\s*<picture>.*?alt=\"([^\"]+)\".*?</picture>\s*</sub>\s*(\d+)\s*</summary>", re.S)
+TAG = re.compile(r"<(/?)details\b", re.I)
+
+def section_body(text, start):
+    """The rest of the <details> a summary belongs to: from `start` up to the
+    </details> that closes it, counting nested <details>. Without this a
+    section ran on to the next badge or the end of the text, picked up items
+    from blocks after it, and lost its read-it-by-hand notice (CodeRabbit,
+    #889)."""
+    depth = 1
+    for m in TAG.finditer(text, start):
+        depth += -1 if m.group(1) else 1
+        if depth == 0:
+            return text[start:m.start()]
+    return text[start:]
+
+ITEM = re.compile(r"<li>\s*<div>\s*<strong>(.*?)</strong>\s*</div>\s*<div>\s*<code>([^<]+)</code>(?:,\s*lines?\s*<code>([^<]+)</code>)?", re.S)
+for m in BADGE.finditer(text):
+    alt, count = m.group(1), m.group(2)
+    chunk = section_body(text, m.end())
+    print(f"{alt} comments ({count}):")
+    items = ITEM.findall(chunk)
+    for title, path, lines in items:
+        title = re.sub(r"<[^>]+>", "", title).strip()
+        print(f"   - {title}")
+        print(f"     at {path}" + (f" lines {lines}" if lines else ""))
+    if not items:
+        print("   (the section has no items this script can read -- read it by hand)")
+    print()
 for heading in re.findall(r"<summary>([^<]*\bcomments\b[^<]*)</summary>", text, re.I):
     if not any(k.lower() in heading.lower() for k in KNOWN) and "Prompt" not in heading:
         print(f"WARNING: an unrecognised findings section, read it by hand: {heading.strip()}")

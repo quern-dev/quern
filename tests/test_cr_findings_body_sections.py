@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,53 @@ UNKNOWN_SECTION = """<details>
 <summary>🤔 Speculative comments: 3</summary><blockquote>
 **Something nobody parses yet.**
 </blockquote></details>"""
+
+#: CodeRabbit's badge layout, from the real review on #885 (trimmed): the section
+#: is named only in an image's alt text, and the count follows the image. The
+#: headline line above it carries badges too, but those count inline threads.
+_BADGE = ('<sub><picture><source media="(prefers-color-scheme: dark)" srcset="https://'
+          'storage.googleapis.com/coderabbit_public_assets/review-finding-badges-v1/'
+          'no-dot-v2/{slug}-dark.svg" /><img width="72" height="16" alt="{alt}" src="'
+          'https://storage.googleapis.com/coderabbit_public_assets/review-finding-badges-v1/'
+          'no-dot-v2/{slug}.svg" /></picture></sub>')
+HEADLINE = ("**2 actionable comments inline** · " + _BADGE.format(alt="Minor", slug="minor")
+            + " 2\n\n<!-- actionable-inline:59bb -->\n")
+BADGE_FORMAT = HEADLINE + """<details>
+<summary>""" + _BADGE.format(alt="Nitpick", slug="nitpick") + """ 1</summary>
+<br>
+
+<dl><dd>
+<ol>
+<li><div><strong>Test that disabling active capture skips certificate preflight.</strong></div>
+<div><code>tests/test_cert_preflight.py</code>, lines <code>612</code> · <b>Q</b></div>
+<div>This test calls <code>_local_capture_cert_gate([])</code>.</div>
+<!-- ai-agent-prompt:start -->
+</li></ol></dd></dl></details>"""
+UNKNOWN_BADGE = """<details>
+<summary>""" + _BADGE.format(alt="Speculative", slug="speculative") + """ 1</summary>
+<ol><li><div><strong>Something nobody has named a section for yet.</strong></div>
+<div><code>server/x.py</code>, lines <code>3</code></div></li></ol></details>"""
+UNREADABLE_BADGE = """<details>
+<summary>""" + _BADGE.format(alt="Nitpick", slug="nitpick") + """ 2</summary>
+<p>findings in a shape nobody parses</p></details>"""
+
+
+#: An unreadable badge section, then an unrelated block holding an item of the
+#: same shape: the item is not the section's (CodeRabbit on #889).
+BADGE_THEN_OTHER = UNREADABLE_BADGE + """
+<details><summary>Review info</summary>
+<ol><li><div><strong>Not a finding of the section above.</strong></div>
+<div><code>server/elsewhere.py</code>, lines <code>9</code></div></li></ol></details>"""
+#: A section whose item nests its own <details>, as CodeRabbit nests the prompt
+#: block: the nested close must not end the section early.
+NESTED = """<details>
+<summary>""" + _BADGE.format(alt="Nitpick", slug="nitpick") + """ 2</summary>
+<ol><li><div><strong>The first finding, with a prompt block.</strong></div>
+<div><code>server/a.py</code>, lines <code>1</code></div>
+<details><summary>Prompt to fix</summary>do the thing</details></li>
+<li><div><strong>The second finding, after the nested block.</strong></div>
+<div><code>server/b.py</code>, lines <code>2</code></div></li></ol></details>"""
+
 
 GH_STUB = """#!/bin/bash
 # Only `gh pr view ... reviews,comments` returns anything: the review body
@@ -87,3 +135,43 @@ def test_an_unrecognised_section_is_reported_not_skipped(run_script):
     out = run_script(UNKNOWN_SECTION)
     assert "WARNING: an unrecognised findings section" in out, out
     assert "Speculative comments" in out
+
+
+def test_the_badge_layout_is_read(run_script: Callable[[str], str]) -> None:
+    """#886: on #885 a body nitpick printed as an empty section."""
+    out = run_script(BADGE_FORMAT)
+    assert "Nitpick comments (1):" in out, out
+    assert "skips certificate preflight" in out
+    assert "at tests/test_cert_preflight.py lines 612" in out
+
+
+def test_the_headline_badges_are_not_a_body_section(run_script: Callable[[str], str]) -> None:
+    """They count inline threads, which the first section already lists."""
+    out = run_script(HEADLINE)
+    assert "comments (" not in out, out
+
+
+def test_a_badge_nobody_has_seen_is_still_a_section(run_script: Callable[[str], str]) -> None:
+    out = run_script(UNKNOWN_BADGE)
+    assert "Speculative comments (1):" in out, out
+    assert "nobody has named a section for yet" in out
+
+
+def test_a_badge_section_whose_items_cannot_be_read_says_so(
+    run_script: Callable[[str], str],
+) -> None:
+    out = run_script(UNREADABLE_BADGE)
+    assert "Nitpick comments (2):" in out, out
+    assert "read it by hand" in out
+
+
+def test_a_section_ends_at_its_own_details(run_script: Callable[[str], str]) -> None:
+    out = run_script(BADGE_THEN_OTHER)
+    assert "Nitpick comments (2):" in out, out
+    assert "read it by hand" in out, "a later block's item was taken for the section's"
+    assert "Not a finding of the section above" not in out
+
+
+def test_a_nested_details_does_not_cut_a_section_short(run_script: Callable[[str], str]) -> None:
+    out = run_script(NESTED)
+    assert "The first finding" in out and "The second finding" in out, out
