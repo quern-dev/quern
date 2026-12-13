@@ -187,12 +187,18 @@ class TestTheProductionWiringIsPinned:
         obvious omission rather than a silent one."""
         import inspect
 
-        from server.device import controller_ui
+        from server.device.ui import tap, wait
 
-        src = inspect.getsource(controller_ui)
-        assert src.count("_identify_for_miss(") >= 3, (
-            "expected the definition plus both call sites -- tap_element's "
-            "not_found and wait_for_element's timeout"
+        # Each site where it lives: the helper and wait_for_element's timeout in
+        # the wait mixin, tap_element's not_found in the tap mixin. A count over
+        # one file would pass with a site gone from the other.
+        wait_src, tap_src = inspect.getsource(wait), inspect.getsource(tap)
+        assert "def _identify_for_miss(" in wait_src
+        assert wait_src.count("self._identify_for_miss(") >= 1, (
+            "wait_for_element's timeout no longer asks"
+        )
+        assert tap_src.count("self._identify_for_miss(") >= 1, (
+            "tap_element's not_found no longer asks"
         )
 
 

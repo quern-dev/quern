@@ -534,7 +534,7 @@ async def test_a_target_that_never_settled_says_so():
     """It was tapped where it was last read, and the answer was a bare ok:
     the give-up reached only the server log (#529)."""
     ctrl, backend = _moving(settled=False)
-    with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+    with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
         result = await _tap(ctrl, identifier="field_secure", skip=False)
     assert result["status"] == "ok"
     backend.tap.assert_awaited_once()
@@ -547,7 +547,7 @@ async def test_a_target_that_stopped_says_nothing():
     """Moved once, then held still across the wait: not moving, even when the
     whole-screen wait timed out on a spinner elsewhere (review)."""
     ctrl, backend = _moving(settled=False, still_moving=False)
-    with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+    with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
         result = await _tap(ctrl, identifier="field_secure", skip=False)
     assert result["status"] == "ok"
     assert "target_moving" not in result and "warning" not in result
@@ -557,14 +557,14 @@ async def test_a_target_still_moving_is_flagged_even_if_the_screen_read_settled(
     """The whole-screen check can be fooled (a fixed-beat toggle aliasing its
     captures); the target's own frames are the evidence (#529)."""
     ctrl, backend = _moving(settled=True, elapsed_ms=900.0)
-    with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+    with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
         result = await _tap(ctrl, identifier="field_secure", skip=False)
     assert result["status"] == "ok" and result["target_moving"] is True
 
 
 async def test_a_target_that_settled_says_nothing():
     ctrl, backend = _moving(settled=True, elapsed_ms=400.0, still_moving=False)
-    with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+    with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
         result = await _tap(ctrl, identifier="field_secure", skip=False)
     assert result["status"] == "ok"
     assert "target_moving" not in result and "warning" not in result
@@ -577,7 +577,7 @@ async def test_a_refusal_after_the_target_never_settled_says_why():
     ctrl._ui_backend.return_value.describe_point = AsyncMock(
         # Over the point (196.5, 480), neither inside the field nor around it.
         return_value=hit("Behind", 150, 440, 300, 50, "Button"))
-    with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+    with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
         result = await _tap(ctrl, identifier="field_secure", skip=False)
     assert result["status"] == "obstructed"
     backend.tap.assert_not_called()
@@ -608,7 +608,7 @@ async def test_a_frameless_recheck_with_nothing_after_is_not_found():
     ctrl, backend = _moving(settled=False)
     frameless = FIELD.model_copy(update={"frame": None})
     ctrl.get_ui_elements = AsyncMock(side_effect=[([FIELD], SIM), ([frameless], SIM), ([], SIM)])
-    with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+    with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
         result = await _tap(ctrl, identifier="field_secure", skip=False)
     assert result["status"] == "not_found", result
     backend.tap.assert_not_called()
@@ -623,7 +623,7 @@ async def test_a_moving_target_gone_off_screen_keeps_its_off_screen_reason():
         ([FIELD], SIM), ([FIELD.model_copy(update={"frame": {**FIELD.frame, "y": 380}})], SIM),
         ([off], SIM)])
     ctrl._screen_bounds[SIM] = (0.0, 0.0, 402.0, 874.0)
-    with patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+    with patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
         result = await _tap(ctrl, identifier="field_secure", skip=False)
     assert result["status"] == "obstructed"
     assert result["reason"] == "off_screen" and result["target_moving"] is True

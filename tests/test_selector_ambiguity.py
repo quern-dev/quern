@@ -266,7 +266,7 @@ class TestTapElementHandsAmbiguityToTheDumpPath:
         backend.scroll_into_view = AsyncMock(return_value={"label": "Twin"})
         with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)), \
-                patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
+                patch("server.device.ui.tap.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Twin")
         assert result["status"] == "ambiguous", result
         backend.tap.assert_not_called()

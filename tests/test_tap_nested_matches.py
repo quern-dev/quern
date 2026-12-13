@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
-from server.device import controller_ui
 from server.device.controller import DeviceController
+from server.device.ui import hit_testing
 from server.device.ui_elements import UIElement
 
 SIM = "AAAA-1111"
@@ -73,7 +73,7 @@ class TestFold:
     def test_nested_with_the_same_label_folds_into_the_outer(self):
         outer = self._m("Button", "More", 294, 773, 74, 54)
         inner = self._m("Image", "More", 319, 788, 25, 10)
-        kept, folded = controller_ui._fold_nested_matches([inner, outer])
+        kept, folded = hit_testing._fold_nested_matches([inner, outer])
         assert kept == [outer] and folded == [inner]
 
     def test_nested_with_a_different_label_stays(self):
@@ -81,13 +81,13 @@ class TestFold:
         labels are not known to be one control."""
         cell = self._m("Cell", "Wi-Fi, On", 0, 100, 390, 44)
         text = self._m("StaticText", "Wi-Fi", 16, 110, 60, 20)
-        kept, folded = controller_ui._fold_nested_matches([cell, text])
+        kept, folded = hit_testing._fold_nested_matches([cell, text])
         assert folded == [] and kept == [cell, text]
 
     def test_identical_frames_keep_the_control_not_its_text(self):
         text = self._m("StaticText", "Settings", 0, 100, 390, 44)
         cell = self._m("Cell", "Settings", 0, 100, 390, 44)
-        kept, folded = controller_ui._fold_nested_matches([text, cell])
+        kept, folded = hit_testing._fold_nested_matches([text, cell])
         assert kept == [cell] and folded == [text]
 
     def test_a_control_inside_a_control_stays_but_its_icon_folds(self):
@@ -95,19 +95,19 @@ class TestFold:
         cell = self._m("Cell", "Row", 0, 100, 390, 60)
         switch = self._m("Switch", "Row", 300, 110, 50, 30)
         icon = self._m("Image", "Row", 20, 110, 20, 20)
-        kept, folded = controller_ui._fold_nested_matches([icon, switch, cell])
+        kept, folded = hit_testing._fold_nested_matches([icon, switch, cell])
         assert kept == [switch, cell] and folded == [icon]
 
     def test_a_match_without_a_frame_is_never_folded(self):
         outer = self._m("Button", "More", 294, 773, 74, 54)
         frameless = UIElement(type="Image", label="More", identifier=None, frame=None)
-        kept, folded = controller_ui._fold_nested_matches([outer, frameless])
+        kept, folded = hit_testing._fold_nested_matches([outer, frameless])
         assert folded == [] and len(kept) == 2
 
     def test_two_controls_in_one_frame_stay_ambiguous(self):
         a = self._m("Button", "Go", 0, 0, 50, 50)
         b = self._m("Button", "Go", 0, 0, 50, 50)
-        kept, folded = controller_ui._fold_nested_matches([a, b])
+        kept, folded = hit_testing._fold_nested_matches([a, b])
         assert len(kept) == 2 and folded == []
 
     def test_a_container_never_absorbs(self):
@@ -115,11 +115,11 @@ class TestFold:
         labelled like a button on it (#490 review, CodeRabbit)."""
         alert = self._m("Alert", "Delete", 60, 300, 270, 140)
         button = self._m("Button", "Delete", 200, 400, 120, 40)
-        kept, folded = controller_ui._fold_nested_matches([alert, button])
+        kept, folded = hit_testing._fold_nested_matches([alert, button])
         assert folded == []
         app = self._m("Application", "Settings", 0, 0, 393, 852)
         text = self._m("StaticText", "Settings", 20, 100, 80, 20)
-        kept, folded = controller_ui._fold_nested_matches([app, text])
+        kept, folded = hit_testing._fold_nested_matches([app, text])
         assert folded == []
 
     def test_unlabelled_matches_never_fold(self):
@@ -127,13 +127,13 @@ class TestFold:
         empty labels are not the same label."""
         outer = self._m("Button", "", 0, 100, 390, 200, ident="card")
         inner = self._m("Image", "", 300, 110, 40, 40, ident="card")
-        kept, folded = controller_ui._fold_nested_matches([outer, inner])
+        kept, folded = hit_testing._fold_nested_matches([outer, inner])
         assert folded == []
 
     def test_labels_compare_without_case_or_padding(self):
         outer = self._m("Button", "More", 0, 0, 100, 50)
         inner = self._m("Image", " more ", 10, 10, 20, 20)
-        kept, folded = controller_ui._fold_nested_matches([outer, inner])
+        kept, folded = hit_testing._fold_nested_matches([outer, inner])
         assert folded == [inner]
 
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
-from server.device.controller_ui import _sharing_the_point
+from server.device.ui.hit_testing import _sharing_the_point
 from server.models import UIElement
 from tests.test_coredevice_ax import PHONE, SETTINGS, _phone_controller, parse_push
 

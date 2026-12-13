@@ -24,8 +24,8 @@ from httpx import ASGITransport, AsyncClient
 from server.config import ServerConfig
 from server.device import gestures
 from server.device.controller import DeviceController
-from server.device.controller_ui import _hold
 from server.device.ios.sim_bridge import SimBridgeBackend, SimBridgeManager
+from server.device.ui.tap import _hold
 from server.main import create_app
 from server.models import (
     DeviceError,

@@ -163,8 +163,9 @@ class TestTheDispatcherDoesNotHardcodeAToolName:
         it has to be reading those files, not just the one they left."""
         names = {path.name for path in self.SOURCES}
         assert {
-            "controller_ui.py", "device_state.py", "occlusion.py",
-            "text_input.py", "web_inspector.py",
+            "controller_ui.py", "backend.py", "tree.py", "wait.py", "scroll.py",
+            "tap.py", "device_state.py", "occlusion.py", "text_input.py",
+            "web_inspector.py",
         } <= names
 
     @pytest.mark.parametrize(
@@ -206,12 +207,15 @@ class TestTheDispatcherDoesNotHardcodeAToolName:
 
     def test_the_source_file_was_actually_read(self):
         """And that it read the real file rather than an empty string."""
-        # The dispatcher on its own: joined with the mixins, an empty read of
-        # it would still pass on their text.
-        source = (self.DEVICE / "controller_ui.py").read_text(encoding="utf-8")
+        # Each file on its own, so an empty read of one cannot pass on the
+        # others' text. controller_ui.py is only the class and its mixins now;
+        # `_backend_name` itself lives in backend.py.
+        sources = {path.name: path.read_text(encoding="utf-8") for path in self.SOURCES}
 
-        assert "_backend_name" in source
-        assert len(source) > 10_000, "the dispatcher source looks truncated"
+        assert all(sources.values()), [n for n, s in sources.items() if not s]
+        assert "class DeviceControllerUI(" in sources["controller_ui.py"]
+        assert "def _backend_name" in sources["backend.py"]
+        assert sum(map(len, sources.values())) > 100_000, "the dispatcher source looks truncated"
 
 
 class TestASimBridgeFailureReachesTheCaller:

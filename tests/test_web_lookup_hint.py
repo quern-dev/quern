@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from server.device.controller import DeviceController
-from server.device.controller_ui import _web_content_hint
+from server.device.ui.web_pages import _web_content_hint
 from server.models import DeviceError, DeviceType, UIElement, WaitCondition
 
 

@@ -283,7 +283,7 @@ class TestTheFixedSleepIsGone:
 
         async def sleep(t):
             sleeps.append(t)
-        with patch("server.device.controller_ui.asyncio.sleep", sleep):
+        with patch("server.device.ui.tap.asyncio.sleep", sleep):
             result = await ctrl.tap_element(label="Row 150", skip_stability_check=skip)
         assert result["status"] == "ok"
         assert sleeps == slept

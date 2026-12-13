@@ -23,7 +23,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from server.device import controller_ui
 from server.device.controller import DeviceController
 from server.device.ios.wda_client import ACTION_SNAPSHOT_DEPTH, SNAPSHOT_MAX_DEPTH
 from server.device.ui import lookup as ui_lookup
@@ -127,13 +126,13 @@ def _no_deep_source(ctrl):
 class TestTheLookup:
     async def test_a_miss_at_the_action_depth_is_found_deeper(self, phone):
         ctrl, wda = phone
-        controller_ui._begin_lookup()
+        ui_lookup._begin_lookup()
         elements, _ = await ctrl.get_ui_elements(
             PHONE, filter_identifier=WIFI,
             snapshot_depth=ACTION_SNAPSHOT_DEPTH, deepen_on_miss=True,
         )
         assert [e.identifier for e in elements] == [WIFI]
-        assert controller_ui._DEEPENED.get() == SNAPSHOT_MAX_DEPTH
+        assert ui_lookup._DEEPENED.get() == SNAPSHOT_MAX_DEPTH
 
     async def test_the_deep_query_is_bounded_and_never_re_sent(self, phone):
         ctrl, wda = phone
@@ -144,7 +143,7 @@ class TestTheLookup:
         deep = wda.deep_queries()
         assert deep, "no deeper query ran"
         assert all(q.get("no_resend") is True for q in deep)
-        assert all(q.get("timeout") == controller_ui.DEEP_QUERY_TIMEOUT for q in deep)
+        assert all(q.get("timeout") == ui_lookup.DEEP_QUERY_TIMEOUT for q in deep)
         _no_deep_source(ctrl)
 
     async def test_a_dense_screen_is_not_queried_deeper(self, phone, monkeypatch):
@@ -153,13 +152,13 @@ class TestTheLookup:
         ctrl, wda = phone
         monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
         wda.delay = 0.08
-        controller_ui._begin_lookup()
+        ui_lookup._begin_lookup()
         await ctrl.get_ui_elements(
             PHONE, filter_identifier=WIFI, snapshot_depth=ACTION_SNAPSHOT_DEPTH,
             deepen_on_miss=True,
         )
         assert wda.deep_queries() == []
-        assert controller_ui._DEEPEN_TRIED.get() is False
+        assert ui_lookup._DEEPEN_TRIED.get() is False
 
     async def test_a_deep_miss_puts_the_shallow_depth_back(self, phone):
         ctrl, wda = phone
@@ -277,7 +276,7 @@ class TestTheOtherActions:
         # "queried again" could only come from the stale flag.
         monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
         wda.delay = 0.08
-        controller_ui._DEEPEN_TRIED.set(True)
+        ui_lookup._DEEPEN_TRIED.set(True)
         with pytest.raises(DeviceError) as err:
             await ctrl.get_element(identifier="absent")
         assert wda.deep_queries() == [], "a deeper look ran, so this checks nothing"
@@ -291,7 +290,7 @@ class TestTheOtherActions:
         shallow_polls = {"n": 0}
 
         async def appearing(udid, using, value, **kw):
-            if kw.get("timeout") != controller_ui.DEEP_QUERY_TIMEOUT:
+            if kw.get("timeout") != ui_lookup.DEEP_QUERY_TIMEOUT:
                 shallow_polls["n"] += 1
             if shallow_polls["n"] < 4:  # not there yet
                 wda.queries.append({"depth": wda.depth, "value": value, **kw})
@@ -1264,7 +1263,7 @@ class TestTheFloorReviewFindings:
         # Dense: no deeper look runs, so only a stale flag could claim one.
         monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
         wda.delay = 0.08
-        controller_ui._DEEPEN_TRIED.set(True)
+        ui_lookup._DEEPEN_TRIED.set(True)
         result = await ctrl.scroll_to_element(identifier="absent", max_swipes=1)
         assert wda.deep_queries() == [], "a deeper look ran, so this checks nothing"
         assert result["status"] == "not_found"

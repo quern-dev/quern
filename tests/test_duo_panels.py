@@ -177,7 +177,7 @@ async def test_the_annotated_screenshot_is_of_the_lit_panel_too():
     ctrl = _controller(lit=INNER)
     ctrl.get_ui_elements = AsyncMock(return_value=([], DUO))
     from unittest.mock import patch
-    with patch("server.device.controller_ui.annotate_screenshot", return_value=(b"x", "image/png")):
+    with patch("server.device.ui.tap.annotate_screenshot", return_value=(b"x", "image/png")):
         await ctrl.screenshot_annotated(udid=DUO)
     ctrl.simctl.screenshot.assert_awaited_once_with(DUO, display=3)
 

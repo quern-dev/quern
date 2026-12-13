@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from server.device.controller_ui import PUSHED_ABSENT_NOTE, PUSHED_MISS_DETAIL
 from server.device.ios.coredevice_ax import AppExitedDuringRead, CoreDeviceAxReader
 from server.device.ios.wda_client import ACTION_SNAPSHOT_DEPTH
+from server.device.ui.lookup import PUSHED_ABSENT_NOTE, PUSHED_MISS_DETAIL
 from server.device.ui_elements import find_element, parse_elements
 from server.models import DeviceError, UIElement, WaitCondition
 from tests.test_coredevice_ax import PHONE, SETTINGS, _phone_controller, parse_push
