@@ -12,6 +12,7 @@ Connection strategy:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import enum
 import logging
@@ -38,6 +39,22 @@ from server.models import (
 logger = logging.getLogger(__name__)
 
 WDA_PORT = 8100
+
+#: The snapshot depth this request last set, per device (#880). WDA's
+#: snapshotMaxDepth is one setting on the session, shared by every request
+#: on the device, and a query walks at whatever it holds when it runs. A
+#: request that set a depth and then queried could be overtaken in between:
+#: a deep hit's follow-up lookups ran at another request's shallow depth and
+#: missed the element, and a shallow read could walk the full tree. So each
+#: query re-applies its own request's depth under the device's depth lock
+#: (`_own_depth`). A context variable, so it is the request's -- the
+#: deep-hit handoff (`_DEEPENED`) already travels the same way.
+_WANTED_DEPTH: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar(
+    "_wda_wanted_depth", default=None)
+#: Devices whose depth lock this context holds, so a section inside a
+#: section (`element_attribute`'s query) does not wait on itself.
+_DEPTH_HELD: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
+    "_wda_depth_held", default=frozenset())
 WDA_TIMEOUT = 10.0  # seconds for HTTP requests
 # seconds for tap/swipe/type — WDA serializes requests,
 # so actions queue behind slow queries
@@ -387,6 +404,8 @@ class WdaBackend:
         self._failed_start: dict[str, tuple[float, str]] = {}
         # Per-device lock for session creation (prevents parallel _ensure_session races)
         self._session_locks: dict[str, asyncio.Lock] = {}
+        #: Per-device lock over a depth and the read that relies on it (#880).
+        self._depth_locks: dict[str, asyncio.Lock] = {}
         #: Seconds the last `/source` ran before timing out, per device, or
         #: absent once a read succeeds. Read by the summary so a fallback is
         #: reported rather than passed off as the screen -- see
@@ -1041,7 +1060,49 @@ class WdaBackend:
 
             return session_id
 
+    @contextlib.asynccontextmanager
+    async def _own_depth(self, udid: str, *, force: bool = False):  # noqa: ANN202
+        """Hold the device's depth lock with the session at this request's
+        depth (#880): the depth it last set, put back first if another request
+        moved it. Yields whether the session is known to be there -- True when
+        this request has set none, since then it relies on nothing.
+
+        Taken once per context: a section inside a section re-applies the
+        depth and does not wait for the lock it holds.
+        """
+        held = _DEPTH_HELD.get()
+        if udid in held:
+            yield await self._apply_wanted_depth(udid, force)
+            return
+        # Through vars(): a backend made without __init__ (tests build them
+        # with __new__) has no dict of its own yet.
+        lock = vars(self).setdefault("_depth_locks", {}).setdefault(udid, asyncio.Lock())
+        async with lock:
+            token = _DEPTH_HELD.set(held | {udid})
+            try:
+                yield await self._apply_wanted_depth(udid, force)
+            finally:
+                _DEPTH_HELD.reset(token)
+
+    async def _apply_wanted_depth(self, udid: str, force: bool) -> bool:
+        wanted = (_WANTED_DEPTH.get() or {}).get(udid)
+        if wanted is None:
+            return True
+        return await self._apply_snapshot_depth(udid, wanted, force=force)
+
     async def _set_snapshot_depth(self, udid: str, depth: int, *, force: bool = False) -> bool:
+        """Put the session at `depth` for this request's reads that follow.
+
+        Recorded as the request's own depth, which every query it makes then
+        runs at, under the device's depth lock, whatever another request set
+        in between (#880). True when the session is known to be at `depth`.
+        """
+        _WANTED_DEPTH.set({**(_WANTED_DEPTH.get() or {}), udid: depth})
+        async with self._own_depth(udid, force=force) as at_depth:
+            return at_depth
+
+    async def _apply_snapshot_depth(self, udid: str, depth: int, *,
+                                    force: bool = False) -> bool:
         """Update WDA snapshotMaxDepth if it differs from the current value.
 
         True when the session is known to be at `depth`. A failure -- an
@@ -1624,16 +1685,18 @@ class WdaBackend:
             path = "/elements"
 
         try:
-            resp = await self._request(
-                "post", udid, path, use_session=True,
-                timeout=timeout or SKELETON_QUERY_TIMEOUT,
-                # `no_resend`: a timeout is an answer, not a dropped line. The
-                # default re-sends once on a fresh connection, which on a slow
-                # walk queues a second one behind the first on WDA's one-at-a-
-                # time runner and drops a phone's forward (#470 review).
-                raise_on_timeout=no_resend,
-                json={"using": using, "value": value},
-            )
+            async with self._own_depth(udid):
+                resp = await self._request(
+                    "post", udid, path, use_session=True,
+                    timeout=timeout or SKELETON_QUERY_TIMEOUT,
+                    # `no_resend`: a timeout is an answer, not a dropped line.
+                    # The default re-sends once on a fresh connection, which
+                    # on a slow walk queues a second one behind the first on
+                    # WDA's one-at-a-time runner and drops a phone's forward
+                    # (#470 review).
+                    raise_on_timeout=no_resend,
+                    json={"using": using, "value": value},
+                )
         except httpx.TimeoutException as exc:
             logger.info("Element query timed out, not re-sent (%s=%s) on %s",
                         using, value, udid[:8])
@@ -1775,18 +1838,22 @@ class WdaBackend:
         # Always ensure depth is set — covers stale sessions where the
         # settings POST in _ensure_session failed silently.
         target_depth = snapshot_depth if snapshot_depth is not None else SNAPSHOT_MAX_DEPTH
-        await self._require_depth(udid, target_depth)
-
         effective_timeout = (
             source_timeout if source_timeout is not None
             else self._source_timeout(udid)
         )
         start = time.perf_counter()
         try:
-            resp = await self._request(
-                "get", udid, "/source", params={"format": "json"},
-                timeout=effective_timeout, raise_on_timeout=True,
-            )
+            # The depth and the read in one section, so no other request's
+            # depth lands between them (#880). The fallback below runs outside
+            # it: its probes and queries take the lock as they need it.
+            async with self._own_depth(udid):
+                await self._require_depth(udid, target_depth)
+                start = time.perf_counter()
+                resp = await self._request(
+                    "get", udid, "/source", params={"format": "json"},
+                    timeout=effective_timeout, raise_on_timeout=True,
+                )
         except httpx.TimeoutException:
             elapsed = (time.perf_counter() - start) * 1000
             logger.warning(
@@ -1849,18 +1916,22 @@ class WdaBackend:
             source_timeout: Override /source timeout in seconds (default: auto per device).
         """
         target_depth = snapshot_depth if snapshot_depth is not None else SNAPSHOT_MAX_DEPTH
-        await self._require_depth(udid, target_depth)
-
         effective_timeout = (
             source_timeout if source_timeout is not None
             else self._source_timeout(udid)
         )
         start = time.perf_counter()
         try:
-            resp = await self._request(
-                "get", udid, "/source", params={"format": "json"},
-                timeout=effective_timeout, raise_on_timeout=True,
-            )
+            # The depth and the read in one section, so no other request's
+            # depth lands between them (#880). The fallback below runs outside
+            # it: its probes and queries take the lock as they need it.
+            async with self._own_depth(udid):
+                await self._require_depth(udid, target_depth)
+                start = time.perf_counter()
+                resp = await self._request(
+                    "get", udid, "/source", params={"format": "json"},
+                    timeout=effective_timeout, raise_on_timeout=True,
+                )
         except httpx.TimeoutException:
             elapsed = (time.perf_counter() - start) * 1000
             logger.warning(
@@ -2222,6 +2293,14 @@ class WdaBackend:
             using, value = "predicate string", f"label == '{escaped}'"
         else:
             return None
+        # One section over the query and the attribute read: the element is
+        # resolved again for the read, at whatever depth the session holds
+        # (#880).
+        async with self._own_depth(udid):
+            return await self._attribute_of(udid, name, using, value, center)
+
+    async def _attribute_of(self, udid: str, name: str, using: str, value: str,
+                            center: tuple[float, float]):  # noqa: ANN202
         candidates = await self.find_elements_by_query(udid, using, value)
         cx, cy = center
 
