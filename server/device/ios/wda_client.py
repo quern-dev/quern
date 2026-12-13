@@ -53,6 +53,11 @@ WDA_PORT = 8100
 #: deep-hit handoff (`_DEEPENED`) already travels the same way.
 _WANTED_DEPTH: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar(
     "_wda_wanted_depth", default=None)
+def _want_depth(udid: str, depth: int) -> None:
+    """Record `depth` as this request's own on `udid` (#880)."""
+    _WANTED_DEPTH.set({**(_WANTED_DEPTH.get() or {}), udid: depth})
+
+
 #: Devices whose depth lock this context holds, so a section inside a
 #: section (`element_attribute`'s query) does not wait on itself.
 _DEPTH_HELD: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
@@ -1103,9 +1108,37 @@ class WdaBackend:
         runs at, under the device's depth lock, whatever another request set
         in between (#880). True when the session is known to be at `depth`.
         """
-        _WANTED_DEPTH.set({**(_WANTED_DEPTH.get() or {}), udid: depth})
+        _want_depth(udid, depth)
         async with self._own_depth(udid, force=force) as at_depth:
             return at_depth
+
+    async def _held_depth_session(self, udid: str) -> str | None:
+        """Just before a send inside a held section: this request's depth on
+        the session the send will use, or a refusal (adversarial review of
+        #884).
+
+        The session can be replaced under a held read -- by this request's
+        own reconnect or invalid-session retry, or by a request that holds no
+        depth lock, such as a tap -- and a replacement starts at the full
+        depth. Put back here, once per send, every one of those is covered.
+        Returns the session id to send on; None when the request has set no
+        depth, so it relies on nothing.
+        """
+        if (_WANTED_DEPTH.get() or {}).get(udid) is None:
+            return None
+        for _ in range(2):
+            before = getattr(self._connections.get(udid), "session_id", None)
+            applied = await self._apply_wanted_depth(udid, False)
+            after = getattr(self._connections.get(udid), "session_id", None)
+            if not applied:
+                break
+            if after is not None and after == before:
+                return after
+            # Replaced while the depth was going on: once more, on the new one.
+        raise DeviceError(
+            f"WDA's snapshot depth on {udid[:8]} could not be set on its current "
+            "session, so the request was not sent: read at another depth it could "
+            "miss the element or walk the full tree. Retry the call.", tool="wda")
 
     async def _apply_snapshot_depth(self, udid: str, depth: int, *,
                                     force: bool = False) -> bool:
@@ -1252,11 +1285,17 @@ class WdaBackend:
         On ConnectError/ReadError, automatically clears the stale connection,
         reconnects via _get_base_url(), and retries once.
         """
+        held = path != "/appium/settings" and udid in _DEPTH_HELD.get()
         if use_session:
             session_id = await self._ensure_session(udid)
+            if held:
+                session_id = await self._held_depth_session(udid) or session_id
             base_url = self._connections[udid].base_url
             url = f"{base_url}/session/{session_id}{path}"
         else:
+            if held:
+                # /source names no session, and reads at the current one's.
+                await self._held_depth_session(udid)
             base_url = await self._get_base_url(udid)
             url = f"{base_url}{path}"
         # Captured before the request so a failure drops *this* connection
@@ -1345,16 +1384,8 @@ class WdaBackend:
                     conn.session_id = None
                 self._current_depth.pop(udid, None)
                 logger.info("WDA session invalid on %s, recovering", udid[:8])
-                if path != "/appium/settings" and udid in _DEPTH_HELD.get():
-                    # A read that relies on its request's depth: the
-                    # replacement session starts at the full depth, so the
-                    # request's own goes back on it before the retry, or the
-                    # read is refused (CodeRabbit on #884).
-                    if not await self._apply_wanted_depth(udid, False):
-                        raise DeviceError(
-                            f"WDA's session on {udid[:8]} was replaced and its "
-                            "snapshot depth could not be set again, so the read "
-                            "was not retried. Retry the call.", tool="wda")
+                # Inside a held section the retry puts the request's depth
+                # on the replacement session first (`_held_depth_session`).
                 return await self._request(
                     method, udid, path, use_session=True,
                     timeout=timeout, raise_on_timeout=raise_on_timeout,
@@ -1676,11 +1707,13 @@ class WdaBackend:
         of them, and WDA's element swipe returned while the list still flung.
         The session must be at the depth the container was found at: WDA looks
         the element up again before scrolling. A write, so never re-sent.
+        Held at that depth through the write (#880 review).
         """
-        await self._write(
-            udid, f"/wda/element/{element_id}/scroll", action="scroll",
-            json={"direction": direction, "distance": distance},
-        )
+        async with self._own_depth(udid):
+            await self._write(
+                udid, f"/wda/element/{element_id}/scroll", action="scroll",
+                json={"direction": direction, "distance": distance},
+            )
 
     async def find_elements_by_query(
         self, udid: str, using: str, value: str,
@@ -1866,6 +1899,9 @@ class WdaBackend:
             else self._source_timeout(udid)
         )
         start = time.perf_counter()
+        # Wanted before the section, so it puts back this read's depth and
+        # not the request's last one (#880 review).
+        _want_depth(udid, target_depth)
         try:
             # The depth and the read in one section, so no other request's
             # depth lands between them (#880). The fallback below runs outside
@@ -1944,6 +1980,9 @@ class WdaBackend:
             else self._source_timeout(udid)
         )
         start = time.perf_counter()
+        # Wanted before the section, so it puts back this read's depth and
+        # not the request's last one (#880 review).
+        _want_depth(udid, target_depth)
         try:
             # The depth and the read in one section, so no other request's
             # depth lands between them (#880). The fallback below runs outside
@@ -2414,30 +2453,33 @@ class WdaBackend:
                     return el.get("_wda_element_id")
             return None
 
-        element_id = None
-        if identifier:
-            element_id = _centred_on_point(
-                await self.find_elements_by_query(udid, "accessibility id", identifier),
-            )
-        if element_id is None:
-            class_names = []
-            if element_type and element_type in class_map:
-                class_names.append(class_map[element_type])
-            class_names.extend(v for v in class_map.values() if v not in class_names)
-            for class_name in class_names:
+        # The query and the clear in one section: WDA finds the element again
+        # for the clear, at the session's depth (#880 review).
+        async with self._own_depth(udid):
+            element_id = None
+            if identifier:
                 element_id = _centred_on_point(
-                    await self.find_elements_by_query(udid, "class name", class_name),
+                    await self.find_elements_by_query(udid, "accessibility id", identifier),
                 )
-                if element_id:
-                    break
+            if element_id is None:
+                class_names = []
+                if element_type and element_type in class_map:
+                    class_names.append(class_map[element_type])
+                class_names.extend(v for v in class_map.values() if v not in class_names)
+                for class_name in class_names:
+                    element_id = _centred_on_point(
+                        await self.find_elements_by_query(udid, "class name", class_name),
+                    )
+                    if element_id:
+                        break
 
-        if element_id:
-            try:
-                await self._request("post", udid, f"/element/{element_id}/clear",
-                                    use_session=True)
-                return
-            except WdaError:
-                pass
+            if element_id:
+                try:
+                    await self._request("post", udid, f"/element/{element_id}/clear",
+                                        use_session=True)
+                    return
+                except WdaError:
+                    pass
 
         # Fallback: triple-tap + backspace (works on simulators via idb)
         for _ in range(3):

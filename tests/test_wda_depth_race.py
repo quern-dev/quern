@@ -14,6 +14,7 @@ at, so a test can interleave two requests and see which depth each read got.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from unittest.mock import MagicMock
 
 import pytest
@@ -440,3 +441,198 @@ async def test_a_retry_whose_depth_cannot_be_set_again_is_not_sent(monkeypatch):
             p.stop()
     assert found == []
     assert not [e for e in log if e[0] == "read"], log
+
+
+# --------------------------- a session replaced under a held read (#884 review)
+#
+# Real `_request` and `_ensure_session` against a fake HTTP layer, so the
+# session can be replaced the ways it is in use: this request's own
+# reconnect, or another request -- one that holds no depth lock -- finding
+# the session gone. A new session starts at the full depth.
+
+class _HttpWda:
+    def __init__(self) -> None:
+        self.session: str | None = None
+        self.made = 0
+        self.depth = 50
+        self.log: list[tuple] = []
+        self.fail_next_query: type[Exception] | None = None
+        #: Called once just before the clear or scroll write lands.
+        self.before_write = None
+
+    def client_cls(self):
+        wda = self
+
+        class _Client:
+            def __init__(self, **_kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_exc):
+                return False
+
+            async def post(self, url, json=None, **_kw):
+                await asyncio.sleep(0.001)
+                if url.endswith("/session"):
+                    wda.made += 1
+                    wda.session = f"S{wda.made}"
+                    wda.depth = 50
+                    wda.log.append(("new", wda.session))
+                    return _http_response(200, {"sessionId": wda.session})
+                sid = url.split("/session/")[1].split("/")[0]
+                if sid != wda.session:
+                    return _http_response(404, {"value": {"error": "invalid session id",
+                                                          "message": "gone"}})
+                if url.endswith("/appium/settings"):
+                    depth = json["settings"].get("snapshotMaxDepth")
+                    if depth is not None:
+                        wda.depth = depth
+                        wda.log.append(("set", depth))
+                    return _http_response(200, {"value": None})
+                if "/elements" in url:
+                    if wda.fail_next_query:
+                        exc, wda.fail_next_query = wda.fail_next_query, None
+                        raise exc("connection dropped")
+                    wda.log.append(("read", json["value"], wda.depth))
+                    found = [{"ELEMENT": "field-1", "type": "XCUIElementTypeTextField",
+                              "rect": {"x": 0, "y": 0, "width": 10, "height": 10}}]
+                    return _http_response(200, {"value": found})
+                if wda.before_write is not None:
+                    hook, wda.before_write = wda.before_write, None
+                    await hook()
+                wda.log.append(("write", url.rsplit("/", 1)[-1], wda.depth))
+                return _http_response(200, {"value": None})
+
+            async def get(self, url, **_kw):
+                return _http_response(200, {"value": {}})
+
+            async def delete(self, url, **_kw):
+                return _http_response(200, {"value": None})
+
+        return _Client
+
+
+def _http_response(status, body):
+    response = MagicMock()
+    response.status_code = status
+    response.text = str(body)
+    response.json = MagicMock(return_value=body)
+    response.raise_for_status = MagicMock()
+    return response
+
+
+def _http_backend(monkeypatch, wda: _HttpWda) -> WdaBackend:
+    import server.device.ios.wda_client as wc
+
+    backend = WdaBackend()
+    monkeypatch.setattr(wc.httpx, "AsyncClient", wda.client_cls())
+
+    async def base_url(udid):
+        if udid not in backend._connections:
+            backend._connections[udid] = wc._WdaConnection(base_url="http://wda")
+        return "http://wda"
+
+    backend._get_base_url = base_url
+    backend._ensure_idle_task = lambda: None
+    return backend
+
+
+def _http_reads(wda: _HttpWda) -> list[tuple]:
+    return [e for e in wda.log if e[0] == "read"]
+
+
+async def test_a_reconnect_inside_a_held_query_puts_the_depth_back(monkeypatch):
+    import httpx
+
+    wda = _HttpWda()
+    backend = _http_backend(monkeypatch, wda)
+
+    async def request():
+        await backend._set_snapshot_depth(UDID, 12)
+        wda.fail_next_query = httpx.ReadError
+        return await backend.find_elements_by_query(UDID, "accessibility id", "row")
+
+    await asyncio.wait_for(asyncio.create_task(request()), 5)
+    assert _http_reads(wda) == [("read", "row", 12)], wda.log
+
+
+async def test_a_session_another_request_replaced_gets_the_depth_back(monkeypatch):
+    wda = _HttpWda()
+    backend = _http_backend(monkeypatch, wda)
+    await backend._ensure_session(UDID)
+    paused = asyncio.Event()
+    release = asyncio.Event()
+    original = backend._request
+
+    async def pausing(method, udid, path, **kw):
+        # A, between its depth and its query.
+        if path == "/elements" and not paused.is_set():
+            paused.set()
+            await asyncio.wait_for(release.wait(), 5)
+        return await original(method, udid, path, **kw)
+
+    backend._request = pausing
+
+    async def deep_request():
+        await backend._set_snapshot_depth(UDID, 12)
+        return await backend.find_elements_by_query(UDID, "accessibility id", "row")
+
+    async def tap_request():
+        await asyncio.wait_for(paused.wait(), 5)
+        wda.session = "EXTERNAL"            # another client replaced the session
+        await backend.tap(UDID, 1, 1)       # a write: holds no depth lock
+        release.set()
+
+    await asyncio.wait_for(asyncio.gather(asyncio.create_task(deep_request()),
+                                          asyncio.create_task(tap_request())), 5)
+    assert _http_reads(wda) == [("read", "row", 12)], wda.log
+
+
+async def test_an_element_scroll_runs_at_the_depth_its_container_was_found_at(monkeypatch):
+    wda = _HttpWda()
+    backend = _http_backend(monkeypatch, wda)
+    await backend._ensure_session(UDID)
+    set_done = asyncio.Event()
+    other_done = asyncio.Event()
+
+    async def sweep():
+        await backend._set_snapshot_depth(UDID, 25)
+        set_done.set()
+        await asyncio.wait_for(other_done.wait(), 5)
+        await backend.scroll_element(UDID, "container-1", "down", 0.75)
+
+    async def other():
+        await asyncio.wait_for(set_done.wait(), 5)
+        await backend._set_snapshot_depth(UDID, 12)
+        other_done.set()
+
+    await asyncio.wait_for(asyncio.gather(asyncio.create_task(sweep()),
+                                          asyncio.create_task(other())), 5)
+    assert [e for e in wda.log if e[0] == "write"] == [("write", "scroll", 25)], wda.log
+
+
+async def test_an_element_clear_keeps_its_depth_between_the_query_and_the_clear(monkeypatch):
+    wda = _HttpWda()
+    backend = _http_backend(monkeypatch, wda)
+    await backend._ensure_session(UDID)
+    other: list[asyncio.Task] = []
+
+    async def another_request_sets_shallow():
+        # A request of its own, so its own context: one made from inside the
+        # clear's would inherit the clear's hold on the lock.
+        other.append(asyncio.create_task(backend._set_snapshot_depth(UDID, 12),
+                                         context=contextvars.Context()))
+        await asyncio.sleep(0.01)          # long enough to land, if nothing holds it
+
+    wda.before_write = another_request_sets_shallow
+
+    async def clear_request():
+        await backend._set_snapshot_depth(UDID, 25)
+        await backend.select_all_and_delete(UDID, x=5, y=5, element_type="TextField",
+                                            identifier="field")
+
+    await asyncio.wait_for(asyncio.create_task(clear_request()), 5)
+    await asyncio.wait_for(asyncio.gather(*other), 5)
+    assert [e for e in wda.log if e[0] == "write"] == [("write", "clear", 25)], wda.log
