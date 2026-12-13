@@ -1026,8 +1026,9 @@ class TestTheReviewFindings:
     @pytest.mark.parametrize(("cutoff", "deep_after_first_swipe"), [(0.05, "at most one"),
                                                                     (10.0, "several")])
     async def test_a_slow_deep_miss_in_the_sweep_stops_it_looking_deep(
-        self, phone, monkeypatch, cutoff, deep_after_first_swipe,
-    ):
+        self, phone: tuple[DeviceController, FakeWda], monkeypatch: pytest.MonkeyPatch,
+        cutoff: float, deep_after_first_swipe: str,
+    ) -> None:
         """The sweep's own slow-miss guard, which the slow *hit* above never
         reaches: a hit skips the elapsed-time comparison. With every deep read
         in the sweep taking 0.08s and the row absent, a 0.05s cut-off must
@@ -1038,7 +1039,7 @@ class TestTheReviewFindings:
         world = self._world(ctrl, wda, rows=60)
         real = world.query
 
-        async def slow_deep(udid, using, value, **kw):
+        async def slow_deep(udid: str, using: str, value: str, **kw: object) -> list[dict]:
             if wda.depth == SNAPSHOT_MAX_DEPTH and kw.get("no_resend"):
                 await asyncio.sleep(0.08)
             return await real(udid, using, value, **kw)
