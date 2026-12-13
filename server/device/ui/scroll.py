@@ -180,12 +180,14 @@ class ScrollMixin:
             swipe_start_y = screen_height * 0.7
             swipe_end_y = swipe_start_y - scroll_amount
             own = _sweep_drag(backend)
-            await backend.swipe(
-                resolved, mid_x, swipe_start_y, mid_x, swipe_end_y,
-                scroll_amount / own[0] if own else 0.3,
-                **({"hold": own[1]} if own else {}),
-            )
-            self._invalidate_ui_cache(resolved)
+            try:
+                await backend.swipe(
+                    resolved, mid_x, swipe_start_y, mid_x, swipe_end_y,
+                    scroll_amount / own[0] if own else 0.3,
+                    **({"hold": own[1]} if own else {}),
+                )
+            finally:
+                self._invalidate_ui_cache(resolved)  # it may have landed (#879)
 
             # Re-fetch and check
             elements_after, _ = await self.get_ui_elements(
@@ -799,8 +801,12 @@ class ScrollMixin:
                 # the hold, and ignored it; a hold there is now a different
                 # drag at a different speed (#769). As it always was.
                 hold = 0.0
-            await backend.swipe(resolved, mid_x, y1, mid_x, y2, duration, hold=hold)
-            self._invalidate_ui_cache(resolved)
+            try:
+                await backend.swipe(resolved, mid_x, y1, mid_x, y2, duration, hold=hold)
+            finally:
+                # A drag that raised may have landed (a sim-bridge timeout on
+                # one that moved the list): stale either way (#879).
+                self._invalidate_ui_cache(resolved)
 
         #: Through WDA, the list's scroll container, looked up the first time a
         #: drag seems not to have moved anything: (element id, depth), False
@@ -1285,11 +1291,15 @@ class ScrollMixin:
             if max_swipes is None:
                 max_swipes = DEFAULT_MAX_SWIPES
             report: dict = {}
-            found = await self._ui_backend(resolved).scroll_into_view(
-                resolved, identifier=identifier, label=label, max_swipes=max_swipes,
-                report=report,
-            )
-            self._invalidate_ui_cache(resolved)  # scrolling changes the viewport
+            try:
+                found = await self._ui_backend(resolved).scroll_into_view(
+                    resolved, identifier=identifier, label=label, max_swipes=max_swipes,
+                    report=report,
+                )
+            finally:
+                # Scrolling changes the viewport, and a failed scroll may have
+                # moved it before it failed (#879).
+                self._invalidate_ui_cache(resolved)
             if found is None:
                 ends = report.get("ends") or []
                 if report.get("no_progress"):
@@ -1336,16 +1346,20 @@ class ScrollMixin:
         # As tap_element's lookups decide (#672): the push unless a WDA depth
         # was asked for (#678).
         pushed = snapshot_depth is None and self._device_tree_reader(resolved) is not None
-        el = await self._ios_scroll_to_element(
-            resolved, label=label, identifier=identifier,
-            max_swipes=10 if max_swipes is None else max_swipes,
-            snapshot_depth=read_depth,
-            deepen=_deepen_allowed(snapshot_depth, deepen),
-            pushed=pushed,
-        )
-        # Only its frame is reported, so a deep hit is done with now.
-        await self._done_with_deep_element(resolved, read_depth)
-        self._invalidate_ui_cache(resolved)  # scrolling changes the viewport
+        try:
+            el = await self._ios_scroll_to_element(
+                resolved, label=label, identifier=identifier,
+                max_swipes=10 if max_swipes is None else max_swipes,
+                snapshot_depth=read_depth,
+                deepen=_deepen_allowed(snapshot_depth, deepen),
+                pushed=pushed,
+            )
+            # Only its frame is reported, so a deep hit is done with now.
+            await self._done_with_deep_element(resolved, read_depth)
+        finally:
+            # Scrolling changes the viewport, and a sweep that failed partway
+            # had already scrolled (#879).
+            self._invalidate_ui_cache(resolved)
         if el is None:
             detail = f"Element not found after scrolling ({target})"
             result = {
