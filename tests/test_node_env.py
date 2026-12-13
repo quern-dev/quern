@@ -645,14 +645,14 @@ class TestInstallers:
 
 class TestDoctor:
     def test_every_place_is_listed_with_its_fix(self, monkeypatch, capsys):
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         sites = [
             node_env.NodeSite("this command", "building", node_env.OK, "/n", "v22.20.0"),
             node_env.NodeSite("GUI apps", "the menu bar", node_env.MISSING),
         ]
         monkeypatch.setattr(node_env, "probe", lambda: sites)
-        assert main._report_node() is True
+        assert doctor_mod._report_node() is True
         out = capsys.readouterr().out
         assert "✓ this command" in out and "✗ GUI apps" in out
         assert out.count("fix:") == 1
@@ -660,28 +660,28 @@ class TestDoctor:
     def test_a_place_that_could_not_be_checked_fails_doctor(self, monkeypatch):
         """Doctor's exit code says when a check could not be made. Found in
         review."""
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         monkeypatch.setattr(node_env, "probe", lambda: [node_env.NodeSite(
             "login shell", "x", node_env.UNKNOWN, detail="the shell did not answer")])
-        assert main._report_node() is False
+        assert doctor_mod._report_node() is False
 
     def test_an_unsupported_shell_does_not_fail_doctor(self, monkeypatch, capsys):
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         monkeypatch.setattr(node_env, "probe", lambda: [node_env.NodeSite(
             "login shell", "x", node_env.SKIPPED, detail="unsupported shell fish")])
-        assert main._report_node() is True
+        assert doctor_mod._report_node() is True
         assert "note: unsupported shell fish" in capsys.readouterr().out
 
     def test_a_probe_that_throws_is_reported_as_unchecked(self, monkeypatch, capsys):
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         def boom():
             raise RuntimeError("nope")
 
         monkeypatch.setattr(node_env, "probe", boom)
-        assert main._report_node() is False
+        assert doctor_mod._report_node() is False
         assert "could not be checked" in capsys.readouterr().out
 
 

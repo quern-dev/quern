@@ -390,7 +390,7 @@ class TestReadiness:
 class TestDoctor:
     def _phones(self, monkeypatch, *, mode=True, mounted=True, errors=None,
                 mount=None, reveal=True):
-        from server import main
+        from server.cli import doctor as doctor_mod
         from server.device.ios import phone_readiness as r
 
         monkeypatch.setattr(r, "phones", AsyncMock(return_value=[(PHONE, "iPhone 11", "27.2.1")]))
@@ -403,42 +403,42 @@ class TestDoctor:
         async def fake_reveal(udid):
             self.reveal.append(udid)
             return reveal
-        monkeypatch.setattr(main, "_reveal_developer_mode", fake_reveal)
-        return main
+        monkeypatch.setattr(doctor_mod, "_reveal_developer_mode", fake_reveal)
+        return doctor_mod
 
     def test_a_ready_phone(self, monkeypatch, capsys):
-        main = self._phones(monkeypatch)
-        assert main._report_phones() == (True, None)
+        doctor_mod = self._phones(monkeypatch)
+        assert doctor_mod._report_phones() == (True, None)
         out = capsys.readouterr().out
         assert "Developer Mode on" in out and "developer disk image mounted" in out
 
     def test_a_missing_image_is_said_and_mounted_only_with_fix(self, monkeypatch, capsys):
-        main = self._phones(monkeypatch, mounted=False)
-        assert main._report_phones() == (True, None)
+        doctor_mod = self._phones(monkeypatch, mounted=False)
+        assert doctor_mod._report_phones() == (True, None)
         self.mount.assert_not_awaited()
         assert "GitHub" in capsys.readouterr().out      # where the image would come from
 
-        assert main._report_phones(fix=True) == (True, True)
+        assert doctor_mod._report_phones(fix=True) == (True, True)
         self.mount.assert_awaited_once_with(PHONE, "27.2.1")
 
     def test_a_mount_that_fails_fails_the_fix(self, monkeypatch, capsys):
         from server.models import DeviceError
 
-        main = self._phones(monkeypatch, mounted=False,
+        doctor_mod = self._phones(monkeypatch, mounted=False,
                             mount=DeviceError("no tunnel to 00008030", tool="pymobiledevice3"))
-        assert main._report_phones(fix=True) == (True, False)
+        assert doctor_mod._report_phones(fix=True) == (True, False)
         assert "start it, then run this again" in capsys.readouterr().out
 
     def test_developer_mode_off_is_shown_in_settings_with_fix(self, monkeypatch, capsys):
-        main = self._phones(monkeypatch, mode=False)
-        assert main._report_phones(fix=True) == (True, True)
+        doctor_mod = self._phones(monkeypatch, mode=False)
+        assert doctor_mod._report_phones(fix=True) == (True, True)
         assert self.reveal == [PHONE]
         assert "Privacy & Security > Developer Mode" in capsys.readouterr().out
 
     def test_what_could_not_be_read_fails_the_check(self, monkeypatch, capsys):
-        main = self._phones(monkeypatch, mode=None, mounted=None,
+        doctor_mod = self._phones(monkeypatch, mode=None, mounted=None,
                             errors=["could not connect: not paired"])
-        assert main._report_phones() == (False, None)
+        assert doctor_mod._report_phones() == (False, None)
         assert "? iPhone 11 (iOS 27.2.1): could not connect" in capsys.readouterr().out
 
 

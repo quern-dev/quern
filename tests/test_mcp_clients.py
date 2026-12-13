@@ -325,17 +325,17 @@ class TestWhoRefreshes:
     def test_doctor_writes_what_it_found(self, tmp_path, monkeypatch):
         """Otherwise a registration fixed by hand stayed on the menu while doctor
         said it was fine."""
-        from server import main as server_main
+        from server.cli import doctor as doctor_mod
 
         written = []
         monkeypatch.setattr(setup, "mcp_registrations", lambda: [_reg("cursor", "/gone")])
         monkeypatch.setattr(mcp_clients, "write", lambda data, path=None: written.append(data))
-        server_main._report_mcp_registrations()
+        doctor_mod._report_mcp_registrations()
         assert written and written[0]["fix_clients"] == ["cursor"]
 
     def test_doctor_carries_a_problem_through_an_unreadable_config(self, monkeypatch):
         """Doctor writes too, and a run of it mid-rewrite erased the problem."""
-        from server import main as server_main
+        from server.cli import doctor as doctor_mod
 
         written = []
         found = datetime.now(UTC).isoformat()
@@ -345,18 +345,18 @@ class TestWhoRefreshes:
         monkeypatch.setattr(setup, "mcp_registrations",
                             lambda: [_reg("claude-code", None, error="mid-write")])
         monkeypatch.setattr(mcp_clients, "write", lambda data, path=None: written.append(data))
-        server_main._report_mcp_registrations()
+        doctor_mod._report_mcp_registrations()
         assert written[0]["fix_clients"] == ["claude-code"]
 
     def test_doctor_says_when_it_could_not_record_its_answer(self, monkeypatch, capsys):
         """Doctor reports, it does not crash -- and the app now shows an older answer."""
-        from server import main as server_main
+        from server.cli import doctor as doctor_mod
 
         def boom(data, path=None):
             raise TypeError("Object of type set is not JSON serializable")
         monkeypatch.setattr(setup, "mcp_registrations", lambda: [_reg("cursor", NODE)])
         monkeypatch.setattr(mcp_clients, "write", boom)
-        assert server_main._report_mcp_registrations() is True
+        assert doctor_mod._report_mcp_registrations() is True
         assert "could not record this for the Quern app" in capsys.readouterr().out
 
     def test_mcp_install_refreshes_it(self, tmp_path, monkeypatch):

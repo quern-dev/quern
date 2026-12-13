@@ -110,8 +110,8 @@ class TestTheStartPathSeesIt:
 
 
 def test_doctor_names_an_unfixed_node(monkeypatch, capsys):
+    from server.cli.doctor import _report_node
     from server.lifecycle import node_env
-    from server.main import _report_node
 
     site = node_env.NodeSite("this command", "x", node_env.OK, "/n/node", "v22.22.2")
     monkeypatch.setattr(node_env, "probe", lambda: [site])

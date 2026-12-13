@@ -166,7 +166,7 @@ def test_doctor_calls_out_a_session_in_grace(monkeypatch, capsys, tmp_path):
     import io
     import json
 
-    from server import main as main_mod
+    from server.cli import doctor as doctor_mod
 
     key = tmp_path / "api-key"
     key.write_text("K")
@@ -190,7 +190,7 @@ def test_doctor_calls_out_a_session_in_grace(monkeypatch, capsys, tmp_path):
             return Resp(body)
 
     monkeypatch.setattr("server.remote.client.loopback_opener", Opener)
-    main_mod._report_held_sessions()
+    doctor_mod._report_held_sessions()
     out = capsys.readouterr().out
     assert "✓ claude-a: live, holding SIM-1" in out
     assert "⚠ claude-b: connection lost, holding SIM-2 for 95s more" in out
@@ -198,10 +198,10 @@ def test_doctor_calls_out_a_session_in_grace(monkeypatch, capsys, tmp_path):
 
 
 def test_doctor_with_no_server_says_not_checked(monkeypatch, capsys):
-    from server import main as main_mod
+    from server.cli import doctor as doctor_mod
 
     monkeypatch.setattr("server.__main__._server_base_url", lambda: None)
-    main_mod._report_held_sessions()
+    doctor_mod._report_held_sessions()
     assert "not checked" in capsys.readouterr().out
 
 

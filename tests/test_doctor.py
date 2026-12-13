@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from server.main import _cmd_doctor, _report_media_engine, _report_screen_mirror
+from server.cli.doctor import _cmd_doctor, _report_media_engine, _report_screen_mirror
 
 #: Imported before any fixture stubs them, for the sections' own tests.
 REAL_SCREEN_MIRROR = _report_screen_mirror
@@ -32,35 +32,35 @@ def _no_slow_sections(monkeypatch):
     # Asks the running server for its sessions: every doctor test, not only
     # the ones that print sections, or the rest read the developer's real
     # state and call their real server (CodeRabbit).
-    monkeypatch.setattr("server.main._report_held_sessions", lambda: None)
+    monkeypatch.setattr("server.cli.doctor._report_held_sessions", lambda: None)
     # Asks the running server for its disk report (#581), likewise.
-    monkeypatch.setattr("server.main._report_disk", lambda: None)
-    monkeypatch.setattr("server.main._report_bind", lambda: None)
+    monkeypatch.setattr("server.cli.doctor._report_disk", lambda: None)
+    monkeypatch.setattr("server.cli.doctor._report_bind", lambda: None)
     # Connects to every iPhone on USB, and --fix mounts disk images (#706).
-    monkeypatch.setattr("server.main._report_phones", lambda fix=False: (True, None))
-    monkeypatch.setattr("server.main._report_node", lambda: True)
-    monkeypatch.setattr("server.main._report_mcp_registrations", lambda: True)
-    monkeypatch.setattr("server.main._report_menubar", lambda fix=False: (True, None))
+    monkeypatch.setattr("server.cli.doctor._report_phones", lambda fix=False: (True, None))
+    monkeypatch.setattr("server.cli.doctor._report_node", lambda: True)
+    monkeypatch.setattr("server.cli.doctor._report_mcp_registrations", lambda: True)
+    monkeypatch.setattr("server.cli.doctor._report_menubar", lambda fix=False: (True, None))
     # Reads the screen-mirror bundle and `ps`, and --fix compiles and quits
     # windows: real machine work.
-    monkeypatch.setattr("server.main._report_screen_mirror", lambda fix=False: (True, None))
+    monkeypatch.setattr("server.cli.doctor._report_screen_mirror", lambda fix=False: (True, None))
     # Hashes the QuernMedia sources, and --fix runs `swift build`.
-    monkeypatch.setattr("server.main._report_media_engine", lambda fix=False: (True, None))
+    monkeypatch.setattr("server.cli.doctor._report_media_engine", lambda fix=False: (True, None))
 
 
 @pytest.fixture
 def stub_sections(monkeypatch):
     """Stand in for the three server-independent sections, which shell out."""
-    monkeypatch.setattr("server.main._report_python_deps", lambda fix: print("PYDEPS"))
-    monkeypatch.setattr("server.main._report_external_tools", lambda fix: print("EXTERNAL"))
-    monkeypatch.setattr("server.main._report_held_sessions", lambda: print("SESSIONS"))
+    monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: print("PYDEPS"))
+    monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: print("EXTERNAL"))
+    monkeypatch.setattr("server.cli.doctor._report_held_sessions", lambda: print("SESSIONS"))
     # True = both probes completed, which is what the real one returns when it
     # could look. Sections signal "could not check", not "found nothing wrong".
     def services(fix):
         print("SERVICES")
         return True
 
-    monkeypatch.setattr("server.main._report_service_health", services)
+    monkeypatch.setattr("server.cli.doctor._report_service_health", services)
 
 
 def _run(args_fix: bool = False) -> int:
@@ -71,7 +71,7 @@ def _run(args_fix: bool = False) -> int:
 
 class TestDoctorWithoutAServer:
     def test_reports_everything_else_when_no_server_is_running(self, stub_sections, capsys):
-        with patch("server.main.read_state", return_value=None):
+        with patch("server.cli.doctor.read_state", return_value=None):
             code = _run()
         out = capsys.readouterr().out
         assert "not checked" in out
@@ -84,8 +84,8 @@ class TestDoctorWithoutAServer:
         self, stub_sections, capsys
     ):
         with (
-            patch("server.main.read_state", return_value={"server_port": 9100}),
-            patch("server.main.is_server_healthy", return_value=False),
+            patch("server.cli.doctor.read_state", return_value={"server_port": 9100}),
+            patch("server.cli.doctor.is_server_healthy", return_value=False),
         ):
             code = _run()
         out = capsys.readouterr().out
@@ -96,9 +96,9 @@ class TestDoctorWithoutAServer:
 
     def test_a_server_that_will_not_answer_tools_is_its_own_reason(self, stub_sections, capsys):
         with (
-            patch("server.main.read_state", return_value={"server_port": 9100}),
-            patch("server.main.is_server_healthy", return_value=True),
-            patch("server.main.fetch_tools", return_value=None),
+            patch("server.cli.doctor.read_state", return_value={"server_port": 9100}),
+            patch("server.cli.doctor.is_server_healthy", return_value=True),
+            patch("server.cli.doctor.fetch_tools", return_value=None),
         ):
             code = _run()
         out = capsys.readouterr().out
@@ -110,9 +110,10 @@ class TestDoctorWithoutAServer:
 class TestDoctorWithAServer:
     def test_lists_the_tools_and_exits_clean(self, stub_sections, capsys):
         with (
-            patch("server.main.read_state", return_value={"server_port": 9100}),
-            patch("server.main.is_server_healthy", return_value=True),
-            patch("server.main.fetch_tools", return_value={"tools": {"adb": True, "idb": False}}),
+            patch("server.cli.doctor.read_state", return_value={"server_port": 9100}),
+            patch("server.cli.doctor.is_server_healthy", return_value=True),
+            patch("server.cli.doctor.fetch_tools",
+                  return_value={"tools": {"adb": True, "idb": False}}),
         ):
             code = _run()
         out = capsys.readouterr().out
@@ -126,9 +127,9 @@ class TestDoctorWithAServer:
         means nobody could be asked. Reporting the first as the second would
         blame a missing server for a present one's empty answer."""
         with (
-            patch("server.main.read_state", return_value={"server_port": 9100}),
-            patch("server.main.is_server_healthy", return_value=True),
-            patch("server.main.fetch_tools", return_value={"tools": {}}),
+            patch("server.cli.doctor.read_state", return_value={"server_port": 9100}),
+            patch("server.cli.doctor.is_server_healthy", return_value=True),
+            patch("server.cli.doctor.fetch_tools", return_value={"tools": {}}),
         ):
             code = _run()
         out = capsys.readouterr().out
@@ -142,9 +143,9 @@ class TestDoctorWithAServer:
         """It probes tunneld and the system extension, neither of which is the
         quern server, so an empty tool list is no reason to skip it."""
         with (
-            patch("server.main.read_state", return_value={"server_port": 9100}),
-            patch("server.main.is_server_healthy", return_value=True),
-            patch("server.main.fetch_tools", return_value={"tools": {}}),
+            patch("server.cli.doctor.read_state", return_value={"server_port": 9100}),
+            patch("server.cli.doctor.is_server_healthy", return_value=True),
+            patch("server.cli.doctor.fetch_tools", return_value={"tools": {}}),
         ):
             _run()
         assert "SERVICES" in capsys.readouterr().out
@@ -154,10 +155,11 @@ class TestDoctorExitContract:
     """Two contracts, because `--fix` is an action and plain doctor is a report."""
 
     def _server(self, monkeypatch, tools=None):
-        monkeypatch.setattr("server.main.read_state", lambda: {"server_port": 9100})
-        monkeypatch.setattr("server.main.is_server_healthy", lambda port: True)
+        monkeypatch.setattr("server.cli.doctor.read_state", lambda: {"server_port": 9100})
+        monkeypatch.setattr("server.cli.doctor.is_server_healthy", lambda port: True)
         monkeypatch.setattr(
-            "server.main.fetch_tools", lambda port: {"tools": tools if tools is not None else {}}
+            "server.cli.doctor.fetch_tools",
+            lambda port: {"tools": tools if tools is not None else {}},
         )
 
     def test_a_check_that_ran_and_found_a_problem_still_exits_clean(
@@ -171,9 +173,9 @@ class TestDoctorExitContract:
     def test_a_service_probe_that_threw_reaches_the_exit_code(self, monkeypatch, capsys):
         """The counterpart: "could not be checked" is doctor failing to look,
         and it must not read the same as a clean pass."""
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: None)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: False)
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: False)
         self._server(monkeypatch, {"adb": True})
         assert _run() != 0
 
@@ -181,10 +183,10 @@ class TestDoctorExitContract:
         """`quern doctor --fix && quern start` is the sequence this exists for,
         and it is run precisely when the server is down — so an unreachable
         device-tool section must not veto a repair that worked."""
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: True)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: True)
-        monkeypatch.setattr("server.main.read_state", lambda: None)
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor.read_state", lambda: None)
         assert _run(args_fix=True) == 0
 
     def test_a_section_that_could_not_look_reaches_the_plain_exit_code(
@@ -193,19 +195,19 @@ class TestDoctorExitContract:
         """Both new sections feed it, and neither term was covered: deleting
         either from the exit expression passed the whole suite."""
         self._server(monkeypatch, {"adb": True})
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: True)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: True)
 
-        monkeypatch.setattr("server.main._report_node", lambda: False)
+        monkeypatch.setattr("server.cli.doctor._report_node", lambda: False)
         assert _run() != 0, "a node probe that could not look must not read as clean"
 
-        monkeypatch.setattr("server.main._report_node", lambda: True)
-        monkeypatch.setattr("server.main._report_menubar", lambda fix=False: (False, None))
+        monkeypatch.setattr("server.cli.doctor._report_node", lambda: True)
+        monkeypatch.setattr("server.cli.doctor._report_menubar", lambda fix=False: (False, None))
         assert _run() != 0, "an app that could not be checked must not read as clean"
 
-        monkeypatch.setattr("server.main._report_menubar", lambda fix=False: (True, None))
-        monkeypatch.setattr("server.main._report_mcp_registrations", lambda: False)
+        monkeypatch.setattr("server.cli.doctor._report_menubar", lambda fix=False: (True, None))
+        monkeypatch.setattr("server.cli.doctor._report_mcp_registrations", lambda: False)
         assert _run() != 0, "an MCP config that could not be read must not read as clean"
 
     def test_a_diagnostic_that_could_not_look_does_not_veto_a_repair(
@@ -213,11 +215,11 @@ class TestDoctorExitContract:
     ):
         """`quern doctor --fix && quern start` is the sequence this exists for.
         Folding "could not check the app" into the --fix exit broke it."""
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: True)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: True)
-        monkeypatch.setattr("server.main.read_state", lambda: None)
-        monkeypatch.setattr("server.main._report_menubar", lambda fix=False: (False, None))
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor.read_state", lambda: None)
+        monkeypatch.setattr("server.cli.doctor._report_menubar", lambda fix=False: (False, None))
         assert _run(args_fix=True) == 0
 
     def test_the_screen_mirror_section_reaches_both_exit_codes(self, monkeypatch, capsys):
@@ -225,70 +227,75 @@ class TestDoctorExitContract:
         Each is a term in its expression, and nothing else would catch either
         being dropped."""
         self._server(monkeypatch, {"adb": True})
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: True)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: True)
 
-        monkeypatch.setattr("server.main._report_screen_mirror", lambda fix=False: (False, None))
+        monkeypatch.setattr("server.cli.doctor._report_screen_mirror",
+                            lambda fix=False: (False, None))
         assert _run() != 0, "a mirror app that could not be checked must not read as clean"
 
-        monkeypatch.setattr("server.main._report_screen_mirror", lambda fix=False: (True, False))
+        monkeypatch.setattr("server.cli.doctor._report_screen_mirror",
+                            lambda fix=False: (True, False))
         assert _run(args_fix=True) != 0, "a failed mirror repair must fail --fix"
 
     def test_the_media_engine_section_reaches_both_exit_codes(self, monkeypatch, capsys):
         self._server(monkeypatch, {"adb": True})
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: True)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: True)
         assert _run() == 0, "the baseline must pass, or the two below prove nothing"
 
-        monkeypatch.setattr("server.main._report_media_engine", lambda fix=False: (False, None))
+        monkeypatch.setattr("server.cli.doctor._report_media_engine",
+                            lambda fix=False: (False, None))
         assert _run() != 0, "quern-media that could not be checked must not read as clean"
 
-        monkeypatch.setattr("server.main._report_media_engine", lambda fix=False: (True, False))
+        monkeypatch.setattr("server.cli.doctor._report_media_engine",
+                            lambda fix=False: (True, False))
         assert _run(args_fix=True) != 0, "a failed quern-media rebuild must fail --fix"
 
     def test_the_iphones_section_reaches_both_exit_codes(self, monkeypatch, capsys):
         """#706: a phone that could not be checked is not clean, and a disk
         image that could not be mounted fails --fix (CodeRabbit on #710)."""
         self._server(monkeypatch, {"adb": True})
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: True)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: True)
         assert _run() == 0, "the baseline must pass, or the two below prove nothing"
 
-        monkeypatch.setattr("server.main._report_phones", lambda fix=False: (False, None))
+        monkeypatch.setattr("server.cli.doctor._report_phones", lambda fix=False: (False, None))
         assert _run() != 0, "a phone that could not be checked must not read as clean"
 
-        monkeypatch.setattr("server.main._report_phones", lambda fix=False: (True, False))
+        monkeypatch.setattr("server.cli.doctor._report_phones", lambda fix=False: (True, False))
         assert _run(args_fix=True) != 0, "a failed disk-image mount must fail --fix"
 
     def test_a_failed_repair_does_fail_fix(self, monkeypatch, capsys):
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: True)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: True)
-        monkeypatch.setattr("server.main.read_state", lambda: None)
-        monkeypatch.setattr("server.main._report_menubar", lambda fix=False: (True, False))
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor.read_state", lambda: None)
+        monkeypatch.setattr("server.cli.doctor._report_menubar", lambda fix=False: (True, False))
         assert _run(args_fix=True) != 0
 
     def test_fix_fails_when_the_repair_fails(self, monkeypatch, capsys):
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: False)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: None)
-        monkeypatch.setattr("server.main._report_service_health", lambda fix: True)
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: False)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools", lambda fix: None)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", lambda fix: True)
         self._server(monkeypatch, {"adb": True})
         assert _run(args_fix=True) != 0
 
     def test_a_failed_repair_still_reports_the_other_sections(self, monkeypatch, capsys):
         """It used to sys.exit(1) inside the deps section, so the run where most
         had gone wrong printed the least."""
-        monkeypatch.setattr("server.main._report_python_deps", lambda fix: False)
-        monkeypatch.setattr("server.main._report_external_tools", lambda fix: print("EXTERNAL"))
-        monkeypatch.setattr("server.main._report_held_sessions", lambda: print("SESSIONS"))
+        monkeypatch.setattr("server.cli.doctor._report_python_deps", lambda fix: False)
+        monkeypatch.setattr("server.cli.doctor._report_external_tools",
+                            lambda fix: print("EXTERNAL"))
+        monkeypatch.setattr("server.cli.doctor._report_held_sessions", lambda: print("SESSIONS"))
         def services(fix):
             print("SERVICES")
             return True
 
-        monkeypatch.setattr("server.main._report_service_health", services)
+        monkeypatch.setattr("server.cli.doctor._report_service_health", services)
         self._server(monkeypatch, {"adb": True})
         _run(args_fix=True)
         out = capsys.readouterr().out
@@ -299,9 +306,9 @@ class TestDoctorExitContract:
     ):
         """`.get(k, {})` defaults only on a missing key, so an explicit null
         produced a dangling "not checked — " with no reason at all."""
-        monkeypatch.setattr("server.main.read_state", lambda: {"server_port": 9100})
-        monkeypatch.setattr("server.main.is_server_healthy", lambda port: True)
-        monkeypatch.setattr("server.main.fetch_tools", lambda port: {"tools": None})
+        monkeypatch.setattr("server.cli.doctor.read_state", lambda: {"server_port": 9100})
+        monkeypatch.setattr("server.cli.doctor.is_server_healthy", lambda port: True)
+        monkeypatch.setattr("server.cli.doctor.fetch_tools", lambda port: {"tools": None})
         code = _run()
         out = capsys.readouterr().out
         assert "without a tool list" in out

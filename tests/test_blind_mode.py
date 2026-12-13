@@ -1083,25 +1083,25 @@ class TestReleasingADevice:
 
 class TestDoctorReportsTheRunningMode:
     def test_a_config_change_without_a_restart_is_called_out(self, monkeypatch, capsys):
-        import server.main as main_mod
         from server import config
+        from server.cli import doctor as doctor_mod
 
-        monkeypatch.setattr(main_mod, "read_state",
+        monkeypatch.setattr(doctor_mod, "read_state",
                             lambda: {"server_host": "127.0.0.1", "visibility": "shared"})
         monkeypatch.setattr(config, "read_user_config",
                             lambda: {"sessions": {"visibility": "blind"}})
-        main_mod._report_bind()
+        doctor_mod._report_bind()
         out = capsys.readouterr().out
         assert "sharing: shared" in out and "restart" in out
 
     def test_the_running_mode_is_reported(self, monkeypatch, capsys):
-        import server.main as main_mod
         from server import config
+        from server.cli import doctor as doctor_mod
 
-        monkeypatch.setattr(main_mod, "read_state",
+        monkeypatch.setattr(doctor_mod, "read_state",
                             lambda: {"server_host": "127.0.0.1", "visibility": "blind"})
         monkeypatch.setattr(config, "read_user_config",
                             lambda: {"sessions": {"visibility": "blind"}})
-        main_mod._report_bind()
+        doctor_mod._report_bind()
         out = capsys.readouterr().out
         assert "sharing: blind" in out and "restart" not in out

@@ -109,9 +109,9 @@ def _owner_call(base: str) -> None:
 
 
 def _held_sessions(base: str) -> None:
-    from server import main
+    from server.cli import doctor as doctor_mod
 
-    main._report_held_sessions()
+    doctor_mod._report_held_sessions()
 
 
 def _session_open(base: str) -> None:
@@ -162,7 +162,7 @@ def _session_socket(base: str) -> None:
 CALL_SITES = {"remote_cli._owner_call": _owner_call,
               "recording.cli._call": _recording_call,
               "session_cli._Socket": _session_socket,
-              "main._report_held_sessions": _held_sessions,
+              "doctor_mod._report_held_sessions": _held_sessions,
               "session_cli._open": _session_open,
               "remote.status._get": _status_get,
               "disk_usage.fetch": _disk_fetch}
