@@ -87,9 +87,26 @@ for section in KNOWN:
 # alt says, so a badge nobody has seen yet still lands here rather than nowhere.
 # The headline badges ("**2 actionable comments inline** · <badge> 2") are not
 # in a <summary>: those are inline threads, listed above.
-BADGE = re.compile(r"<summary>\s*<sub>\s*<picture>.*?alt=\"([^\"]+)\".*?</picture>\s*</sub>\s*(\d+)\s*</summary>(.*?)(?=<summary>\s*<sub>\s*<picture>|\Z)", re.S)
+BADGE = re.compile(r"<summary>\s*<sub>\s*<picture>.*?alt=\"([^\"]+)\".*?</picture>\s*</sub>\s*(\d+)\s*</summary>", re.S)
+TAG = re.compile(r"<(/?)details\b", re.I)
+
+def section_body(text, start):
+    """The rest of the <details> a summary belongs to: from `start` up to the
+    </details> that closes it, counting nested <details>. Without this a
+    section ran on to the next badge or the end of the text, picked up items
+    from blocks after it, and lost its read-it-by-hand notice (CodeRabbit,
+    #889)."""
+    depth = 1
+    for m in TAG.finditer(text, start):
+        depth += -1 if m.group(1) else 1
+        if depth == 0:
+            return text[start:m.start()]
+    return text[start:]
+
 ITEM = re.compile(r"<li>\s*<div>\s*<strong>(.*?)</strong>\s*</div>\s*<div>\s*<code>([^<]+)</code>(?:,\s*lines?\s*<code>([^<]+)</code>)?", re.S)
-for alt, count, chunk in BADGE.findall(text):
+for m in BADGE.finditer(text):
+    alt, count = m.group(1), m.group(2)
+    chunk = section_body(text, m.end())
     print(f"{alt} comments ({count}):")
     items = ITEM.findall(chunk)
     for title, path, lines in items:
