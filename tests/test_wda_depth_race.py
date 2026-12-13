@@ -34,6 +34,11 @@ class _Wda:
         self.entered: dict[str, asyncio.Event] = {}
 
     async def request(self, method, udid, path, **kw):
+        # A real request suspends on the network, which is where another
+        # request's set gets in; one that never yields hides the race. An
+        # attribute read arrives last, so a set sent alongside it lands first
+        # unless something holds the set back.
+        await asyncio.sleep(0.02 if "/attribute/" in path else 0.001)
         if path == "/appium/settings":
             self.depth = kw["json"]["settings"]["snapshotMaxDepth"]
             self.log.append(("set", self.depth))
