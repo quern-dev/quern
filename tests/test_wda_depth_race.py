@@ -681,3 +681,19 @@ async def _full_then_overtaken(client: WdaBackend):
     await client._set_snapshot_depth(UDID, 25)
     await _in_own_request(client._set_snapshot_depth(UDID, 12))      # another request
     return await client.find_elements_by_query(UDID, "accessibility id", "row_40")
+
+
+async def test_a_source_read_sets_only_its_own_depth():
+    # Not the request's previous one first: that is a settings write for
+    # nothing, behind which the read waits (#884 review).
+    wda = _Wda()
+    client = _client(wda)
+
+    async def request():
+        await client._set_snapshot_depth(UDID, 25)
+        await _in_own_request(client._set_snapshot_depth(UDID, 12))   # another request
+        before = len(wda.log)
+        await client.describe_all(UDID, snapshot_depth=16)
+        return [e for e in wda.log[before:] if e[0] == "set"]
+
+    assert await asyncio.wait_for(_in_own_request(request()), 5) == [("set", 16)]
