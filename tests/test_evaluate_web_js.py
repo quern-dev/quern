@@ -11,7 +11,7 @@ import asyncio
 import pytest
 
 from server.device.controller import DeviceController
-from server.device.controller_ui import _choose_web_page
+from server.device.ui.web_pages import _choose_web_page
 from server.device.web import scripts
 from server.device.web.scripts import NoAnswer, run_script
 from server.models import DeviceError, InvalidDeviceRequestError
