@@ -76,6 +76,29 @@ for section in KNOWN:
         for loc in re.findall(r"`(\d+-\d+)`", chunk)[:5]:
             print(f"     at lines {loc}")
         print()
+# The badge layout (#886, first seen on #885). A body section is a <details>
+# whose <summary> is only a badge image and a count, the section named only in
+# the image alt text:
+#   <summary><sub><picture>...<img alt="Nitpick" src=".../review-finding-badges-..."/>
+#   </picture></sub> 1</summary> ... <li><div><strong>Title</strong></div>
+#   <div><code>path</code>, lines <code>612</code> ...
+# Matching text headings alone printed nothing for it: an empty section, which
+# is what a clean review prints. Every badge summary is a section, whatever its
+# alt says, so a badge nobody has seen yet still lands here rather than nowhere.
+# The headline badges ("**2 actionable comments inline** · <badge> 2") are not
+# in a <summary>: those are inline threads, listed above.
+BADGE = re.compile(r"<summary>\s*<sub>\s*<picture>.*?alt=\"([^\"]+)\".*?</picture>\s*</sub>\s*(\d+)\s*</summary>(.*?)(?=<summary>\s*<sub>\s*<picture>|\Z)", re.S)
+ITEM = re.compile(r"<li>\s*<div>\s*<strong>(.*?)</strong>\s*</div>\s*<div>\s*<code>([^<]+)</code>(?:,\s*lines?\s*<code>([^<]+)</code>)?", re.S)
+for alt, count, chunk in BADGE.findall(text):
+    print(f"{alt} comments ({count}):")
+    items = ITEM.findall(chunk)
+    for title, path, lines in items:
+        title = re.sub(r"<[^>]+>", "", title).strip()
+        print(f"   - {title}")
+        print(f"     at {path}" + (f" lines {lines}" if lines else ""))
+    if not items:
+        print("   (the section has no items this script can read -- read it by hand)")
+    print()
 for heading in re.findall(r"<summary>([^<]*\bcomments\b[^<]*)</summary>", text, re.I):
     if not any(k.lower() in heading.lower() for k in KNOWN) and "Prompt" not in heading:
         print(f"WARNING: an unrecognised findings section, read it by hand: {heading.strip()}")

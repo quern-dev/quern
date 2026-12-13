@@ -174,6 +174,14 @@ than a guarantee.
   page, and it was also the finding that exposed one of our own tests asserting
   the bug as expected behaviour.
 
+  **The headings change format, and the script has to follow.** The count was
+  written "Nitpick comments (4)", then "🧹 Nitpick comments: 4" (#472), and
+  since December 2026 a body section can be only a badge image and a count, its
+  name in the image's `alt` text (#886: a nitpick on #885, and three more on
+  #876 and #878, printed as an empty section). The script reads all three and
+  prints any badge it does not know rather than skipping it. When a review's
+  headline counts more findings than the script lists, read the raw body.
+
 - **A draft PR is never reviewed either, and it hangs the merge.** CodeRabbit
   does not auto-review a draft, and `gh pr merge` cannot merge one, so
   `merge-pr.sh` asks for a review that never arrives and waits indefinitely. The
