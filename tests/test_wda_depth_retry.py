@@ -1023,6 +1023,39 @@ class TestTheReviewFindings:
         assert result["status"] == "ok", result
         assert world.swipes > 0
 
+    @pytest.mark.parametrize(("cutoff", "deep_after_first_swipe"), [(0.05, "at most one"),
+                                                                    (10.0, "several")])
+    async def test_a_slow_deep_miss_in_the_sweep_stops_it_looking_deep(
+        self, phone: tuple[DeviceController, FakeWda], monkeypatch: pytest.MonkeyPatch,
+        cutoff: float, deep_after_first_swipe: str,
+    ) -> None:
+        """The sweep's own slow-miss guard, which the slow *hit* above never
+        reaches: a hit skips the elapsed-time comparison. With every deep read
+        in the sweep taking 0.08s and the row absent, a 0.05s cut-off must
+        drop the deep look after its first slow miss, and a 10s cut-off must
+        keep it. Both, so the patched value decides the result (CodeRabbit
+        on #876)."""
+        ctrl, wda = phone
+        world = self._world(ctrl, wda, rows=60)
+        real = world.query
+
+        async def slow_deep(udid: str, using: str, value: str, **kw: object) -> list[dict]:
+            if wda.depth == SNAPSHOT_MAX_DEPTH and kw.get("no_resend"):
+                await asyncio.sleep(0.08)
+            return await real(udid, using, value, **kw)
+
+        ctrl.wda_client.find_elements_by_query = slow_deep
+        monkeypatch.setattr(ui_lookup, "SLOW_DEEP_MISS_SECONDS", cutoff)
+        await ctrl._ios_scroll_to_element(
+            PHONE, None, "absent", 6, snapshot_depth=ACTION_SNAPSHOT_DEPTH, deepen=True,
+        )
+        assert world.swipes > 1, "the sweep did not run, so this test checks nothing"
+        deep = [q for q in wda.deep_queries() if q["swipes"] > 0]
+        if deep_after_first_swipe == "at most one":
+            assert len(deep) <= 1, f"a slow deep miss did not stop the deep look: {len(deep)}"
+        else:
+            assert len(deep) >= 2, f"a fast-enough deep look was dropped: {len(deep)}"
+
     async def test_a_failing_restore_does_not_replace_the_sweeps_answer(self, phone):
         """Finding 3: the restore in the finally raised over the sweep's result."""
         ctrl, wda = phone
