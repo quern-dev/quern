@@ -1205,8 +1205,11 @@ class TapMixin:
             extra["press"] = float(press)
         if hold:
             extra["hold"] = float(hold)
-        await backend.swipe(resolved, start_x, start_y, end_x, end_y, duration, **extra)
-        self._invalidate_ui_cache(resolved)  # UI changed
+        try:
+            await backend.swipe(resolved, start_x, start_y, end_x, end_y, duration, **extra)
+        finally:
+            # UI changed, and a swipe that raised may have landed (#879).
+            self._invalidate_ui_cache(resolved)
         return resolved
 
     async def gesture(
@@ -1289,10 +1292,13 @@ class TapMixin:
             defaults = dict(await backend.gesture_defaults(resolved))
         warning = defaults.pop("warning", None)
         laid_out = gestures.plan(kind, float(x), float(y), **defaults, **params)
-        carried = await backend.perform_gesture(resolved, laid_out)
+        try:
+            carried = await backend.perform_gesture(resolved, laid_out)
+        finally:
+            # UI changed, and a gesture that raised may have landed (#879).
+            self._invalidate_ui_cache(resolved)
         if isinstance(carried, str):
             name = carried                  # HID, or the WDA it fell back to
-        self._invalidate_ui_cache(resolved)  # UI changed
 
         result = {"udid": resolved, "gesture": kind, "backend": name,
                   "center": [round(float(x), 1), round(float(y), 1)], **laid_out.geometry()}
