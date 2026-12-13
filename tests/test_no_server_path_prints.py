@@ -147,6 +147,17 @@ def _printing_functions(path: pathlib.Path) -> set[str]:
     return printers
 
 
+def _is_script_guard(test: ast.expr) -> bool:
+    """Exactly `__name__ == "__main__"`, either way round. Not `!=`, and not
+    anything else that merely mentions `__name__`."""
+    if not (isinstance(test, ast.Compare) and len(test.ops) == 1
+            and isinstance(test.ops[0], ast.Eq) and len(test.comparators) == 1):
+        return False
+    sides = (test.left, test.comparators[0])
+    return (any(isinstance(x, ast.Name) and x.id == "__name__" for x in sides)
+            and any(isinstance(x, ast.Constant) and x.value == "__main__" for x in sides))
+
+
 def _names_imported_from(module_dotted: str, path: pathlib.Path) -> set[str]:
     """Which names `path` imports *from* a given module.
 
@@ -158,8 +169,10 @@ def _names_imported_from(module_dotted: str, path: pathlib.Path) -> set[str]:
     tree = ast.parse(path.read_text())
     script_only: set[int] = set()
     for node in tree.body:
-        if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
-            script_only |= {id(n) for n in ast.walk(node)}
+        if isinstance(node, ast.If) and _is_script_guard(node.test):
+            # The guarded body only: an `else` runs on an ordinary import.
+            for stmt in node.body:
+                script_only |= {id(n) for n in ast.walk(stmt)}
     taken: set[str] = set()
     for node in ast.walk(tree):
         if (isinstance(node, ast.ImportFrom) and node.module == module_dotted
@@ -175,8 +188,19 @@ def test_the_import_scan_skips_only_the_script_block(tmp_path: pathlib.Path) -> 
     guarded.write_text('if __name__ == "__main__":\n    from server.cli.commands import cli\n')
     top = tmp_path / "top.py"
     top.write_text("from server.cli.commands import cli\n")
+    flipped = tmp_path / "flipped.py"
+    flipped.write_text('if "__main__" == __name__:\n    from server.cli.commands import cli\n')
+    negated = tmp_path / "negated.py"
+    negated.write_text('if __name__ != "__main__":\n    from server.cli.commands import cli\n')
+    in_else = tmp_path / "in_else.py"
+    in_else.write_text('if __name__ == "__main__":\n    pass\n'
+                       'else:\n    from server.cli.commands import cli\n')
     assert _names_imported_from("server.cli.commands", guarded) == set()
+    assert _names_imported_from("server.cli.commands", flipped) == set()
     assert _names_imported_from("server.cli.commands", top) == {"cli"}
+    # Both of these run on an ordinary import (CodeRabbit on #888).
+    assert _names_imported_from("server.cli.commands", negated) == {"cli"}
+    assert _names_imported_from("server.cli.commands", in_else) == {"cli"}
 
 
 def test_no_printing_function_is_imported_onto_a_request_path():
