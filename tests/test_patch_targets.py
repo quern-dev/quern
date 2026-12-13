@@ -179,7 +179,7 @@ def test_the_scan_finds_the_patches_it_must_judge() -> None:
     patches, or every patch would pass by not being looked at."""
     targets = _patch_targets()
     assert ("server.device.ui.lookup", "_capture_screenshot") in targets
-    assert ("server.main", "read_state") in targets
+    assert ("server.cli.commands", "read_state") in targets
     assert len(targets) > 500
 
 

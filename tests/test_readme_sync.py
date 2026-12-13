@@ -42,6 +42,8 @@ SERVER_DIR = REPO_ROOT / "server"
 # main.py, while several commands are intercepted off sys.argv in __main__.py
 # before argparse ever runs.
 CLI_SOURCES = (REPO_ROOT / "server" / "__main__.py", REPO_ROOT / "server" / "main.py",
+               # `cli()` and its parser, which moved out of main.py.
+               REPO_ROOT / "server" / "cli" / "commands.py",
                # The subcommands that parse their own flags: without them a
                # README flag of `quern record` passed only when main.py
                # happened to define one of the same name (#482).

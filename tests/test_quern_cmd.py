@@ -287,7 +287,7 @@ class TestTheWrapperRunsFromAnywhere:
         this change, independent of the flake.
 
         `--version` over `--help` or `status`: those reach
-        `from server.main import cli`, which imports uvicorn, and the fixture
+        `from server.cli.commands import cli`, which imports uvicorn, and the fixture
         is a tarball install with no dependencies -- so they crash with
         `ModuleNotFoundError` and the test passes only because both its
         assertions are negative. A probe whose passing state is "crashed

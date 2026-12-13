@@ -35,7 +35,6 @@ _SERVER = pathlib.Path(__file__).resolve().parents[1] / "server"
 #: stdout, not a ring-buffer entry, and routing that through `logging` would
 #: make the CLI worse to use.
 _TERMINAL_FACING = {
-    "main.py",
     "__main__.py",
     "lifecycle/setup.py",
     "lifecycle/updater.py",
@@ -49,6 +48,7 @@ _TERMINAL_FACING = {
     "remote_cli.py",   # `quern pair/connect/remote ...`, run in a shell
     "cli/doctor.py",   # `quern doctor`, run by a person at a terminal
     "cli/local_capture.py",  # `quern enable/disable-local-capture`, in a shell
+    "cli/commands.py",  # `quern start/stop/status/...` and the parser
     # Not imported by the server: run as its own process, whose stderr the
     # preview manager reads for the `phone: <reason>` line.
     "device/media/phone_bridge.py",
@@ -148,12 +148,35 @@ def _printing_functions(path: pathlib.Path) -> set[str]:
 
 
 def _names_imported_from(module_dotted: str, path: pathlib.Path) -> set[str]:
-    """Which names `path` imports *from* a given module."""
+    """Which names `path` imports *from* a given module.
+
+    Except under `if __name__ == "__main__":`. That block runs only when the
+    file is executed as a script, never when a request imports it: it is how
+    `python -m server.main` reaches the CLI without main.py, the app, importing
+    a printing command at the top.
+    """
+    tree = ast.parse(path.read_text())
+    script_only: set[int] = set()
+    for node in tree.body:
+        if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
+            script_only |= {id(n) for n in ast.walk(node)}
     taken: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.ImportFrom) and node.module == module_dotted:
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.ImportFrom) and node.module == module_dotted
+                and id(node) not in script_only):
             taken.update(a.name for a in node.names)
     return taken
+
+
+def test_the_import_scan_skips_only_the_script_block(tmp_path: pathlib.Path) -> None:
+    """Guard the guard: an import under the `__main__` guard is not a request
+    path, and the same import at the top still is."""
+    guarded = tmp_path / "guarded.py"
+    guarded.write_text('if __name__ == "__main__":\n    from server.cli.commands import cli\n')
+    top = tmp_path / "top.py"
+    top.write_text("from server.cli.commands import cli\n")
+    assert _names_imported_from("server.cli.commands", guarded) == set()
+    assert _names_imported_from("server.cli.commands", top) == {"cli"}
 
 
 def test_no_printing_function_is_imported_onto_a_request_path():

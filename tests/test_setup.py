@@ -3457,11 +3457,12 @@ class TestTheEntryPointsParseTheirArguments:
     def test_argparse_does_not_swallow_a_stray_flag(self, monkeypatch, capsys):
         """The other entry point. `parse_known_args` kept the leftovers only
         for the no-subcommand case, and discarded them everywhere else."""
-        from server import main as main_mod
+        from server.cli import commands as _cli_commands
+        from server.cli import commands as cli_commands
 
-        monkeypatch.setattr(main_mod.sys, "argv", ["quern", "setup", "--yse"])
+        monkeypatch.setattr(cli_commands.sys, "argv", ["quern", "setup", "--yse"])
         with pytest.raises(SystemExit) as exc:
-            main_mod.cli()
+            _cli_commands.cli()
         assert exc.value.code == 2
         assert "--yse" in capsys.readouterr().err
 
@@ -3668,18 +3669,19 @@ class TestRestartKeepsThePort:
 
     def _resolved(self, monkeypatch, argv, state):
         """The ports `cli()` would hand to start, without starting anything."""
-        from server import main as main_mod
+        from server.cli import commands as _cli_commands
+        from server.cli import commands as cli_commands
 
-        monkeypatch.setattr(main_mod, "read_state", lambda: state)
-        monkeypatch.setattr(main_mod.sys, "argv", ["quern", *argv])
+        monkeypatch.setattr(cli_commands, "read_state", lambda: state)
+        monkeypatch.setattr(cli_commands.sys, "argv", ["quern", *argv])
         seen = {}
-        monkeypatch.setattr(main_mod, "_cmd_restart",
+        monkeypatch.setattr(cli_commands, "_cmd_restart",
                             lambda args: seen.update(port=args.port,
                                                      proxy=args.proxy_port))
         # `cli()` returns for restart rather than exiting; other commands
         # exit, so both are tolerated.
         with contextlib.suppress(SystemExit):
-            main_mod.cli()
+            _cli_commands.cli()
         return seen
 
     def test_it_returns_to_the_port_it_was_on(self, monkeypatch):
@@ -3721,17 +3723,18 @@ class TestRestartKeepsThePort:
     def test_start_is_not_affected(self, monkeypatch):
         """Only restart adopts. `quern start` with no port means the default,
         which is how someone deliberately returns a moved server to 9100."""
-        from server import main as main_mod
+        from server.cli import commands as _cli_commands
+        from server.cli import commands as cli_commands
         from server.lifecycle.ports import DEFAULT_SERVER_PORT
 
-        monkeypatch.setattr(main_mod, "read_state",
+        monkeypatch.setattr(cli_commands, "read_state",
                             lambda: {"server_port": 9190, "proxy_port": 9191})
-        monkeypatch.setattr(main_mod.sys, "argv", ["quern", "start"])
+        monkeypatch.setattr(cli_commands.sys, "argv", ["quern", "start"])
         seen = {}
-        monkeypatch.setattr(main_mod, "_cmd_start",
+        monkeypatch.setattr(cli_commands, "_cmd_start",
                             lambda args: seen.update(port=args.port))
         with contextlib.suppress(SystemExit):
-            main_mod.cli()
+            _cli_commands.cli()
         assert seen == {"port": DEFAULT_SERVER_PORT}
 
 

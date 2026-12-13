@@ -4,7 +4,7 @@ Handles venv auto-detection and the `setup` command without importing
 the full server stack, so `setup` works on a fresh clone before
 dependencies are installed.
 
-For all other commands, delegates to server.main.cli().
+For all other commands, delegates to server.cli.commands.cli().
 """
 
 from __future__ import annotations
@@ -1319,7 +1319,7 @@ def _main() -> None:
     # without this the most obvious command in the tool exits 2 with an
     # "invalid choice" error.
     if len(sys.argv) >= 2 and sys.argv[1] in ("help", "--help", "-h"):
-        from server.main import cli
+        from server.cli.commands import cli
         sys.argv = [sys.argv[0], "--help"]
         cli()
         return
@@ -1369,7 +1369,7 @@ def _main() -> None:
         sys.exit(cli_tunneld(sys.argv[2:]))
 
     # All other commands need the full server stack
-    from server.main import cli
+    from server.cli.commands import cli
     cli()
 
 

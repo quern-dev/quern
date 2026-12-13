@@ -836,11 +836,13 @@ class TestAutoInstallCertClearsEveryGate:
         with nothing pinning the wire between them."""
         import sys
 
-        from server import main
+        from server.cli import commands
+        from server.cli import commands as _cli_commands
 
         seen = {}
+        # cli() now lives in server.cli.commands and reads its own binding.
         monkeypatch.setattr(
-            main, "_cmd_enable_local_capture",
+            commands, "_cmd_enable_local_capture",
             lambda processes, skip=False, **kw: seen.update(
                 processes=processes, skip=skip or kw.get("skip_cert_check", False)
             ),
@@ -848,7 +850,7 @@ class TestAutoInstallCertClearsEveryGate:
         monkeypatch.setattr(
             sys, "argv", ["quern", "enable-local-capture", "MyApp", "--skip-cert-check"],
         )
-        main.cli()
+        _cli_commands.cli()
         assert seen.get("processes") == ["MyApp"]
         assert seen.get("skip") is True, "the --skip-cert-check flag never reached the command"
 
