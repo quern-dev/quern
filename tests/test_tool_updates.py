@@ -699,7 +699,7 @@ def test_doctor_reports_without_running_anything(monkeypatch, capsys):
     ran = []
     monkeypatch.setattr(sp, "run", lambda *a, **k: ran.append(a))
 
-    from server.main import _report_external_tools
+    from server.cli.doctor import _report_external_tools
 
     _report_external_tools()
     out = capsys.readouterr().out
@@ -714,7 +714,7 @@ def test_a_broken_check_does_not_break_doctor(monkeypatch, capsys):
 
     monkeypatch.setattr("server.tooling.tool_versions.collect_sites", boom)
 
-    from server.main import _report_external_tools
+    from server.cli.doctor import _report_external_tools
 
     _report_external_tools()
     assert "could not be checked" in capsys.readouterr().out
@@ -822,7 +822,7 @@ def doctor_with_stale_tool(monkeypatch):
 
 
 def test_fix_does_not_upgrade_external_tools(doctor_with_stale_tool, capsys):
-    from server.main import _report_external_tools
+    from server.cli.doctor import _report_external_tools
 
     _report_external_tools(fix=True)
     capsys.readouterr()
@@ -833,7 +833,7 @@ def test_fix_does_not_upgrade_external_tools(doctor_with_stale_tool, capsys):
 
 
 def test_fix_says_it_cannot_help_rather_than_staying_quiet(doctor_with_stale_tool, capsys):
-    from server.main import _report_external_tools
+    from server.cli.doctor import _report_external_tools
 
     _report_external_tools(fix=True)
     out = capsys.readouterr().out
@@ -844,7 +844,7 @@ def test_fix_says_it_cannot_help_rather_than_staying_quiet(doctor_with_stale_too
 def test_without_fix_there_is_no_disclaimer(doctor_with_stale_tool, capsys):
     """The note answers a question only `--fix` raises. Printing it always would
     be noise on the read-only path."""
-    from server.main import _report_external_tools
+    from server.cli.doctor import _report_external_tools
 
     _report_external_tools(fix=False)
     assert "--fix does not upgrade" not in capsys.readouterr().out
@@ -866,7 +866,7 @@ def test_fix_is_silent_when_every_tool_is_current(monkeypatch, capsys):
     monkeypatch.setattr("server.tooling.tool_versions.collect_sites", fake_sites)
     monkeypatch.setattr("server.tooling.tool_updates.plan_updates", fake_plan)
 
-    from server.main import _report_external_tools
+    from server.cli.doctor import _report_external_tools
 
     _report_external_tools(fix=True)
     assert "--fix does not upgrade" not in capsys.readouterr().out
@@ -884,22 +884,22 @@ def test_doctor_passes_the_fix_flag_through(monkeypatch):
     # The menu-bar section too: it does real machine work under --fix, and a
     # test that runs `doctor --fix` without stubbing it exercised that for
     # real. CI found this shape in test_doctor.py; this file had it too.
-    monkeypatch.setattr("server.main._report_menubar", lambda fix=False: (True, None))
-    monkeypatch.setattr("server.main._report_node", lambda: True)
+    monkeypatch.setattr("server.cli.doctor._report_menubar", lambda fix=False: (True, None))
+    monkeypatch.setattr("server.cli.doctor._report_node", lambda: True)
     import argparse
 
     import pytest
 
-    from server import main
+    from server.cli import doctor as doctor_mod
 
     seen: dict[str, bool] = {}
-    monkeypatch.setattr(main, "_report_python_deps", lambda fix: seen.update(deps=fix))
-    monkeypatch.setattr(main, "_report_external_tools", lambda fix: seen.update(external=fix))
-    monkeypatch.setattr(main, "_report_service_health", lambda fix: seen.update(health=fix))
-    monkeypatch.setattr(main, "read_state", lambda: None)
+    monkeypatch.setattr(doctor_mod, "_report_python_deps", lambda fix: seen.update(deps=fix))
+    monkeypatch.setattr(doctor_mod, "_report_external_tools", lambda fix: seen.update(external=fix))
+    monkeypatch.setattr(doctor_mod, "_report_service_health", lambda fix: seen.update(health=fix))
+    monkeypatch.setattr(doctor_mod, "read_state", lambda: None)
 
     with pytest.raises(SystemExit):
-        main._cmd_doctor(argparse.Namespace(fix=True))
+        doctor_mod._cmd_doctor(argparse.Namespace(fix=True))
 
     assert seen == {"deps": True, "external": True, "health": True}
 
@@ -1083,9 +1083,9 @@ def test_doctor_reports_external_tools_when_no_device_tools_are_found(monkeypatc
     README's description of `quern doctor` false."""
     import inspect
 
-    from server import main
+    from server.cli import doctor as doctor_mod
 
-    source = inspect.getsource(main._cmd_doctor)
+    source = inspect.getsource(doctor_mod._cmd_doctor)
     empty_branch = source.split("if not tools:")[1].split("sys.exit(0)")[0]
     assert "_report_external_tools" in empty_branch
 

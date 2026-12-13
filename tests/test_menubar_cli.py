@@ -493,62 +493,62 @@ class TestCommandLine:
 
 
 def main_report(monkeypatch, *, fix=False):
-    from server import main
+    from server.cli import doctor as doctor_mod
 
-    return main._report_menubar(fix=fix)
+    return doctor_mod._report_menubar(fix=fix)
 
 
 class TestDoctorAndSetup:
     def test_doctor_reports_the_app(self, monkeypatch, tmp_path, capsys):
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         Machine(monkeypatch, tmp_path, installed="0.18.3", quern="0.18.5", running=True)
-        assert main._report_menubar() == (True, None)
+        assert doctor_mod._report_menubar() == (True, None)
         out = capsys.readouterr().out
         assert "Quern app:" in out and "v0.18.3" in out
 
     def test_doctor_fix_reports_a_failed_install(self, monkeypatch, tmp_path):
         """It printed "failed verification" and exited 0."""
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         def untrusted(url, version, work):
             raise setup_mod._UntrustedBundle("not ours")
 
         Machine(monkeypatch, tmp_path, installed="0.18.3", quern="0.18.5", download=untrusted)
-        assert main._report_menubar(fix=True) == (True, False), "a failed repair"
+        assert doctor_mod._report_menubar(fix=True) == (True, False), "a failed repair"
 
     def test_a_failed_repair_reaches_doctors_exit_code(self, monkeypatch, tmp_path):
         """`--fix` looked only at the Python-dependency repair, so a failed
         app install exited 0 anyway."""
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         def untrusted(url, version, work):
             raise setup_mod._UntrustedBundle("not ours")
 
         Machine(monkeypatch, tmp_path, installed="0.18.3", quern="0.18.5", download=untrusted)
-        monkeypatch.setattr(main, "_fetch_device_tools", lambda: ({"simctl": True}, ""))
-        monkeypatch.setattr(main, "_report_python_deps", lambda _fix: True)
-        monkeypatch.setattr(main, "_report_external_tools", lambda _fix: None)
-        monkeypatch.setattr(main, "_report_node", lambda: True)
-        monkeypatch.setattr(main, "_report_service_health", lambda _fix=False: True)
+        monkeypatch.setattr(doctor_mod, "_fetch_device_tools", lambda: ({"simctl": True}, ""))
+        monkeypatch.setattr(doctor_mod, "_report_python_deps", lambda _fix: True)
+        monkeypatch.setattr(doctor_mod, "_report_external_tools", lambda _fix: None)
+        monkeypatch.setattr(doctor_mod, "_report_node", lambda: True)
+        monkeypatch.setattr(doctor_mod, "_report_service_health", lambda _fix=False: True)
         with pytest.raises(SystemExit) as exit_:
-            main._cmd_doctor(SimpleNamespace(fix=True))
+            doctor_mod._cmd_doctor(SimpleNamespace(fix=True))
         assert exit_.value.code == 1
 
     def test_doctor_fix_installs_an_older_app(self, monkeypatch, tmp_path):
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         m = Machine(monkeypatch, tmp_path, installed="0.18.3", quern="0.18.5", running=True)
-        main._report_menubar(fix=True)
+        doctor_mod._report_menubar(fix=True)
         assert m.version() == "0.18.5"
 
     def test_doctor_fix_leaves_a_current_app_alone_and_says_nothing(
         self, monkeypatch, tmp_path, capsys,
     ):
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         m = Machine(monkeypatch, tmp_path, installed="0.18.5", quern="0.18.5", running=True)
-        main._report_menubar(fix=True)
+        doctor_mod._report_menubar(fix=True)
         assert m.downloads == []
         assert "installing" not in capsys.readouterr().out
 
@@ -573,18 +573,18 @@ class TestDoctorAndSetup:
         assert "menubar install" in capsys.readouterr().out
 
     def test_doctor_without_fix_changes_nothing(self, monkeypatch, tmp_path):
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         m = Machine(monkeypatch, tmp_path, installed="0.18.3", quern="0.18.5")
-        main._report_menubar()
+        doctor_mod._report_menubar()
         assert m.downloads == [] and m.version() == "0.18.3"
 
     def test_doctor_says_nothing_off_macos(self, monkeypatch, capsys):
-        from server import main
+        from server.cli import doctor as doctor_mod
 
         monkeypatch.setattr(sys, "platform", "linux")
         monkeypatch.setattr("platform.system", lambda: "Linux")
-        assert main._report_menubar() == (True, None)
+        assert doctor_mod._report_menubar() == (True, None)
         assert "Quern app" not in capsys.readouterr().out
 
     def test_setup_warns_a_git_install_with_an_older_app(self, monkeypatch, tmp_path):

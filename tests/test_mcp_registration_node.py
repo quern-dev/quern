@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import server.__main__ as entry
-from server import main as server_main
+from server.cli import doctor as doctor_mod
 from server.lifecycle import node_env, setup
 
 NODE = "/Users/someone/.local/share/fnm/aliases/default/bin/node"
@@ -144,7 +144,7 @@ def _doctor(monkeypatch, registrations, versions=None):
     monkeypatch.setattr(node_env, "check_outside_a_shell",
                         lambda path, **_kw: (versions or {}).get(
                             path, (node_env.UNUSABLE, None)))
-    return server_main._report_mcp_registrations()
+    return doctor_mod._report_mcp_registrations()
 
 
 class TestDoctorReportsTheRegistrations:
@@ -304,7 +304,7 @@ class TestDoctorOnOddRegistrations:
         monkeypatch.setattr(setup, "mcp_registrations", lambda: regs)
         monkeypatch.setattr(node_env, "check_outside_a_shell",
                             lambda path, **_: checked.append(path) or (node_env.UNUSABLE, None))
-        server_main._report_mcp_registrations()
+        doctor_mod._report_mcp_registrations()
         out = capsys.readouterr().out
         assert "a wrapper that chooses its own node" in out and "\u2717" not in out
         assert checked == [], "the wrapper was run"

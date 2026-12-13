@@ -552,7 +552,7 @@ def test_doctor_never_restarts_a_wedged_tunneld(wedged_tunneld, monkeypatch, cap
     ran: list = []
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: ran.append(a))
 
-    from server.main import _report_service_health
+    from server.cli.doctor import _report_service_health
 
     _report_service_health(fix=True)
     out = capsys.readouterr().out
@@ -562,7 +562,7 @@ def test_doctor_never_restarts_a_wedged_tunneld(wedged_tunneld, monkeypatch, cap
 
 
 def test_doctor_shows_the_wedge_remedy_without_running_it(wedged_tunneld, capsys):
-    from server.main import _report_service_health
+    from server.cli.doctor import _report_service_health
 
     _report_service_health(fix=False)
     out = capsys.readouterr().out
@@ -571,7 +571,7 @@ def test_doctor_shows_the_wedge_remedy_without_running_it(wedged_tunneld, capsys
 
 
 def test_fix_reinstalls_a_stale_extension(wedged_tunneld, capsys):
-    from server.main import _report_service_health
+    from server.cli.doctor import _report_service_health
 
     _report_service_health(fix=True)
     assert wedged_tunneld == [True], "--fix should have re-run the shipped app"
@@ -579,7 +579,7 @@ def test_fix_reinstalls_a_stale_extension(wedged_tunneld, capsys):
 
 
 def test_without_fix_the_extension_is_only_reported(wedged_tunneld, capsys):
-    from server.main import _report_service_health
+    from server.cli.doctor import _report_service_health
 
     _report_service_health(fix=False)
     assert wedged_tunneld == [], "reporting must not launch anything"
@@ -599,7 +599,7 @@ def test_a_healthy_extension_is_never_reinstalled(monkeypatch, capsys):
     called: list = []
     monkeypatch.setattr(ext_mod, "reinstall", lambda: called.append(True) or (True, ""))
 
-    from server.main import _report_service_health
+    from server.cli.doctor import _report_service_health
 
     _report_service_health(fix=True)
     assert called == []
@@ -613,7 +613,7 @@ def test_a_broken_check_does_not_break_doctor(monkeypatch, capsys):
     monkeypatch.setattr(ext_mod, "extension_health", lambda: (_ for _ in ()).throw(
         RuntimeError("systemextensionsctl exploded")))
 
-    from server.main import _report_service_health
+    from server.cli.doctor import _report_service_health
 
     _report_service_health(fix=False)
     out = capsys.readouterr().out
