@@ -245,3 +245,24 @@ async def test_a_tap_on_web_content_that_raised_still_drops_the_cache():
         await ctrl.tap_element(identifier="sign_in", skip_stability_check=True)
     ctrl._input_backend.assert_called()
     ctrl._invalidate_ui_cache.assert_called_with(UDID)
+
+
+async def test_the_selector_tap_after_a_sweep_drops_the_cache_when_it_raises():
+    # The sweep dropped it, but a read during this tap can have refilled it.
+    ctrl = _android_ctrl()
+    calls: list[str] = []
+    ctrl._invalidate_ui_cache = MagicMock(side_effect=lambda u: calls.append("invalidate"))
+    backend = MagicMock()
+
+    async def tap(*_a, **_k):
+        if not calls:
+            return None  # off-screen: sweep
+        calls.append("second tap")
+        raise Landed("tap timed out", tool="fake")
+
+    backend.tap_by_selector = tap
+    backend.scroll_into_view = AsyncMock(return_value={"identifier": "row_40"})
+    ctrl._ui_backend = MagicMock(return_value=backend)
+    with pytest.raises(Landed):
+        await ctrl.tap_element(identifier="row_40")
+    assert calls[-2:] == ["second tap", "invalidate"]

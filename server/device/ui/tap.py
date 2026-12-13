@@ -389,12 +389,18 @@ class TapMixin:
                     # check off: a list coming to rest still swallows a tap.
                     if skip_stability_check:
                         await asyncio.sleep(0.4)
-                    tapped = await backend.tap_by_selector(
-                        resolved_fast, identifier=identifier, label=label, **hold,
-                        # The sweep just moved the screen -- unless the caller
-                        # opted out, as for the first call (CodeRabbit).
-                        confirm_rest=not skip_stability_check,
-                    )
+                    try:
+                        tapped = await backend.tap_by_selector(
+                            resolved_fast, identifier=identifier, label=label, **hold,
+                            # The sweep just moved the screen -- unless the caller
+                            # opted out, as for the first call (CodeRabbit).
+                            confirm_rest=not skip_stability_check,
+                        )
+                    except BaseException:
+                        # As the first: the sweep's invalidation is not enough,
+                        # since a read meanwhile can have refilled it (#879).
+                        self._invalidate_ui_cache(resolved_fast)
+                        raise
                     if _selector_deferred(tapped):
                         if tapped.get("defer") == "vanished":
                             _FAST_PATH_NOTE.set(_VANISHED_NOTE)
