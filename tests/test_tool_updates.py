@@ -872,7 +872,7 @@ def test_fix_is_silent_when_every_tool_is_current(monkeypatch, capsys):
     assert "--fix does not upgrade" not in capsys.readouterr().out
 
 
-def _stub_doctor_machine_work(monkeypatch):
+def _stub_doctor_machine_work(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every doctor section that does real machine work, as test_doctor.py's
     autouse fixture stubs them. `_cmd_doctor(fix=True)` with any of these live
     rebuilds and relaunches Quern Preview, runs `swift build`, or mounts a
