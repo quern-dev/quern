@@ -210,7 +210,7 @@ def _landing_ctrl(elements, describe=None):
 async def _landing_tap(ctrl, **kwargs):
     from unittest.mock import patch
 
-    with patch("server.device.controller_ui._capture_screenshot", AsyncMock(return_value=None)):
+    with patch("server.device.ui.lookup._capture_screenshot", AsyncMock(return_value=None)):
         return await ctrl.tap_element(skip_stability_check=True, scroll_to_find=False, **kwargs)
 
 

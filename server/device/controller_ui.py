@@ -149,13 +149,6 @@ def _build_screen_context(elements: list[UIElement]) -> dict:
         return {}  # best-effort — don't mask the original error
 
 
-async def _capture_screenshot(controller, udid: str, label: str) -> str | None:
-    """Best-effort screenshot capture. Returns file path or None."""
-    from server import screenshots
-
-    return await screenshots.capture(controller, udid, label)
-
-
 def _effective_filter_label(
     label: str | None,
     label_contains: str | None,
@@ -1946,7 +1939,7 @@ class DeviceControllerUI(
                         hint = self._web_hint_for(resolved, ctx_elements)
                 except Exception:
                     screen_context = {}
-                screenshot = await _capture_screenshot(
+                screenshot = await ui_lookup._capture_screenshot(
                     self, resolved, "wait_timeout",
                 )
                 if screenshot:
@@ -2491,7 +2484,7 @@ class DeviceControllerUI(
                 screen_context.update(
                     await self._identify_for_miss(resolved, all_elements),
                 )
-            screenshot = await _capture_screenshot(
+            screenshot = await ui_lookup._capture_screenshot(
                 self, resolved, "tap_not_found",
             )
             if screenshot:

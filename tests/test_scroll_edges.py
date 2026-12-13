@@ -201,7 +201,7 @@ class TestTheAnswerSaysWhy:
     async def test_a_tap_element_miss_carries_the_ends(self):
         ctrl = self._ctrl()
         ctrl.get_ui_elements = AsyncMock(return_value=([], UDID))
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)):
             result = await ctrl.tap_element(label="Row 150")
         assert result["status"] == "not_found"

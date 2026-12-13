@@ -226,7 +226,7 @@ class TestTapElementHandsAmbiguityToTheDumpPath:
 
     async def test_it_answers_ambiguous_with_both_candidates(self):
         ctrl, backend = self._ctrl({"defer": "ambiguous", "matches": 2})
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)):
             result = await ctrl.tap_element(label="Twin")
         assert result["status"] == "ambiguous", result
@@ -236,7 +236,7 @@ class TestTapElementHandsAmbiguityToTheDumpPath:
 
     async def test_an_ambiguous_match_is_not_a_miss_so_nothing_scrolls(self):
         ctrl, backend = self._ctrl({"defer": "ambiguous", "matches": 2})
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)):
             result = await ctrl.tap_element(label="Twin")
         backend.scroll_into_view.assert_not_called()
@@ -251,7 +251,7 @@ class TestTapElementHandsAmbiguityToTheDumpPath:
 
     async def test_an_uncounted_match_goes_to_the_dump_path_without_a_sweep(self):
         ctrl, backend = self._ctrl({"defer": "uncounted"})
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)):
             await ctrl.tap_element(label="Twin")
         backend.scroll_into_view.assert_not_called()
@@ -264,7 +264,7 @@ class TestTapElementHandsAmbiguityToTheDumpPath:
         backend.tap_by_selector = AsyncMock(
             side_effect=[None, {"defer": "ambiguous", "matches": 2}])
         backend.scroll_into_view = AsyncMock(return_value={"label": "Twin"})
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)), \
                 patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Twin")

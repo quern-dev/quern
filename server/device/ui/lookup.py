@@ -288,3 +288,13 @@ def _note_merged_label(result: dict, label: str | None, element: UIElement,
     if pushed and matched_by_title(element, label):
         via = result.get("matched_via")
         result["matched_via"] = f"merged_label; {via}" if via else "merged_label"
+
+
+# Read as `ui_lookup._capture_screenshot`, never imported by name: a wait's
+# miss and a tap's both call it, and tests patch it here to keep a screenshot
+# from being taken, so there is one binding to patch wherever the callers live.
+async def _capture_screenshot(controller, udid: str, label: str) -> str | None:
+    """Best-effort screenshot capture. Returns file path or None."""
+    from server import screenshots
+
+    return await screenshots.capture(controller, udid, label)

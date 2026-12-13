@@ -300,7 +300,7 @@ class TestTapElement:
         ctrl.get_ui_elements = AsyncMock(return_value=([UIElement(
             type="Button", label="Slider",
             frame={"x": 0, "y": 0, "width": 100, "height": 50})], UDID))
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)):
             result = await ctrl.tap_element(label="Slider", skip_stability_check=False)
         assert "vanished" in result.get("fast_path", ""), result
@@ -319,7 +319,7 @@ class TestTapElement:
         el = UIElement(type="Button", label="Slider",
                        frame={"x": 0, "y": 0, "width": 100, "height": 50})
         ctrl.get_ui_elements = AsyncMock(side_effect=[([el], UDID), ([], UDID)])
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)), \
                 patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Slider")
@@ -342,7 +342,7 @@ class TestTapElement:
         ctrl.get_ui_elements = AsyncMock(side_effect=[([at(0)], UDID), ([at(40)], UDID),
                                                       ([], UDID)])
         ctrl.wait_for_settle = AsyncMock(return_value={"settled": True})
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)), \
                 patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Slider")
@@ -362,7 +362,7 @@ class TestTapElement:
         el = UIElement(type="Button", label="Slider",
                        frame={"x": 0, "y": 0, "width": 100, "height": 50})
         ctrl.get_ui_elements = AsyncMock(side_effect=[([el], UDID), ([], UDID)])
-        with patch("server.device.controller_ui._capture_screenshot",
+        with patch("server.device.ui.lookup._capture_screenshot",
                    AsyncMock(return_value=None)), \
                 patch("server.device.controller_ui.asyncio.sleep", AsyncMock()):
             result = await ctrl.tap_element(label="Slider")

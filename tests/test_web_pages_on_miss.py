@@ -108,7 +108,7 @@ def _controller(bridge: _Bridge, *, via_bridge: bool = True) -> DeviceController
 
 @pytest.fixture(autouse=True)
 def _no_screenshot():
-    with patch("server.device.controller_ui._capture_screenshot",
+    with patch("server.device.ui.lookup._capture_screenshot",
                AsyncMock(return_value=None)):
         yield
 

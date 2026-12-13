@@ -581,9 +581,9 @@ class TestTheScrollSweepPassesTheTypeRule:
         return ctrl, backend
 
     async def test_a_swept_element_of_a_forbidden_type_is_not_tapped(self, monkeypatch):
-        import server.device.controller_ui as cui
+        from server.device.ui import lookup as ui_lookup
 
-        monkeypatch.setattr(cui, "_capture_screenshot", AsyncMock(return_value=None))
+        monkeypatch.setattr(ui_lookup, "_capture_screenshot", AsyncMock(return_value=None))
         ctrl, backend = self._ctrl(_el("StaticText", "Wi-Fi"))
         result = await ctrl.tap_element(
             label="Wi-Fi", element_type="Button", udid="SIM-1",
@@ -595,9 +595,9 @@ class TestTheScrollSweepPassesTheTypeRule:
         backend.tap.assert_not_called()
 
     async def test_a_swept_equivalent_is_tapped_and_reported(self, monkeypatch):
-        import server.device.controller_ui as cui
+        from server.device.ui import lookup as ui_lookup
 
-        monkeypatch.setattr(cui, "_capture_screenshot", AsyncMock(return_value=None))
+        monkeypatch.setattr(ui_lookup, "_capture_screenshot", AsyncMock(return_value=None))
         ctrl, backend = self._ctrl(_el("Button", "Wi-Fi"))
         result = await ctrl.tap_element(
             label="Wi-Fi", element_type="RadioButton", udid="SIM-1",

@@ -175,7 +175,7 @@ def _controller(target, page_answer, tree=TREE, *, full_read_fails=False):
 
 
 async def _tap(ctrl, label):
-    with patch("server.device.controller_ui._capture_screenshot",
+    with patch("server.device.ui.lookup._capture_screenshot",
                AsyncMock(return_value=None)):
         return await ctrl.tap_element(label=label, skip_stability_check=True,
                                       scroll_to_find=False)

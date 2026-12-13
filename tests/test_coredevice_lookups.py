@@ -50,7 +50,7 @@ def _wda_depth_spies(ctrl):
 def no_real_device(monkeypatch):
     """A miss takes a screenshot and, through WDA, resolves and starts the
     device: none of it may reach the machine's real phones."""
-    monkeypatch.setattr("server.device.controller_ui._capture_screenshot",
+    monkeypatch.setattr("server.device.ui.lookup._capture_screenshot",
                         AsyncMock(return_value=None))
     monkeypatch.setattr("server.device.controller.DeviceController.resolve_udid",
                         AsyncMock(return_value=PHONE))

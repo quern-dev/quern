@@ -30,7 +30,7 @@ def _el(identifier: str, y: float, label: str = "") -> UIElement:
 def _no_screenshot(monkeypatch):
     """The not-found path captures a screenshot; never from a real device."""
     monkeypatch.setattr(
-        "server.device.controller_ui._capture_screenshot", AsyncMock(return_value=None),
+        "server.device.ui.lookup._capture_screenshot", AsyncMock(return_value=None),
     )
 
 

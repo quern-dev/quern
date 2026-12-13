@@ -223,7 +223,7 @@ class TestTheRealMissResponseCarriesIt:
 
     async def _tap_that_misses(self, ctrl):
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             return await ctrl.tap_element(label="NotOnThisScreen")
@@ -290,7 +290,7 @@ class TestItRefusesToIdentifyAgainstAPartialTree:
         ctrl = self._controller_with_failed_full_read(reg)
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.tap_element(label="NotOnThisScreen")
@@ -333,7 +333,7 @@ class TestTheTimeoutPathIdentifiesForReal:
         ctrl = self._timing_out_controller(_registry(_home()))
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.wait_for_element(
@@ -390,7 +390,7 @@ class TestTheFlagIsProducedAsWellAsConsumed:
         ctrl = self._controller_whose_full_read_fails(_registry(_home()))
 
         with patch(
-            "server.device.controller_ui._capture_screenshot",
+            "server.device.ui.lookup._capture_screenshot",
             AsyncMock(return_value=None),
         ):
             result = await ctrl.tap_element(label="NotOnThisScreen")

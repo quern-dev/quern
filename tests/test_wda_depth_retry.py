@@ -92,7 +92,7 @@ def _png(shade: int = 128) -> bytes:
 def phone(monkeypatch):
     # A timed-out wait attaches a screenshot of the screen it gave up on.
     monkeypatch.setattr(
-        "server.device.controller_ui._capture_screenshot", AsyncMock(return_value=None),
+        "server.device.ui.lookup._capture_screenshot", AsyncMock(return_value=None),
     )
     ctrl = DeviceController()
     ctrl._active_udid = PHONE

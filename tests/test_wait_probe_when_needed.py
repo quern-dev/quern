@@ -72,7 +72,7 @@ def _controller(backend: _Sim, ttl: float = 0) -> DeviceController:
 @pytest.fixture(autouse=True)
 def _no_screenshot():
     """A timed-out wait attaches a screenshot; not this suite's concern."""
-    with patch("server.device.controller_ui._capture_screenshot",
+    with patch("server.device.ui.lookup._capture_screenshot",
                AsyncMock(return_value=None)):
         yield
 

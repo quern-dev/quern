@@ -61,7 +61,7 @@ def _controller(points, *, screen=(ROOT, SUGGESTION), kind=DeviceType.SIMULATOR)
 
 
 async def _tap(ctrl, skip=True, **kwargs):
-    with patch("server.device.controller_ui._capture_screenshot", AsyncMock(return_value=None)):
+    with patch("server.device.ui.lookup._capture_screenshot", AsyncMock(return_value=None)):
         return await ctrl.tap_element(skip_stability_check=skip, **kwargs)
 
 
