@@ -270,9 +270,6 @@ def _failing_reapply(wda: _Wda, client: WdaBackend) -> None:
 
 
 async def _shallow_then_overtaken(client: WdaBackend, then):
-    # Shallow: a read at another request's full depth could walk the whole
-    # tree. A set to the full depth that fails is read anyway, as
-    # `_require_depth` reads it.
     async def request():
         await client._set_snapshot_depth(UDID, 12)
         await _in_own_request(client._set_snapshot_depth(UDID, 25))   # another request
@@ -667,21 +664,19 @@ async def test_a_session_replaced_while_the_depth_goes_on_gets_it_again():
     assert applied == ["S1", "S2"]
 
 
-async def test_a_failed_set_to_the_full_depth_is_read_anyway():
-    # As `_require_depth` reads it: a new session starts there, and a refusal
-    # would be a certain miss where the read may yet find it.
+async def test_a_deep_read_whose_depth_cannot_be_put_back_is_refused_too():
+    # Known to be at another request's shallow depth, it would miss.
     wda = _Wda()
     client = _client(wda)
     _failing_reapply(wda, client)
-    found = await asyncio.wait_for(_in_own_request(_full_then_overtaken(client)), 5)
-    assert found, "a deep follow-up refused because its set failed"
 
+    async def request():
+        await client._set_snapshot_depth(UDID, 25)
+        await _in_own_request(client._set_snapshot_depth(UDID, 12))   # another request
+        return await client.find_elements_by_query(UDID, "accessibility id", "row_40")
 
-async def _full_then_overtaken(client: WdaBackend):
-    await client._set_snapshot_depth(UDID, 25)
-    await _in_own_request(client._set_snapshot_depth(UDID, 12))      # another request
-    return await client.find_elements_by_query(UDID, "accessibility id", "row_40")
-
+    assert await asyncio.wait_for(_in_own_request(request()), 5) == []
+    assert _reads(wda, "row_40") == []
 
 async def test_a_source_read_sets_only_its_own_depth():
     # Not the request's previous one first: that is a settings write for

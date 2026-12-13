@@ -1098,14 +1098,12 @@ class WdaBackend:
                 _DEPTH_HELD.reset(token)
 
     async def _apply_wanted_depth(self, udid: str, force: bool) -> bool:
-        """True when the session is at this request's depth, or when it asked
-        for the full depth: a set to that which fails is read anyway, as
-        `_require_depth` reads it, since a new session starts there."""
+        """True when the session is at this request's depth, or the request
+        has set none."""
         wanted = (_WANTED_DEPTH.get() or {}).get(udid)
         if wanted is None:
             return True
-        applied = await self._apply_snapshot_depth(udid, wanted, force=force)
-        return applied or wanted >= SNAPSHOT_MAX_DEPTH
+        return await self._apply_snapshot_depth(udid, wanted, force=force)
 
     async def _set_snapshot_depth(self, udid: str, depth: int, *, force: bool = False) -> bool:
         """Put the session at `depth` for this request's reads that follow.
@@ -1299,9 +1297,9 @@ class WdaBackend:
             base_url = self._connections[udid].base_url
             url = f"{base_url}/session/{session_id}{path}"
         else:
-            if held:
-                # /source names no session, and reads at the current one's.
-                await self._held_depth_session(udid)
+            # /source names no session. Its section sets the depth with no
+            # await before this send, and checking here would make a session
+            # on a reconnect that the read does not need (#884 review).
             base_url = await self._get_base_url(udid)
             url = f"{base_url}{path}"
         # Captured before the request so a failure drops *this* connection
