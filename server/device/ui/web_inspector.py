@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from server.device.web.phone_webinspector import PhoneWebInspector
+    from server.device.web.webinspector import SimulatorWebInspector
 
 
 #: Logged under controller_ui's name, as before these methods moved here.
@@ -132,17 +133,32 @@ class WebInspectorMixin:
                         # timeout (#716).
                         if not await inspector.on_screen(app_id, page["page_id"]):
                             continue
-                        if await inspector.clear_focused_input(app_id, page["page_id"]):
+                        try:
+                            outcome = await inspector.clear_focused_input(
+                                app_id, page["page_id"])
+                        except Exception:
+                            # Sent, and maybe run: an unknown, not a miss.
+                            logger.debug("web input clear sent with no reply",
+                                         exc_info=True)
+                            return None
+                        if outcome is None:
+                            return await self._settle_unknown_clear(
+                                inspector, app_id, page["page_id"])
+                        if outcome:
                             return True
             return False
 
         for retry in (False, True):
             try:
-                if await attempt():
-                    return True
+                outcome = await attempt()
             except Exception:
                 logger.debug("web input clear via the inspector failed",
                              exc_info=True)
+                outcome = False
+            if outcome is not False:
+                # Cleared, or a clear that may have landed: never sent again,
+                # here or over a new connection (#875).
+                return outcome is True
             if retry:
                 break
             # The connection is long-lived and can be dead by the time it is
@@ -410,15 +426,38 @@ class WebInspectorMixin:
             return failed
 
     @staticmethod
-    async def _clear_on_phone(inspector: PhoneWebInspector) -> bool:
-        """Every page asked; only the one with an input focused acts."""
+    async def _settle_unknown_clear(
+            inspector: SimulatorWebInspector | PhoneWebInspector, app_id: str,
+            page_id: int) -> bool | None:
+        """A clear the page did not answer may have emptied the field and
+        fired its input and change events (#875). Sending it again fires them
+        again, so the field is read instead: True when it reads empty, None
+        when it does not or cannot be read, which no caller writes through
+        the Inspector after."""
+        try:
+            value = await inspector.focused_input_value(app_id, page_id)
+        except Exception:
+            logger.debug("reading the field after an unanswered clear failed",
+                         exc_info=True)
+            return None
+        return True if value == "" else None
+
+    @classmethod
+    async def _clear_on_phone(cls, inspector: PhoneWebInspector) -> bool:
+        """Every page asked; only the one with an input focused acts. A page
+        that does not answer ends the asking: the clear may have landed there."""
         from server.device.web.web_content import _is_app
 
         for app in await inspector.connected_applications():
             if not _is_app(app):
                 continue
             for page in await inspector.pages(app["application_id"]):
-                if await inspector.clear_focused_input(app["application_id"], page["page_id"]):
+                outcome = await inspector.clear_focused_input(
+                    app["application_id"], page["page_id"])
+                if outcome is None:
+                    return await cls._settle_unknown_clear(
+                        inspector, app["application_id"], page["page_id"]) is True
+                if outcome:
                     return True
         return False
 

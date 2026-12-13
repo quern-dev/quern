@@ -21,8 +21,10 @@ from typing import Any
 from server.device.web.webinspector import (
     _CLEAR_FOCUSED_JS,
     _COLLECT_JS,
+    _FOCUSED_VALUE_JS,
     _VISIBILITY_JS,
     VISIBLE_S,
+    _clear_outcome,
 )
 from server.models import DeviceError
 
@@ -439,10 +441,26 @@ class PhoneWebInspector:
         except ValueError:
             return None
 
-    async def clear_focused_input(self, application_id: str, page_id: int) -> bool:
-        """Empty the focused input on a page, by `_CLEAR_FOCUSED_JS`: True only
-        when it emptied one, as the simulator's says."""
-        return await self.evaluate(application_id, page_id, _CLEAR_FOCUSED_JS) == "cleared"
+    async def clear_focused_input(self, application_id: str, page_id: int) -> bool | None:
+        """Empty the focused input on a page, by `_CLEAR_FOCUSED_JS`, with the
+        simulator's three answers: True emptied, False the page said it did
+        not, None no answer (#875). A page with no session was sent nothing,
+        so that is False."""
+        session = await self._session(application_id, page_id)
+        if session is None:
+            return False
+        return _clear_outcome(
+            await session.runtime_evaluate(_CLEAR_FOCUSED_JS, return_by_value=True))
+
+    async def focused_input_value(self, application_id: str, page_id: int) -> str | None:
+        """The focused input's value, or None when the page does not answer
+        within `VISIBLE_S` or nothing focused is an input. Changes nothing."""
+        try:
+            value = await asyncio.wait_for(
+                self.evaluate(application_id, page_id, _FOCUSED_VALUE_JS), VISIBLE_S)
+        except Exception:  # noqa: BLE001 -- no answer is "could not tell"
+            return None
+        return value if isinstance(value, str) else None
 
     async def page_urls(self) -> list[dict]:
         """Every web page's URL, with the bundle hosting it, as

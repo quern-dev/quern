@@ -227,6 +227,18 @@ _CLEAR_FOCUSED_JS = """
 })()
 """
 
+# Reads, and changes nothing: what a clear whose reply was lost is checked
+# with, since sending the clear again would fire the page's input and change
+# events a second time (#875). False, not null, for "not an input": a null
+# reads as no answer.
+_FOCUSED_VALUE_JS = """
+(function () {
+  var el = document.activeElement;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value;
+  return false;
+})()
+"""
+
 
 #: How long a page has to say whether it is on screen before it is taken to
 #: be off it. Some pages never answer: on a phone a Safari tab in the
@@ -236,6 +248,14 @@ _CLEAR_FOCUSED_JS = """
 VISIBLE_S = 2.0
 
 _VISIBILITY_JS = "document.visibilityState"
+
+
+def _clear_outcome(result: object) -> bool | None:
+    """`_CLEAR_FOCUSED_JS`'s answer as `clear_focused_input` gives it. Any
+    string is the script's own answer; anything else is no answer."""
+    if isinstance(result, str):
+        return result == "cleared"
+    return None
 
 
 class WebInspectorError(RuntimeError):
@@ -805,16 +825,28 @@ class SimulatorWebInspector:
         return await self.evaluate(application_id, page_id, _VISIBILITY_JS,
                                    timeout=VISIBLE_S) == "visible"
 
-    async def clear_focused_input(self, application_id: str, page_id: int) -> bool:
-        """Empty the focused input on a page. True only if it actually emptied.
+    async def clear_focused_input(self, application_id: str, page_id: int) -> bool | None:
+        """Empty the focused input on a page: True if it emptied, False if the
+        page answered that it did not, None if it did not answer.
+
+        None is not a miss (#875). The script may have run and emptied the
+        field with only its reply lost, so a caller does not send it again;
+        `focused_input_value` asks what happened without writing.
 
         Scoped to whatever has focus, and only on a page that is on screen: a
         Safari tab in the background keeps its input focused, and was emptied
         in place of the field the caller meant (#716). Callers ask `on_screen`
         first, so nothing is sent to a page that would run it later.
         """
-        result = await self.evaluate(application_id, page_id, _CLEAR_FOCUSED_JS)
-        return result == "cleared"
+        return _clear_outcome(
+            await self.evaluate(application_id, page_id, _CLEAR_FOCUSED_JS))
+
+    async def focused_input_value(self, application_id: str, page_id: int) -> str | None:
+        """The focused input's value, or None when the page does not answer
+        within `VISIBLE_S` or nothing focused is an input. Changes nothing."""
+        value = await self.evaluate(application_id, page_id, _FOCUSED_VALUE_JS,
+                                    timeout=VISIBLE_S)
+        return value if isinstance(value, str) else None
 
     async def pages(self, application_id: str) -> list[dict]:
         """Inspectable pages within one application.
