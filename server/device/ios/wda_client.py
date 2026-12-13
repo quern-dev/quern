@@ -2309,12 +2309,11 @@ class WdaBackend:
         # One section over the query and the attribute read: the element is
         # resolved again for the read, at whatever depth the session holds
         # (#880).
-        # Unknown, as before, when the depth cannot be put back or the
-        # session cannot be had (CodeRabbit on #884).
+        # Unknown, as before, when the session cannot be had (CodeRabbit on
+        # #884). A depth that cannot be put back is refused by the query
+        # inside, which tries it again first, and answers no candidate.
         try:
-            async with self._own_depth(udid) as at_depth:
-                if not at_depth:
-                    return None
+            async with self._own_depth(udid):
                 return await self._attribute_of(udid, name, using, value, center)
         except (DeviceError, WdaError):
             return None
