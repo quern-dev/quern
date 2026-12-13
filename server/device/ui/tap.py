@@ -207,8 +207,10 @@ class TapMixin:
                                        "identifier": hit.get("AXUniqueId"),
                                        "frame": hit.get("frame")}
         backend = self._input_backend(resolved)
-        carried_by = await backend.tap(resolved, x, y, **hold)
-        self._invalidate_ui_cache(resolved)  # UI changed
+        try:
+            carried_by = await backend.tap(resolved, x, y, **hold)
+        finally:
+            self._invalidate_ui_cache(resolved)  # UI changed, or may have
         if backend is self.coredevice_input:
             # Which of the two carried it: HID, or WDA for what HID cannot send.
             # This call's answer, not the device's last one: another tap on the
@@ -222,8 +224,11 @@ class TapMixin:
         hold = _hold(duration)
         resolved = await self.resolve_udid(udid)
         await self._warn_if_input_is_suppressed(resolved)
-        await self._input_backend(resolved).tap(resolved, x, y, **hold)
-        self._invalidate_ui_cache(resolved)  # UI changed
+        try:
+            await self._input_backend(resolved).tap(resolved, x, y, **hold)
+        finally:
+            # UI changed, and a tap that raised may have landed (#879).
+            self._invalidate_ui_cache(resolved)
         return resolved
 
     async def tap_element(self, *args, **kwargs) -> dict:
@@ -327,10 +332,16 @@ class TapMixin:
             since_change = time.monotonic() - self._last_ui_change.get(
                 resolved_fast, float("-inf"))
             just_changed = not skip_stability_check and since_change < self._RECENT_CHANGE_S
-            tapped = await backend.tap_by_selector(
-                resolved_fast, identifier=identifier, label=label, **hold,
-                confirm_rest=just_changed,
-            )
+            try:
+                tapped = await backend.tap_by_selector(
+                    resolved_fast, identifier=identifier, label=label, **hold,
+                    confirm_rest=just_changed,
+                )
+            except BaseException:
+                # Raised, so whether it pressed is unknown: stale (#879). Not a
+                # finally: a deferred answer pressed nothing and keeps it.
+                self._invalidate_ui_cache(resolved_fast)
+                raise
             # More than one match, or matches it could not count, and nothing
             # pressed (#512). The dump path below decides, and answers
             # `ambiguous` with the candidates -- the same answer a call with
@@ -721,8 +732,10 @@ class TapMixin:
                 web_settled_ms = None
                 if self._checks_landing(resolved) and not skip_stability_check:
                     web_settled_ms = await self._settle_if_just_changed(resolved)
-                await self._input_backend(resolved).tap(resolved, cx, cy, **hold)
-                self._invalidate_ui_cache(resolved)
+                try:
+                    await self._input_backend(resolved).tap(resolved, cx, cy, **hold)
+                finally:
+                    self._invalidate_ui_cache(resolved)  # it may have landed (#879)
                 result = {
                     "status": "ok",
                     "tapped": {
@@ -1025,8 +1038,10 @@ class TapMixin:
                 if shared:
                     shared_before = await self._frame_for_check(resolved)
 
-            await self._input_backend(resolved).tap(resolved, cx, cy, **hold)
-            self._invalidate_ui_cache(resolved)  # UI changed
+            try:
+                await self._input_backend(resolved).tap(resolved, cx, cy, **hold)
+            finally:
+                self._invalidate_ui_cache(resolved)  # UI changed, or may have (#879)
 
             # Future enhancement: Post-tap verification
             # if verify_disappears:
@@ -1319,10 +1334,13 @@ class TapMixin:
         """Press a hardware button. Returns the resolved udid."""
         resolved = await self.resolve_udid(udid)
         await self._warn_if_input_is_suppressed(resolved)
-        await self._input_backend(resolved).press_button(resolved, button)
-        # Home, lock, volume: the screen changed (and a tap straight after a
-        # Home press lands mid-transition), so the cached tree is stale.
-        self._invalidate_ui_cache(resolved)
+        try:
+            await self._input_backend(resolved).press_button(resolved, button)
+        finally:
+            # Home, lock, volume: the screen changed (and a tap straight after
+            # a Home press lands mid-transition), so the cached tree is stale.
+            # So too after a press that raised, which may have landed (#879).
+            self._invalidate_ui_cache(resolved)
         return resolved
 
     async def screenshot_annotated(

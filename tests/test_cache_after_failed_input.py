@@ -158,3 +158,90 @@ async def test_tap_elements_android_sweep_that_missed_reads_the_tree_afresh():
     assert result["status"] == "not_found"
     assert "read" in order
     assert order.index("invalidate") < order.index("read")
+
+
+# The same shape on taps and buttons, found while fixing #879.
+
+class _FailingTaps:
+    TOOL_NAME = "fake"
+
+    async def tap(self, *a, **k):
+        raise Landed("tap timed out", tool="fake")
+
+    async def press_button(self, *a, **k):
+        raise Landed("press timed out", tool="fake")
+
+
+async def test_a_tap_that_raised_still_drops_the_cache():
+    ctrl = _ctrl()
+    ctrl._input_backend = MagicMock(return_value=_FailingTaps())
+    with pytest.raises(Landed):
+        await ctrl.tap(200, 400, udid=UDID)
+    ctrl._invalidate_ui_cache.assert_called_with(UDID)
+
+
+async def test_a_button_press_that_raised_still_drops_the_cache():
+    ctrl = _ctrl()
+    ctrl._input_backend = MagicMock(return_value=_FailingTaps())
+    with pytest.raises(Landed):
+        await ctrl.press_button("home", udid=UDID)
+    ctrl._invalidate_ui_cache.assert_called_with(UDID)
+
+
+async def test_tap_elements_tap_that_raised_still_drops_the_cache():
+    ctrl = _ctrl()
+    ctrl._input_backend = MagicMock(return_value=_FailingTaps())
+    ui = MagicMock()
+    ui.describe_point = AsyncMock(return_value=None)  # the hit-test before the tap
+    ctrl._ui_backend = MagicMock(return_value=ui)
+    ctrl.get_ui_elements = AsyncMock(return_value=([_row(400)], UDID))
+    with pytest.raises(Landed):
+        await ctrl.tap_element(identifier="row_40", skip_stability_check=True)
+    ctrl._invalidate_ui_cache.assert_called_with(UDID)
+
+
+async def test_an_android_selector_tap_that_raised_drops_the_cache():
+    ctrl = _android_ctrl()
+    backend = MagicMock()
+    backend.tap_by_selector = AsyncMock(side_effect=Landed("tap timed out", tool="fake"))
+    ctrl._ui_backend = MagicMock(return_value=backend)
+    with pytest.raises(Landed):
+        await ctrl.tap_element(identifier="row_40")
+    ctrl._invalidate_ui_cache.assert_called_with(UDID)
+
+
+async def test_a_deferred_selector_tap_still_keeps_the_cache():
+    # Ambiguous: nothing was pressed, and the dump path decides from the tree.
+    ctrl = _android_ctrl()
+    backend = MagicMock()
+    backend.tap_by_selector = AsyncMock(return_value={"defer": "ambiguous", "count": 2})
+    backend.scroll_into_view = AsyncMock()
+    ctrl._ui_backend = MagicMock(return_value=backend)
+    ctrl.get_ui_elements = AsyncMock(return_value=([], UDID))
+    with patch("server.device.ui.lookup._capture_screenshot", AsyncMock(return_value=None)):
+        await ctrl.tap_element(identifier="row_40")
+    ctrl._invalidate_ui_cache.assert_not_called()
+
+
+async def test_tap_and_report_that_raised_still_drops_the_cache():
+    ctrl = _ctrl()
+    ctrl._input_backend = MagicMock(return_value=_FailingTaps())
+    ctrl._checks_landing = MagicMock(return_value=False)
+    with pytest.raises(Landed):
+        await ctrl.tap_and_report(200, 400, udid=UDID)
+    ctrl._invalidate_ui_cache.assert_called_with(UDID)
+
+
+async def test_a_tap_on_web_content_that_raised_still_drops_the_cache():
+    ctrl = _ctrl()
+    ctrl._input_backend = MagicMock(return_value=_FailingTaps())
+    ctrl._checks_landing = MagicMock(return_value=False)
+    ctrl._web_element_still_there = AsyncMock(return_value=True)
+    link = UIElement(type="Link", label="Sign in", identifier="sign_in",
+                     frame={"x": 100.0, "y": 400.0, "width": 120.0, "height": 40.0},
+                     extra_attrs={"source": "web-inspector"})
+    ctrl.get_ui_elements = AsyncMock(return_value=([link], UDID))
+    with pytest.raises(Landed):
+        await ctrl.tap_element(identifier="sign_in", skip_stability_check=True)
+    ctrl._input_backend.assert_called()
+    ctrl._invalidate_ui_cache.assert_called_with(UDID)
