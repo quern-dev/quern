@@ -896,7 +896,7 @@ def _phone_controller(os_version: str | None = "iOS 27.2.1", *, reader: str = "c
     ctrl._device_type_cache[PHONE] = DeviceType.DEVICE
     if os_version:
         ctrl.wda_client._device_os_versions[PHONE] = os_version
-    monkeypatch.setattr("server.device.controller_ui.get_device_ui_reader", lambda: reader)
+    monkeypatch.setattr("server.device.ui.backend.get_device_ui_reader", lambda: reader)
     ctrl.coredevice_ax.describe_all = AsyncMock(return_value=parse_push(SETTINGS)[1])
     ctrl.wda_client.describe_all = AsyncMock(return_value=[{
         "type": "Application", "AXLabel": "from WDA", "AXUniqueId": None,

@@ -46,7 +46,7 @@ def _phone(monkeypatch, *, before: str, reads: list[str | None], secure: bool = 
     ctrl._active_udid = PHONE
     ctrl._device_type_cache[PHONE] = DeviceType.DEVICE
     ctrl.wda_client._device_os_versions[PHONE] = "iOS 27.2.1"
-    monkeypatch.setattr("server.device.controller_ui.get_device_ui_reader",
+    monkeypatch.setattr("server.device.ui.backend.get_device_ui_reader",
                         lambda: "coredevice")
     monkeypatch.setattr("server.device.controller_ui.asyncio.sleep", AsyncMock())
     target = _field(before, type_="SecureTextField" if secure else "TextField")
@@ -56,7 +56,7 @@ def _phone(monkeypatch, *, before: str, reads: list[str | None], secure: bool = 
     ctrl.coredevice_input.type_text = AsyncMock(return_value="coredevice")
     ctrl.wda_client.type_text = AsyncMock()
     setter = AsyncMock()
-    monkeypatch.setattr("server.device.controller_ui.coredevice_ax.set_value", setter)
+    monkeypatch.setattr("server.device.ios.coredevice_ax.set_value", setter)
     return ctrl, setter
 
 
@@ -707,7 +707,7 @@ class TestLaunching:
 
     async def test_a_phone_not_on_the_push_launches_through_wda(self, monkeypatch):
         ctrl = self._ctrl(monkeypatch, [])
-        monkeypatch.setattr("server.device.controller_ui.get_device_ui_reader", lambda: "wda")
+        monkeypatch.setattr("server.device.ui.backend.get_device_ui_reader", lambda: "wda")
         ctrl.wda_client.app_state = AsyncMock(return_value=4)
         ctrl.wda_client.activate_app = AsyncMock()
 
@@ -863,7 +863,7 @@ class TestTerminating:
 
     async def test_a_phone_not_on_the_push_terminates_through_wda(self, monkeypatch):
         ctrl, _ = _phone(monkeypatch, before="", reads=[])
-        monkeypatch.setattr("server.device.controller_ui.get_device_ui_reader", lambda: "wda")
+        monkeypatch.setattr("server.device.ui.backend.get_device_ui_reader", lambda: "wda")
         ctrl.devicectl.terminate_app = AsyncMock()
         ctrl.wda_client.terminate_app = AsyncMock(return_value=True)
 

@@ -193,14 +193,14 @@ async def test_a_capped_fill_is_a_warning_in_both_forms(served):
 async def test_the_occlusion_check_does_not_replace_the_reads_report(served):
     # occlusion=true re-reads the screen to hit-test against; that read's
     # report and note are not the returned tree's.
-    from server.device import controller_ui
+    from server.device.ui import lookup as ui_lookup
 
     app = served(CAPPED)
     ctrl = app.state.device_controller
 
     async def mark_occlusion(udid, elements, **_):
         probing.FILL_REPORT.set(DONE)
-        controller_ui._READ_NOTE.set(None)
+        ui_lookup._READ_NOTE.set(None)
         return {"checked": 0, "occluded": 0, "could_not_check": 0}
 
     ctrl.mark_occlusion = mark_occlusion  # type: ignore[method-assign]

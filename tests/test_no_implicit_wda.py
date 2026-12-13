@@ -143,7 +143,7 @@ def _failing_phone(monkeypatch) -> tuple[DeviceController, AsyncMock]:
     ctrl._active_udid = PHONE
     ctrl._device_type_cache[PHONE] = DeviceType.DEVICE
     ctrl.wda_client._device_os_versions[PHONE] = "iOS 27.2.1"
-    monkeypatch.setattr("server.device.controller_ui.get_device_ui_reader", lambda: "coredevice")
+    monkeypatch.setattr("server.device.ui.backend.get_device_ui_reader", lambda: "coredevice")
     monkeypatch.setattr("server.config.get_device_ui_reader", lambda: "coredevice")
     # The push read fails as an accessibility daemon that does not answer,
     # and HID cannot find the tunnel's address -- both went to WDA before.
@@ -261,7 +261,7 @@ class TestFromThePush:
                          frame={"x": x, "y": y, "width": w, "height": h})
 
     def test_children_are_the_elements_inside_the_parents_frame(self):
-        from server.device.controller_ui import children_by_frame
+        from server.device.ui.lookup import children_by_frame
 
         cell = self._el("General", 0, 100, 400, 60)
         inside = self._el("Chevron", 360, 115, 20, 30)
@@ -271,7 +271,7 @@ class TestFromThePush:
         assert got == [inside]
 
     def test_the_parent_is_found_by_identifier_first(self):
-        from server.device.controller_ui import children_by_frame
+        from server.device.ui.lookup import children_by_frame
 
         a = self._el("General", 0, 0, 100, 100, identifier="other")
         b = self._el("Something", 0, 200, 100, 100, identifier="General")
@@ -279,7 +279,7 @@ class TestFromThePush:
         assert children_by_frame([a, b, child], "General") == [child]
 
     def test_no_parent_is_no_children(self):
-        from server.device.controller_ui import children_by_frame
+        from server.device.ui.lookup import children_by_frame
 
         assert children_by_frame([self._el("General", 0, 0, 10, 10)], "Missing") == []
 

@@ -30,6 +30,7 @@ from server.device.ui_elements import (
 )
 from server.models import (
     DeviceError,
+    UIElement,
 )
 
 #: Logged under controller_ui's name, as before these methods moved here.
@@ -578,3 +579,18 @@ class TextInputMixin:
 
         self._invalidate_ui_cache(resolved)
         return resolved
+
+    @staticmethod
+    def _is_secure_field(target: UIElement) -> bool:
+        """A password field, however the backend names it.
+
+        WDA reports `SecureTextField`. The accessibility tree that sim-bridge
+        and idb read reports a plain `TextField` with the subrole
+        `AXSecureTextField` (element_types.py records that pairing), and the
+        web reader maps `<input type="password">` to `SecureTextField`.
+        Checking the type alone missed the simulator's, whose dots can never
+        contain the typed text, and blamed auto-capitalization for it.
+        """
+        if target.type == "SecureTextField":
+            return True
+        return "securetextfield" in (target.role_description or "").lower()
