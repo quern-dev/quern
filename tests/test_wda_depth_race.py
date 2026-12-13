@@ -47,7 +47,9 @@ class _Wda:
         self.log.append(("read", tag, self.depth))
         if tag in self.hold:
             self.entered.setdefault(tag, asyncio.Event()).set()
-            await self.hold[tag].wait()
+            # Bounded: a test that fails before releasing it must not leave
+            # this read waiting forever.
+            await asyncio.wait_for(self.hold[tag].wait(), 5)
             # The walk ran at the depth it started with.
         if "/attribute/" in path:
             return _response({"value": True})
@@ -77,6 +79,14 @@ def _client(wda: _Wda) -> WdaBackend:
     client._source_timeout = lambda _u: 10.0
     client._clear_source_timeout = lambda _u: None
     return client
+
+
+async def _release(wda: _Wda, *tasks: asyncio.Task) -> None:
+    """Let every held read go and join the tasks, whether or not the test's
+    assertions passed."""
+    for event in wda.hold.values():
+        event.set()
+    await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 5)
 
 
 def _reads(wda: _Wda, tag: str) -> list[int]:
@@ -125,12 +135,14 @@ async def test_another_requests_depth_waits_for_a_read_in_progress():
         await client._set_snapshot_depth(UDID, 12)
 
     deep = asyncio.create_task(deep_request())
-    await asyncio.wait_for(wda.entered.setdefault("row_40", asyncio.Event()).wait(), 5)
-    shallow = asyncio.create_task(shallow_request())
-    await asyncio.sleep(0.05)
-    assert ("set", 12) not in wda.log, "a depth landed while a read relied on the old one"
-    wda.hold["row_40"].set()
-    await asyncio.wait_for(asyncio.gather(deep, shallow), 5)
+    shallow = None
+    try:
+        await asyncio.wait_for(wda.entered.setdefault("row_40", asyncio.Event()).wait(), 5)
+        shallow = asyncio.create_task(shallow_request())
+        await asyncio.sleep(0.05)
+        assert ("set", 12) not in wda.log, "a depth landed while a read relied on the old one"
+    finally:
+        await _release(wda, *(t for t in (deep, shallow) if t))
     assert wda.log.index(("set", 12)) > wda.log.index(("read", "row_40", 25))
 
 
@@ -140,12 +152,14 @@ async def test_a_source_read_holds_its_depth_until_it_returns():
     wda.hold["/source"] = asyncio.Event()
 
     read = asyncio.create_task(client.describe_all(UDID, snapshot_depth=12))
-    await asyncio.wait_for(wda.entered.setdefault("/source", asyncio.Event()).wait(), 5)
-    deep = asyncio.create_task(client._set_snapshot_depth(UDID, 25))
-    await asyncio.sleep(0.05)
-    assert wda.depth == 12, "another request's depth landed under a running /source"
-    wda.hold["/source"].set()
-    await asyncio.wait_for(asyncio.gather(read, deep), 5)
+    deep = None
+    try:
+        await asyncio.wait_for(wda.entered.setdefault("/source", asyncio.Event()).wait(), 5)
+        deep = asyncio.create_task(client._set_snapshot_depth(UDID, 25))
+        await asyncio.sleep(0.05)
+        assert wda.depth == 12, "another request's depth landed under a running /source"
+    finally:
+        await _release(wda, *(t for t in (read, deep) if t))
     assert _reads(wda, "/source") == [12]
     assert wda.depth == 25
 
@@ -197,11 +211,14 @@ async def test_an_attribute_read_keeps_its_depth_between_the_query_and_the_read(
                                         center=(5, 5))
 
     deep = asyncio.create_task(deep_request())
-    await asyncio.wait_for(wda.entered.setdefault("row_40", asyncio.Event()).wait(), 5)
-    shallow = asyncio.create_task(client._set_snapshot_depth(UDID, 12))
-    await asyncio.sleep(0.05)
-    wda.hold["row_40"].set()
-    await asyncio.wait_for(asyncio.gather(deep, shallow), 5)
+    shallow = None
+    try:
+        await asyncio.wait_for(wda.entered.setdefault("row_40", asyncio.Event()).wait(), 5)
+        shallow = asyncio.create_task(client._set_snapshot_depth(UDID, 12))
+        await asyncio.sleep(0.05)
+    finally:
+        await _release(wda, *(t for t in (deep, shallow) if t))
+    assert deep.result() is True
     attribute = next(e for e in wda.log if e[0] == "read" and "/attribute/" in e[1])
     assert attribute[2] == 25
 
@@ -230,3 +247,117 @@ async def test_a_failed_set_is_tried_again_by_the_next_read(fails):
 
     assert await _in_own_request(request()) is (not fails)
     assert _reads(wda, "row_40") == [25]
+
+
+# ------------------------------------------- when the depth cannot be put back
+
+def _failing_reapply(wda: _Wda, client: WdaBackend) -> None:
+    """Every settings write after the first two fails: the request's own set
+    and another request's land, and putting the first one's back does not."""
+    original = wda.request
+    sets = {"n": 0}
+
+    async def request(method, udid, path, **kw):
+        if path == "/appium/settings":
+            sets["n"] += 1
+            if sets["n"] > 2:
+                from server.models import DeviceError
+                raise DeviceError("settings failed", tool="wda")
+        return await original(method, udid, path, **kw)
+
+    client._request = request
+
+
+async def _deep_then_overtaken(client: WdaBackend, then):
+    async def request():
+        await client._set_snapshot_depth(UDID, 25)
+        await _in_own_request(client._set_snapshot_depth(UDID, 12))   # another request
+        return await then()
+    return await _in_own_request(request())
+
+
+async def test_a_query_whose_depth_cannot_be_put_back_is_not_sent():
+    wda = _Wda()
+    client = _client(wda)
+    _failing_reapply(wda, client)
+    found = await _deep_then_overtaken(
+        client, lambda: client.find_elements_by_query(UDID, "accessibility id", "row_40"))
+    assert found == []
+    assert _reads(wda, "row_40") == [], "read at another request's depth"
+
+
+async def test_an_attribute_whose_depth_cannot_be_put_back_is_unknown():
+    wda = _Wda()
+    client = _client(wda)
+    _failing_reapply(wda, client)
+    hittable = await _deep_then_overtaken(
+        client, lambda: client.is_hittable(UDID, identifier="row_40", label=None,
+                                           center=(5, 5)))
+    assert hittable is None
+    assert not [e for e in wda.log if e[0] == "read"]
+
+
+async def test_an_attribute_read_with_no_session_is_still_unknown():
+    # Before #880 the query inside it caught this; the section around it now
+    # meets it first.
+    from server.models import DeviceError
+
+    wda = _Wda()
+    client = _client(wda)
+
+    async def request():
+        await client._set_snapshot_depth(UDID, 25)
+        client._current_depth.pop(UDID, None)          # the session was replaced
+
+        async def no_session(_udid):
+            raise DeviceError("WDA is not running", tool="wda")
+
+        client._ensure_session = no_session
+        return await client.is_hittable(UDID, identifier="row_40", label=None,
+                                        center=(5, 5))
+
+    assert await _in_own_request(request()) is None
+
+
+# ----------------------------------------------- a new session's first settings
+
+async def test_a_new_session_is_not_used_before_its_settings_are_written(monkeypatch):
+    # A request on the fast path while the first settings write was in flight
+    # set its own depth and read, and then that write put the session at the
+    # full depth under the read.
+    import server.device.ios.wda_client as wc
+
+    client = WdaBackend.__new__(WdaBackend)
+    conn = wc._WdaConnection(base_url="http://wda")
+    client._connections = {UDID: conn}
+    client._session_locks = {}
+    client._current_depth = {}
+
+    async def base_url(_udid):
+        return "http://wda"
+
+    client._get_base_url = base_url
+    seen: list = []
+
+    class _Http:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def post(self, url, **_kw):
+            if url.endswith("/session"):
+                return _response({"sessionId": "S1"})
+            seen.append(conn.session_id)        # the settings write
+            response = _response({})
+            response.raise_for_status = MagicMock()
+            return response
+
+    monkeypatch.setattr(wc.httpx, "AsyncClient", _Http)
+    assert await client._ensure_session(UDID) == "S1"
+    assert seen == [None], "the session was usable before its settings were written"
+    assert conn.session_id == "S1"

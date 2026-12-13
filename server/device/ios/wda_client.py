@@ -18,7 +18,9 @@ import enum
 import logging
 import re
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -1023,9 +1025,6 @@ class WdaBackend:
             if not session_id:
                 session_id = resp.json().get("value", {}).get("sessionId", "")
 
-            conn = self._connections.get(udid)
-            if conn:
-                conn.session_id = session_id
             logger.info("WDA session created for %s: %s", udid[:8], session_id[:8])
 
             # Configure WDA settings for better performance on complex screens.
@@ -1058,10 +1057,17 @@ class WdaBackend:
                     udid[:8], type(exc).__name__,
                 )
 
+            # Published only now, configured or not: a request taking the fast
+            # path above while this first settings write was in flight set its
+            # own depth and read, and then this write put the session at the
+            # full depth under the read (CodeRabbit on #884).
+            conn = self._connections.get(udid)
+            if conn:
+                conn.session_id = session_id
             return session_id
 
     @contextlib.asynccontextmanager
-    async def _own_depth(self, udid: str, *, force: bool = False):  # noqa: ANN202
+    async def _own_depth(self, udid: str, *, force: bool = False) -> AsyncIterator[bool]:
         """Hold the device's depth lock with the session at this request's
         depth (#880): the depth it last set, put back first if another request
         moved it. Yields whether the session is known to be there -- True when
@@ -1685,7 +1691,14 @@ class WdaBackend:
             path = "/elements"
 
         try:
-            async with self._own_depth(udid):
+            async with self._own_depth(udid) as at_depth:
+                if not at_depth:
+                    # Its depth could not be put back: read at another
+                    # request's, it could miss, or walk the full tree. Not
+                    # found, as a failed query is (CodeRabbit on #884).
+                    logger.info("Element query not sent at an unknown depth (%s=%s) on %s",
+                                using, value, udid[:8])
+                    return []
                 resp = await self._request(
                     "post", udid, path, use_session=True,
                     timeout=timeout or SKELETON_QUERY_TIMEOUT,
@@ -2277,7 +2290,7 @@ class WdaBackend:
     async def element_attribute(
         self, udid: str, name: str, *, identifier: str | None, label: str | None,
         center: tuple[float, float],
-    ):
+    ) -> Any:
         """One XCUITest attribute of the element at `center`, or None if unknown.
 
         The element is found again by identifier (or label), and the candidate
@@ -2296,11 +2309,18 @@ class WdaBackend:
         # One section over the query and the attribute read: the element is
         # resolved again for the read, at whatever depth the session holds
         # (#880).
-        async with self._own_depth(udid):
-            return await self._attribute_of(udid, name, using, value, center)
+        # Unknown, as before, when the depth cannot be put back or the
+        # session cannot be had (CodeRabbit on #884).
+        try:
+            async with self._own_depth(udid) as at_depth:
+                if not at_depth:
+                    return None
+                return await self._attribute_of(udid, name, using, value, center)
+        except (DeviceError, WdaError):
+            return None
 
     async def _attribute_of(self, udid: str, name: str, using: str, value: str,
-                            center: tuple[float, float]):  # noqa: ANN202
+                            center: tuple[float, float]) -> Any:
         candidates = await self.find_elements_by_query(udid, using, value)
         cx, cy = center
 
