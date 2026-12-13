@@ -28,6 +28,7 @@ from server.device.probing import (
     fill_incomplete_note,
     frame_key,
 )
+from server.device.ui import lookup as ui_lookup
 from server.device.ui.device_state import DeviceStateMixin
 from server.device.ui.hit_testing import (
     _LANDING_UNCHECKED,
@@ -217,13 +218,6 @@ def _effective_filter_label(
 
 logger = logging.getLogger(__name__)
 
-#: Look deeper only when the shallow look was this quick. A slow shallow query
-#: means a dense screen, where a deep walk is slower still: the 200-row table
-#: that took 34.5s at full depth (F35) is exactly the screen to leave alone.
-DEEPEN_MAX_SHALLOW_SECONDS = 1.0
-#: A deep miss slower than this is a dense screen, like a slow shallow one: no
-#: /source fallback behind a runner that may still be walking.
-SLOW_DEEP_MISS_SECONDS = 3.0
 
 
 _INDEXED = re.compile(r"(.*?)(\d+)")
@@ -1270,7 +1264,7 @@ class DeviceControllerUI(
                 )
                 timed_out = _DEEP_TIMED_OUT.get()
                 _DEEP_TIMED_OUT.set(earlier or timed_out)
-                if deep and (timed_out or (not els and took > SLOW_DEEP_MISS_SECONDS)):
+                if deep and (timed_out or (not els and took > ui_lookup.SLOW_DEEP_MISS_SECONDS)):
                     # The guards of the opening lookup (#470), per read.
                     target_depths.remove(depth)
                     _note(
@@ -1989,7 +1983,7 @@ class DeviceControllerUI(
 
         if shallow_depth is None or shallow_depth >= SNAPSHOT_MAX_DEPTH:
             return [], None
-        if shallow_elapsed >= DEEPEN_MAX_SHALLOW_SECONDS:
+        if shallow_elapsed >= ui_lookup.DEEPEN_MAX_SHALLOW_SECONDS:
             logger.info(
                 "[WDA DIRECT] miss at snapshot_depth=%d took %.1fs; a dense screen, "
                 "not looking deeper on %s", shallow_depth, shallow_elapsed, resolved[:8],
@@ -2576,7 +2570,7 @@ class DeviceControllerUI(
                 )
                 if deep:
                     return deep, resolved
-                slow = deep_elapsed is not None and deep_elapsed > SLOW_DEEP_MISS_SECONDS
+                slow = deep_elapsed is not None and deep_elapsed > ui_lookup.SLOW_DEEP_MISS_SECONDS
                 if slow or _DEEP_TIMED_OUT.get():
                     # A slow deep miss is a dense screen like a slow shallow
                     # one: no /source behind a runner still walking (#470 review).

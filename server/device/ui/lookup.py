@@ -56,6 +56,19 @@ _VANISHED_NOTE = ("the element moved or vanished while quern checked it was at r
 #: the connection, so a miss costs at most this much (#470 review).
 DEEP_QUERY_TIMEOUT = 5.0
 
+# Read the next two as `ui_lookup.DEEPEN_MAX_SHALLOW_SECONDS` and
+# `ui_lookup.SLOW_DEEP_MISS_SECONDS`, never imported by name: the tree read and
+# the scroll sweep both use them, and tests patch them here, so there is one
+# binding to patch wherever the readers live.
+
+#: Look deeper only when the shallow look was this quick. A slow shallow query
+#: means a dense screen, where a deep walk is slower still: the 200-row table
+#: that took 34.5s at full depth (F35) is exactly the screen to leave alone.
+DEEPEN_MAX_SHALLOW_SECONDS = 1.0
+#: A deep miss slower than this is a dense screen, like a slow shallow one: no
+#: /source fallback behind a runner that may still be walking.
+SLOW_DEEP_MISS_SECONDS = 3.0
+
 
 def _begin_lookup() -> None:
     _DEEPENED.set(None)
