@@ -776,7 +776,7 @@ def check_updates_cmd(isolated_update_files, monkeypatch):
     # is not about.
     monkeypatch.setattr(update_check, "get_update_check", lambda: True)
     monkeypatch.setattr(update_check, "get_update_check", lambda: True)
-    from server.main import _cmd_check_updates
+    from server.cli.commands import _cmd_check_updates
     return _cmd_check_updates
 
 
@@ -920,14 +920,15 @@ def test_check_updates_is_wired_into_the_cli_dispatch(monkeypatch, capsys):
     nothing, looking exactly like "up to date" -- and nothing would have said
     so. That is the branch's whole user-facing deliverable.
     """
-    import server.main as main
+    from server.cli import commands as _cli_commands
+    from server.cli import commands as cli_commands
 
     called = []
-    monkeypatch.setattr(main, "_cmd_check_updates", lambda: called.append(True) or 0)
+    monkeypatch.setattr(cli_commands, "_cmd_check_updates", lambda: called.append(True) or 0)
     monkeypatch.setattr("sys.argv", ["quern", "check-updates"])
 
     with pytest.raises(SystemExit) as exit_info:
-        main.cli()
+        _cli_commands.cli()
 
     assert called, "`quern check-updates` did not reach the check"
     assert exit_info.value.code == 0
@@ -935,13 +936,14 @@ def test_check_updates_is_wired_into_the_cli_dispatch(monkeypatch, capsys):
 
 def test_the_commands_exit_code_reaches_the_shell(monkeypatch):
     # A failed check that exits 0 tells a script the opposite of what happened.
-    import server.main as main
+    from server.cli import commands as _cli_commands
+    from server.cli import commands as cli_commands
 
-    monkeypatch.setattr(main, "_cmd_check_updates", lambda: 1)
+    monkeypatch.setattr(cli_commands, "_cmd_check_updates", lambda: 1)
     monkeypatch.setattr("sys.argv", ["quern", "check-updates"])
 
     with pytest.raises(SystemExit) as exit_info:
-        main.cli()
+        _cli_commands.cli()
 
     assert exit_info.value.code == 1
 

@@ -1951,8 +1951,8 @@ def test_a_failed_required_upgrade_fails_the_update(required_tool, monkeypatch, 
 
 
 def test_status_names_what_is_left_for_a_terminal(required_tool, monkeypatch):
+    from server.cli.commands import _pending_tool_lines
     from server.lifecycle import updater
-    from server.main import _pending_tool_lines
 
     ran, set_update = required_tool
     set_update(command=["sudo", "pipx", "upgrade", "--global", "pymobiledevice3"],
@@ -2036,7 +2036,7 @@ def test_status_names_owed_upgrades_with_no_server_running(required_tool, monkey
     """Owed upgrades are not the server's; a stopped server must not hide them."""
     import argparse
 
-    from server import main as server_main
+    from server.cli import commands as cli_commands
     from server.lifecycle import updater
 
     ran, set_update = required_tool
@@ -2044,9 +2044,9 @@ def test_status_names_owed_upgrades_with_no_server_running(required_tool, monkey
                needs_root=True)
     monkeypatch.setattr(updater, "_can_ask_for_a_password", lambda: False)
     updater._report_tool_updates(apply=False)
-    monkeypatch.setattr(server_main, "read_state", lambda: None)
+    monkeypatch.setattr(cli_commands, "read_state", lambda: None)
     with pytest.raises(SystemExit) as exit_:
-        server_main._cmd_status(argparse.Namespace())
+        cli_commands._cmd_status(argparse.Namespace())
     assert exit_.value.code == 1
     out = capsys.readouterr().out
     assert "No server running" in out and "Needs a terminal: pymobiledevice3" in out

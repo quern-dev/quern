@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parent.parent
 def _banner_paths(env: dict) -> list[str]:
     """The two lines as the banner builds them, in a process with `env`:
     CONFIG_DIR is fixed at import, so a fresh interpreter is the honest test."""
-    code = ("import server.config as c, server.main as m;"
+    code = ("import server.config as c, server.cli.commands as m;"
             "print(m._home_relative(c.API_KEY_FILE));"
             "print(m._crash_dir_shown(None))")
     out = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=env,
@@ -41,7 +41,7 @@ def test_by_default_it_reads_as_it_always_did(tmp_path):
 
 
 def test_a_given_crash_dir_is_shown_as_given():
-    from server.main import _crash_dir_shown, _home_relative
+    from server.cli.commands import _crash_dir_shown, _home_relative
 
     assert _crash_dir_shown("/var/tmp/crashes") == "/var/tmp/crashes"
     assert _home_relative(Path.home() / "x" / "y") == "~/x/y"
@@ -49,7 +49,7 @@ def test_a_given_crash_dir_is_shown_as_given():
 
 def test_the_banner_prints_through_them():
     """Not literals: a fixed path in either print was the bug."""
-    source = (REPO / "server" / "main.py").read_text()
+    source = (REPO / "server" / "cli" / "commands.py").read_text()
     assert '"  API key file: ~/.quern/api-key"' not in source
     assert "_home_relative(_config_mod.API_KEY_FILE)" in source
     assert "_crash_dir_shown(args.crash_dir)" in source

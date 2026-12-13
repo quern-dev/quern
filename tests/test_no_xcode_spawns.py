@@ -47,7 +47,7 @@ class TestServerStart:
         of the same fix already skipped it."""
         import pathlib
 
-        import server.main as m
+        from server.cli import commands as cli_commands
 
         # Set first, so the undo is registered: delenv of an absent variable
         # records none, and a DEVELOPER_DIR the fix sets would outlive the
@@ -67,7 +67,7 @@ class TestServerStart:
 
         monkeypatch.setattr(subprocess, "run", run)
 
-        assert m._fix_developer_dir() is None
+        assert cli_commands._fix_developer_dir() is None
         assert no_spawns == []
 
     def test_an_xcode_found_in_applications_clears_the_cached_answer(
@@ -78,7 +78,7 @@ class TestServerStart:
         import pathlib
         import subprocess
 
-        import server.main as m
+        from server.cli import commands as cli_commands
 
         app = tmp_path / "Xcode.app"
         (app / "Contents" / "Developer").mkdir(parents=True)
@@ -100,7 +100,7 @@ class TestServerStart:
 
         monkeypatch.setattr(subprocess, "run", run)
 
-        assert "Using" in (m._fix_developer_dir() or "")
+        assert "Using" in (cli_commands._fix_developer_dir() or "")
         assert os.environ["DEVELOPER_DIR"] == str(app / "Contents" / "Developer")
         assert cleared, "the cached answer from before DEVELOPER_DIR was kept"
         # xcrun only ever ran with a developer directory named: no dialog.

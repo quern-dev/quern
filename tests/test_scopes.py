@@ -1118,7 +1118,7 @@ class TestTheRealAppIsWired:
     def test_the_cli_binds_loopback_by_default(self):
         import argparse
 
-        from server.main import _add_server_flags
+        from server.cli.commands import _add_server_flags
 
         parser = argparse.ArgumentParser()
         _add_server_flags(parser)

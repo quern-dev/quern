@@ -247,12 +247,12 @@ class TestStartNeverSharesAPort:
     def start(self, tmp_path, monkeypatch):
         import argparse
 
-        from server import main as main_mod
+        from server.cli import commands as cli_commands
 
         monkeypatch.setattr("server.__main__._ensure_python_deps", lambda **k: None)
         monkeypatch.setattr("server.__main__._ensure_mcp_built", lambda **k: True)
-        monkeypatch.setattr(main_mod, "read_state", lambda: None)
-        monkeypatch.setattr(main_mod, "reclaim_port", lambda *a, **k: True)  # nothing real
+        monkeypatch.setattr(cli_commands, "read_state", lambda: None)
+        monkeypatch.setattr(cli_commands, "reclaim_port", lambda *a, **k: True)  # nothing real
         monkeypatch.setattr("server.lifecycle.ports.is_port_available", lambda *a, **k: True)
         key = tmp_path / "api-key"
         key.write_text("k" * 32)
@@ -264,7 +264,7 @@ class TestStartNeverSharesAPort:
             chosen.update(server=server_port, proxy=proxy_port)
             raise SystemExit(0)
 
-        monkeypatch.setattr(main_mod, "daemonize", daemonize)
+        monkeypatch.setattr(cli_commands, "daemonize", daemonize)
 
         def run(port, proxy_port, viewer_port=9120):
             monkeypatch.setattr("server.config.viewer_settings",
@@ -274,7 +274,7 @@ class TestStartNeverSharesAPort:
                 foreground=False, verbose=False, syslog=False, no_syslog=True,
                 oslog=False, no_oslog=True, no_crash=True, no_proxy=False)
             with pytest.raises(SystemExit):
-                main_mod._cmd_start(args)
+                cli_commands._cmd_start(args)
             return chosen["server"], chosen["proxy"]
 
         return run

@@ -127,21 +127,23 @@ class TestStartingWithAnUnusableKeyFile:
     def test_it_stops_with_the_reason_and_no_traceback(self, tmp_path, monkeypatch, capsys):
         """The check is only worth having if its sentence is what the operator
         sees; a traceback buries it."""
-        from server import main as main_mod
+        from server.cli import commands as cli_commands
 
         def boom(**kwargs):
             raise ValueError(f"The API key in {tmp_path}/api-key is unusable")
 
-        monkeypatch.setattr(main_mod, "ServerConfig", boom)
+        # _config_or_exit reads its own module's ServerConfig; create_app, which
+        # stays in server.main, reads main's.
+        monkeypatch.setattr(cli_commands, "ServerConfig", boom)
 
         with pytest.raises(SystemExit) as exit_info:
-            main_mod._config_or_exit(host="127.0.0.1", port=9100, ring_buffer_size=10)
+            cli_commands._config_or_exit(host="127.0.0.1", port=9100, ring_buffer_size=10)
 
         assert exit_info.value.code == 1
         assert "api-key is unusable" in capsys.readouterr().out
 
     def test_a_usable_key_file_is_returned(self, tmp_path, monkeypatch):
-        from server import main as main_mod
+        from server.cli import commands as cli_commands
 
         key_file = tmp_path / "api-key"
         key_file.write_text("usable-key")
@@ -151,7 +153,7 @@ class TestStartingWithAnUnusableKeyFile:
         # ~/.quern on a machine that has none.
         monkeypatch.setattr("server.config.CONFIG_DIR", tmp_path)
 
-        config = main_mod._config_or_exit(host="127.0.0.1", port=9100, ring_buffer_size=10)
+        config = cli_commands._config_or_exit(host="127.0.0.1", port=9100, ring_buffer_size=10)
 
         assert config.api_key == "usable-key"
 
@@ -186,21 +188,24 @@ class TestAnUnusableKeyFileStopsBeforeAnythingIsTornDown:
     def test_nothing_is_torn_down_when_the_key_file_is_unusable(
         self, tmp_path, monkeypatch, capsys,
     ):
-        from server import main as main_mod
+        from server.cli import commands as cli_commands
 
         torn_down: list[str] = []
         # Imported inside _cmd_start from server.__main__, so they are not
         # attributes of server.main.
         monkeypatch.setattr("server.__main__._ensure_python_deps", lambda **k: None)
         monkeypatch.setattr("server.__main__._ensure_mcp_built", lambda **k: True)
-        monkeypatch.setattr(main_mod, "read_state",
+        monkeypatch.setattr(cli_commands, "read_state",
                             lambda: {"server_port": 9100, "pid": 1})
-        monkeypatch.setattr(main_mod, "is_server_healthy", lambda *a, **k: False)
-        monkeypatch.setattr(main_mod, "remove_state",
+        monkeypatch.setattr(cli_commands, "is_server_healthy", lambda *a, **k: False)
+        # _cmd_start reads its own module's remove_state, not server.main's:
+        # patched there, a call would reach the real one and `torn_down`
+        # would stay empty while it ran.
+        monkeypatch.setattr(cli_commands, "remove_state",
                             lambda: torn_down.append("remove_state"))
-        monkeypatch.setattr(main_mod, "reclaim_port",
+        monkeypatch.setattr(cli_commands, "reclaim_port",
                             lambda *a, **k: torn_down.append("reclaim_port") or True)
-        monkeypatch.setattr(main_mod, "daemonize",
+        monkeypatch.setattr(cli_commands, "daemonize",
                             lambda *a, **k: torn_down.append("daemonize"))
 
         key_file = tmp_path / "api-key"
@@ -209,7 +214,7 @@ class TestAnUnusableKeyFileStopsBeforeAnythingIsTornDown:
         monkeypatch.setattr("server.config.CONFIG_DIR", tmp_path)
 
         with pytest.raises(SystemExit) as exit_info:
-            main_mod._cmd_start(self._args())
+            cli_commands._cmd_start(self._args())
 
         assert exit_info.value.code == 1
         assert torn_down == [], (
@@ -222,16 +227,16 @@ class TestAnUnusableKeyFileStopsBeforeAnythingIsTornDown:
     ):
         """The early exit stays first: "Server already running" must not turn
         into a config complaint on a machine whose key file is broken."""
-        from server import main as main_mod
+        from server.cli import commands as cli_commands
 
         # Imported inside _cmd_start from server.__main__, so they are not
         # attributes of server.main.
         monkeypatch.setattr("server.__main__._ensure_python_deps", lambda **k: None)
         monkeypatch.setattr("server.__main__._ensure_mcp_built", lambda **k: True)
-        monkeypatch.setattr(main_mod, "read_state",
+        monkeypatch.setattr(cli_commands, "read_state",
                             lambda: {"server_port": 9100, "pid": 1})
-        monkeypatch.setattr(main_mod, "is_server_healthy", lambda *a, **k: True)
-        monkeypatch.setattr(main_mod, "_print_status", lambda *a, **k: None)
+        monkeypatch.setattr(cli_commands, "is_server_healthy", lambda *a, **k: True)
+        monkeypatch.setattr(cli_commands, "_print_status", lambda *a, **k: None)
 
         key_file = tmp_path / "api-key"
         key_file.write_text("abc\rdef")
@@ -239,7 +244,7 @@ class TestAnUnusableKeyFileStopsBeforeAnythingIsTornDown:
         monkeypatch.setattr("server.config.CONFIG_DIR", tmp_path)
 
         with pytest.raises(SystemExit) as exit_info:
-            main_mod._cmd_start(self._args())
+            cli_commands._cmd_start(self._args())
 
         assert exit_info.value.code == 0
         assert "already running" in capsys.readouterr().out

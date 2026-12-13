@@ -204,9 +204,9 @@ class TestTheStartupPathWidensToo:
         how this defect survived review of the helper's own tests."""
         import inspect
 
-        from server import main as m
+        from server.cli import commands as cli_commands
 
-        src = inspect.getsource(m._cmd_start)
+        src = inspect.getsource(cli_commands._cmd_start)
         assert "with_capture_minimum(" in src, (
             "the startup path must widen; without it a legacy config.json "
             "routes its narrow list unchanged"
@@ -282,9 +282,9 @@ class TestStartupSaysWhatItAdded:
     def test_the_banner_names_the_added_processes(self):
         import inspect
 
-        from server import main as m
+        from server.cli import commands as cli_commands
 
-        src = inspect.getsource(m._cmd_start)
+        src = inspect.getsource(cli_commands._cmd_start)
         assert "_capture_added" in src, "start-up must compute what it added"
         banner = src.index("Local capture:")
         named = src.index("added for you")
@@ -293,9 +293,9 @@ class TestStartupSaysWhatItAdded:
     def test_it_points_at_the_certificate(self):
         import inspect
 
-        from server import main as m
+        from server.cli import commands as cli_commands
 
-        src = inspect.getsource(m._cmd_start)
+        src = inspect.getsource(cli_commands._cmd_start)
         added_at = src.index("added for you")
         tail = src[added_at:added_at + 700]
         assert "CA" in tail or "trusted" in tail, (
@@ -314,9 +314,9 @@ class TestDaemonModeSeesTheAdditionsToo:
     def test_startup_records_what_it_added_in_state(self):
         import inspect
 
-        from server import main as m
+        from server.cli import commands as cli_commands
 
-        src = inspect.getsource(m._cmd_start)
+        src = inspect.getsource(cli_commands._cmd_start)
         assert '"local_capture_added"' in src, (
             "state.json must carry the additions; the daemon parent reports "
             "from that file and cannot see the foreground banner"
@@ -368,7 +368,8 @@ class TestStartingWithTheProxyOff:
         """
         import uvicorn
 
-        from server import main as m
+        from server.cli import commands as _cli_commands
+        from server.cli import commands as cli_commands
         from server.lifecycle import update_check
 
         started = {}
@@ -383,16 +384,17 @@ class TestStartingWithTheProxyOff:
         monkeypatch.setattr(uvicorn, "Server", _Server)
         # The toolchain probe -- `xcode-select -p`, `xcrun simctl help`. The
         # #272 guard rightly fails any test that reads the real machine.
-        monkeypatch.setattr(m, "_fix_developer_dir", lambda: None)
+        monkeypatch.setattr(cli_commands, "_fix_developer_dir", lambda: None)
         # Never signal another process, and never claim the port is busy.
-        monkeypatch.setattr(m, "reclaim_port", lambda *a, **k: True)
+        monkeypatch.setattr(cli_commands, "reclaim_port", lambda *a, **k: True)
         # Imported inside the function, so patch the module it comes from.
         monkeypatch.setattr(update_check, "check_for_updates", lambda *a, **k: None)
         # No inherited state file, or startup exits before the binding runs.
-        monkeypatch.setattr(m, "read_state", lambda: None)
-        monkeypatch.setattr(m, "write_state", lambda st: started.__setitem__("state", st))
-        monkeypatch.setattr(m.sys, "argv", argv)
-        m.cli()
+        monkeypatch.setattr(cli_commands, "read_state", lambda: None)
+        monkeypatch.setattr(cli_commands, "write_state",
+                            lambda st: started.__setitem__("state", st))
+        monkeypatch.setattr(cli_commands.sys, "argv", argv)
+        _cli_commands.cli()
         return started
 
     def test_it_starts_with_the_proxy_disabled(self, monkeypatch, tmp_path):
@@ -548,7 +550,7 @@ class TestAnExclusionFirstListIsRefused:
         """The argument existing and being passed are separate facts."""
         import inspect
 
-        from server import main as m
+        from server.cli import commands as m
 
         src = inspect.getsource(m)
         assert '"--whole-mac"' in src
@@ -560,9 +562,9 @@ class TestAnExclusionFirstListIsRefused:
         must still say so."""
         import inspect
 
-        from server import main as m
+        from server.cli import commands as cli_commands
 
-        src = inspect.getsource(m._cmd_start)
+        src = inspect.getsource(cli_commands._cmd_start)
         assert "leading_exclusion(local_capture_processes)" in src
         assert src.index("with_capture_minimum(") < src.index(
             "leading_exclusion(local_capture_processes)"
