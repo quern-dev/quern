@@ -10,6 +10,8 @@ miss that may be retried.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 import server.device.web.webinspector as wi
@@ -88,10 +90,13 @@ async def test_an_unanswered_clear_is_never_sent_again(monkeypatch, value):
     assert log == [("clear", 1), ("read", 1)], "wrote the clear a second time"
 
 
-async def test_a_clear_that_raised_after_sending_is_not_retried(monkeypatch):
-    ctrl, log = _ctrl(monkeypatch, wi.ConnectionLost("incomplete read"))
-    assert await ctrl._clear_web_input("SIM") is False
-    assert log == [("clear", 1)]
+@pytest.mark.parametrize(("value", "cleared"), [("", True), (None, False)])
+async def test_a_clear_that_raised_after_sending_is_read_not_retried(monkeypatch, value,
+                                                                    cleared):
+    # CodeRabbit on #883: it was not retried, and not read either.
+    ctrl, log = _ctrl(monkeypatch, wi.ConnectionLost("incomplete read"), value=value)
+    assert await ctrl._clear_web_input("SIM") is cleared
+    assert log == [("clear", 1), ("read", 1)]
 
 
 async def test_an_unanswered_clear_asks_no_other_page(monkeypatch):
@@ -169,6 +174,27 @@ async def test_a_phone_page_with_no_session_was_sent_nothing():
 ])
 async def test_the_phone_clear_tells_no_answer_from_a_miss(answer, outcome):
     assert await _phone(_Session([answer])).clear_focused_input("PID:9", 1) is outcome
+
+
+class _RaisingSession:
+    async def runtime_evaluate(self, script, return_by_value=False):
+        raise ConnectionResetError("the reply never came")
+
+
+class _SilentSession:
+    async def runtime_evaluate(self, script, return_by_value=False):
+        await asyncio.sleep(60)
+
+
+@pytest.mark.parametrize("session", [_RaisingSession(), _SilentSession()],
+                         ids=["raised", "no reply"])
+async def test_a_phone_clear_with_no_reply_is_unknown_not_a_miss(monkeypatch, session):
+    # CodeRabbit on #883: a reply that never came ran into `bounded`'s 30 s
+    # and ended the call as a miss, with no read.
+    import server.device.web.phone_webinspector as pwi
+    monkeypatch.setattr(pwi, "VISIBLE_S", 0.05)
+    outcome = await asyncio.wait_for(_phone(session).clear_focused_input("PID:9", 1), 5)
+    assert outcome is None
 
 
 class _PhoneInspector:

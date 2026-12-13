@@ -138,9 +138,12 @@ class WebInspectorMixin:
                                 app_id, page["page_id"])
                         except Exception:
                             # Sent, and maybe run: an unknown, not a miss.
+                            # Read as for no answer; on a connection that is
+                            # gone the read fails too, and it stays unknown.
                             logger.debug("web input clear sent with no reply",
                                          exc_info=True)
-                            return None
+                            return await self._settle_unknown_clear(
+                                inspector, app_id, page["page_id"])
                         if outcome is None:
                             return await self._settle_unknown_clear(
                                 inspector, app_id, page["page_id"])

@@ -445,12 +445,22 @@ class PhoneWebInspector:
         """Empty the focused input on a page, by `_CLEAR_FOCUSED_JS`, with the
         simulator's three answers: True emptied, False the page said it did
         not, None no answer (#875). A page with no session was sent nothing,
-        so that is False."""
+        so that is False.
+
+        The reply is waited for within `VISIBLE_S`, well inside `bounded`'s
+        `CALL_TIMEOUT_S`: a wait cut off by that would end the whole call as
+        a failure, with no time left to read the field (CodeRabbit on #883).
+        """
         session = await self._session(application_id, page_id)
         if session is None:
             return False
-        return _clear_outcome(
-            await session.runtime_evaluate(_CLEAR_FOCUSED_JS, return_by_value=True))
+        try:
+            answer = await asyncio.wait_for(
+                session.runtime_evaluate(_CLEAR_FOCUSED_JS, return_by_value=True),
+                VISIBLE_S)
+        except Exception:  # noqa: BLE001 -- sent, and maybe run: unknown, not a miss
+            return None
+        return _clear_outcome(answer)
 
     async def focused_input_value(self, application_id: str, page_id: int) -> str | None:
         """The focused input's value, or None when the page does not answer
