@@ -1345,6 +1345,16 @@ class WdaBackend:
                     conn.session_id = None
                 self._current_depth.pop(udid, None)
                 logger.info("WDA session invalid on %s, recovering", udid[:8])
+                if path != "/appium/settings" and udid in _DEPTH_HELD.get():
+                    # A read that relies on its request's depth: the
+                    # replacement session starts at the full depth, so the
+                    # request's own goes back on it before the retry, or the
+                    # read is refused (CodeRabbit on #884).
+                    if not await self._apply_wanted_depth(udid, False):
+                        raise DeviceError(
+                            f"WDA's session on {udid[:8]} was replaced and its "
+                            "snapshot depth could not be set again, so the read "
+                            "was not retried. Retry the call.", tool="wda")
                 return await self._request(
                     method, udid, path, use_session=True,
                     timeout=timeout, raise_on_timeout=raise_on_timeout,

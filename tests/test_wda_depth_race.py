@@ -273,7 +273,7 @@ async def _deep_then_overtaken(client: WdaBackend, then):
         await client._set_snapshot_depth(UDID, 25)
         await _in_own_request(client._set_snapshot_depth(UDID, 12))   # another request
         return await then()
-    return await _in_own_request(request())
+    return await asyncio.wait_for(_in_own_request(request()), 5)
 
 
 async def test_a_query_whose_depth_cannot_be_put_back_is_not_sent():
@@ -361,3 +361,82 @@ async def test_a_new_session_is_not_used_before_its_settings_are_written(monkeyp
     assert await client._ensure_session(UDID) == "S1"
     assert seen == [None], "the session was usable before its settings were written"
     assert conn.session_id == "S1"
+
+
+# ------------------------------------------------ a session replaced mid-read
+
+def _recovering_wda(monkeypatch, *, settings_fail: bool = False):
+    """WDA answering the first element query with an invalid session, through
+    the real `_request`. The replacement session starts at the full depth."""
+    from unittest.mock import AsyncMock, patch
+
+    from server.models import DeviceError
+    from tests.test_wda_client import _make_session_backend, _mock_response
+
+    backend = _make_session_backend()
+    udid = "test-udid"
+    state = {"depth": 50, "queries": 0}
+    log: list = []
+
+    async def post(url, json=None, **_kw):
+        if url.endswith("/appium/settings"):
+            if settings_fail and state["queries"]:
+                return _mock_response(500, {"value": {"error": "unknown error",
+                                                      "message": "no"}})
+            state["depth"] = json["settings"]["snapshotMaxDepth"]
+            log.append(("set", state["depth"]))
+            return _mock_response(200, {"value": None})
+        state["queries"] += 1
+        if state["queries"] == 1:
+            return _mock_response(404, {"value": {"error": "invalid session id",
+                                                  "message": "gone"}})
+        log.append(("read", state["depth"]))
+        return _mock_response(200, {"value": []})
+
+    async def ensure(u):
+        conn = backend._connections[u]
+        if not conn.session_id:
+            conn.session_id = "new-session"
+            state["depth"] = 25                          # configured at the default
+            backend._current_depth[u] = 25
+        return conn.session_id
+
+    client = AsyncMock()
+    client.post = AsyncMock(side_effect=post)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    backend._get_client = lambda *_a, **_k: client
+    patches = [patch("httpx.AsyncClient", return_value=client),
+               patch.object(backend, "_ensure_session", side_effect=ensure)]
+    for p in patches:
+        p.start()
+    return backend, udid, log, patches, DeviceError
+
+
+async def test_a_read_retried_on_a_replacement_session_runs_at_its_depth(monkeypatch):
+    backend, udid, log, patches, _ = _recovering_wda(monkeypatch)
+    try:
+        async def request():
+            await backend._set_snapshot_depth(udid, 50)
+            return await backend.find_elements_by_query(udid, "accessibility id", "row_40")
+
+        await asyncio.wait_for(_in_own_request(request()), 5)
+    finally:
+        for p in patches:
+            p.stop()
+    assert log[-1] == ("read", 50), log
+
+
+async def test_a_retry_whose_depth_cannot_be_set_again_is_not_sent(monkeypatch):
+    backend, udid, log, patches, _ = _recovering_wda(monkeypatch, settings_fail=True)
+    try:
+        async def request():
+            await backend._set_snapshot_depth(udid, 50)
+            return await backend.find_elements_by_query(udid, "accessibility id", "row_40")
+
+        found = await asyncio.wait_for(_in_own_request(request()), 5)
+    finally:
+        for p in patches:
+            p.stop()
+    assert found == []
+    assert not [e for e in log if e[0] == "read"], log
