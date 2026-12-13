@@ -26,6 +26,7 @@ import pytest
 from server.device import controller_ui
 from server.device.controller import DeviceController
 from server.device.ios.wda_client import ACTION_SNAPSHOT_DEPTH, SNAPSHOT_MAX_DEPTH
+from server.device.ui import lookup as ui_lookup
 from server.models import DeviceError, DeviceType, WaitCondition
 
 PHONE = "PHYS-0001"
@@ -150,7 +151,7 @@ class TestTheLookup:
         """A slow shallow query means a long list; a deep walk there is slower
         still (34.5s on F35's table) and the first version fired it anyway."""
         ctrl, wda = phone
-        monkeypatch.setattr(controller_ui, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
+        monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
         wda.delay = 0.08
         controller_ui._begin_lookup()
         await ctrl.get_ui_elements(
@@ -274,7 +275,7 @@ class TestTheOtherActions:
         ctrl, wda = phone
         # A dense screen: the shallow query is too slow for a deeper look, so
         # "queried again" could only come from the stale flag.
-        monkeypatch.setattr(controller_ui, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
+        monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
         wda.delay = 0.08
         controller_ui._DEEPEN_TRIED.set(True)
         with pytest.raises(DeviceError) as err:
@@ -306,7 +307,7 @@ class TestTheOtherActions:
 
     async def test_a_wait_on_a_dense_screen_never_looks_deeper(self, phone, monkeypatch):
         ctrl, wda = phone
-        monkeypatch.setattr(controller_ui, "DEEPEN_MAX_SHALLOW_SECONDS", 0.01)
+        monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.01)
         wda.delay = 0.02
         result, _ = await ctrl.wait_for_element(
             WaitCondition.EXISTS, identifier="absent", timeout=0.3, interval=0.02,
@@ -402,7 +403,7 @@ class TestTheRoundTwoGuards:
 
     async def test_a_slow_deep_miss_does_not_fall_back_to_source(self, phone, monkeypatch):
         ctrl, wda = phone
-        monkeypatch.setattr(controller_ui, "SLOW_DEEP_MISS_SECONDS", 0.05)
+        monkeypatch.setattr(ui_lookup, "SLOW_DEEP_MISS_SECONDS", 0.05)
         wda.deep_delay = 0.08
         elements, _ = await ctrl.get_ui_elements(
             PHONE, filter_identifier="absent", snapshot_depth=ACTION_SNAPSHOT_DEPTH,
@@ -424,7 +425,7 @@ class TestTheRoundTwoGuards:
     async def test_get_element_on_a_slow_screen_does_not_look_deeper(self, phone, monkeypatch):
         """The gate times a filtered query, as tap_element's does."""
         ctrl, wda = phone
-        monkeypatch.setattr(controller_ui, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
+        monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
         wda.delay = 0.08
         with pytest.raises(DeviceError):
             await ctrl.get_element(identifier=WIFI)
@@ -434,7 +435,7 @@ class TestTheRoundTwoGuards:
         """A phone's unfiltered /source can take over a second where the query
         is quick; gating on the /source skipped the deep look (CodeRabbit)."""
         ctrl, wda = phone
-        monkeypatch.setattr(controller_ui, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
+        monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
 
         async def slow_source(*a, **k):
             await asyncio.sleep(0.08)
@@ -631,7 +632,7 @@ class TestTheScrollSweepLooksDeeperFirst:
 
     async def test_a_dense_screen_sweeps_without_looking_deeper(self, sweeping, monkeypatch):
         ctrl, wda, swipes = sweeping
-        monkeypatch.setattr(controller_ui, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
+        monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
         wda.delay = 0.08
         await ctrl.scroll_to_element(identifier=WIFI)
         assert wda.deep_queries() == []
@@ -1017,7 +1018,7 @@ class TestTheReviewFindings:
         """Finding 2: a slow deep query that *found* the target was dropped like
         a slow miss, and the sweep gave up on a row it had located."""
         ctrl, wda = phone
-        monkeypatch.setattr(controller_ui, "SLOW_DEEP_MISS_SECONDS", 0.0)
+        monkeypatch.setattr(ui_lookup, "SLOW_DEEP_MISS_SECONDS", 0.0)
         world = self._world(ctrl, wda, lazy=False)
         result = await ctrl.scroll_to_element(identifier="lazy_40")
         assert result["status"] == "ok", result
@@ -1261,7 +1262,7 @@ class TestTheFloorReviewFindings:
         ctrl._warn_if_input_is_suppressed = AsyncMock()
         ctrl.wda_client.swipe = AsyncMock()  # unstubbed, a real one opens a usbmux forward
         # Dense: no deeper look runs, so only a stale flag could claim one.
-        monkeypatch.setattr(controller_ui, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
+        monkeypatch.setattr(ui_lookup, "DEEPEN_MAX_SHALLOW_SECONDS", 0.05)
         wda.delay = 0.08
         controller_ui._DEEPEN_TRIED.set(True)
         result = await ctrl.scroll_to_element(identifier="absent", max_swipes=1)

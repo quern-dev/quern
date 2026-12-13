@@ -278,7 +278,7 @@ def _phone(monkeypatch, *, wda: str | None):
     ctrl._active_udid = PHONE
     ctrl._device_type_cache[PHONE] = DeviceType.DEVICE
     ctrl.wda_client._device_os_versions[PHONE] = "iOS 27.2.1"
-    monkeypatch.setattr("server.device.controller_ui.get_device_ui_reader", lambda: "coredevice")
+    monkeypatch.setattr("server.device.ui.backend.get_device_ui_reader", lambda: "coredevice")
 
     async def reason():
         return wda
