@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import TYPE_CHECKING
 
 from server.lifecycle.ports import (
     DEFAULT_SERVER_PORT,
@@ -17,6 +18,9 @@ from server.lifecycle.state import (
     is_server_healthy,
     read_state,
 )
+
+if TYPE_CHECKING:
+    from server.tooling.tool_updates import ToolUpdate
 
 
 def _fetch_device_tools() -> tuple[dict | None, str]:
@@ -678,7 +682,7 @@ def _report_external_tools(fix: bool = False) -> None:
 
     print()
     try:
-        async def gather():
+        async def gather() -> list[ToolUpdate]:
             return await plan_updates(await collect_sites())
 
         updates = asyncio.run(gather())

@@ -8,7 +8,7 @@ from __future__ import annotations
 class DeviceError(Exception):
     """Raised when a device operation fails."""
 
-    def __init__(self, message: str, tool: str = "unknown"):
+    def __init__(self, message: str, tool: str = "unknown") -> None:
         self.tool = tool
         super().__init__(message)
 
@@ -115,7 +115,7 @@ class BootIncompleteError(DeviceError):
     of #361).
     """
 
-    def __init__(self, message: str, *, serial: str, tool: str = "adb"):
+    def __init__(self, message: str, *, serial: str, tool: str = "adb") -> None:
         super().__init__(message, tool=tool)
         self.serial = serial
 
@@ -134,7 +134,7 @@ class EraseIncompleteError(DeviceError):
     def __init__(
         self, message: str, *, previous_udid: str, udid: str | None,
         tool: str = "emulator",
-    ):
+    ) -> None:
         super().__init__(message, tool=tool)
         self.previous_udid = previous_udid
         self.udid = udid
@@ -153,7 +153,7 @@ class SimBridgeSaturatedError(DeviceError):
     have succeeded, there is simply too much of it queued to be worth doing.
     """
 
-    def __init__(self, message: str, queued: int = 0):
+    def __init__(self, message: str, queued: int = 0) -> None:
         self.queued = queued
         super().__init__(message, tool="sim-bridge")
 
@@ -173,7 +173,7 @@ class CommandOutcomeUnknownError(DeviceError):
     """
 
     def __init__(self, message: str, *, command: str | None, changes_state: bool,
-                 tool: str):
+                 tool: str) -> None:
         self.command = command
         self.changes_state = changes_state
         super().__init__(message, tool=tool)
@@ -182,7 +182,7 @@ class CommandOutcomeUnknownError(DeviceError):
 class WdaError(DeviceError):
     """Base for all WDA-specific errors. Carries the W3C error code."""
 
-    def __init__(self, message: str, wda_error: str = "", wda_message: str = ""):
+    def __init__(self, message: str, wda_error: str = "", wda_message: str = "") -> None:
         self.wda_error = wda_error
         self.wda_message = wda_message
         super().__init__(message, tool="wda")

@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import (
     BaseModel,
     Field,
+    SerializerFunctionWrapHandler,
     model_serializer,
     model_validator,
 )
@@ -70,8 +71,11 @@ class UIElement(BaseModel):
     #: `get_web_content` keeps. Absent otherwise.
     web_page: bool | None = None
 
+    # No return annotation, deliberately: pydantic takes a serializer's return
+    # annotation as the serialized schema, and any annotation here (even Any)
+    # replaces this model's published OpenAPI schema with that type's.
     @model_serializer(mode="wrap")
-    def _omit_unset_on_screen(self, handler):
+    def _omit_unset_on_screen(self, handler: SerializerFunctionWrapHandler):
         data = handler(self)
         if isinstance(data, dict):
             for key in ("on_screen", "occluded", "occluded_by", "probed", "web_page"):
@@ -235,7 +239,7 @@ class TapElementRequest(BaseModel):
     settle_delay: float = Field(default=1.0, ge=0, le=10)
 
     @model_validator(mode="after")
-    def check_label_exclusivity(self):
+    def check_label_exclusivity(self) -> TapElementRequest:
         label_params = [
             p for p in (self.label, self.label_contains, self.label_prefix)
             if p is not None
@@ -382,7 +386,7 @@ class ScrollToElementRequest(BaseModel):
     )
 
     @model_validator(mode="after")
-    def check_target(self):
+    def check_target(self) -> ScrollToElementRequest:
         if not self.label and not self.identifier:
             raise ValueError("Either label or identifier is required")
         return self
@@ -495,7 +499,7 @@ class WaitForElementRequest(BaseModel):
     )
 
     @model_validator(mode="after")
-    def check_label_exclusivity(self):
+    def check_label_exclusivity(self) -> WaitForElementRequest:
         label_params = [
             p for p in (self.label, self.label_contains, self.label_prefix)
             if p is not None

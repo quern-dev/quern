@@ -9,6 +9,7 @@ from typing import Any
 from pydantic import (
     BaseModel,
     Field,
+    SerializerFunctionWrapHandler,
     model_serializer,
 )
 
@@ -155,8 +156,11 @@ class LogEntry(BaseModel):
         ),
     )
 
+    # No return annotation, deliberately: pydantic takes a serializer's return
+    # annotation as the serialized schema, and any annotation here (even Any)
+    # replaces this model's published OpenAPI schema with that type's.
     @model_serializer(mode="wrap")
-    def _omit_no_step(self, handler):
+    def _omit_no_step(self, handler: SerializerFunctionWrapHandler):
         # Absent rather than null: nearly every entry has none, and a `step:
         # null` on each log line is noise in every answer that lists them.
         data = handler(self)

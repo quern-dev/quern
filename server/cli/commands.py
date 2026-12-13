@@ -421,7 +421,7 @@ def _cmd_start(args: argparse.Namespace) -> None:
     if not args.foreground:
         import threading
 
-        def _bg_update_check():
+        def _bg_update_check() -> None:
             try:
                 from server.lifecycle.update_check import check_for_updates
                 msg = check_for_updates()

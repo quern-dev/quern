@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from typing import TYPE_CHECKING, cast
 
 from server.device.ui import lookup as ui_lookup
 from server.device.ui.hit_testing import (
@@ -50,6 +51,14 @@ from server.models import (
     DeviceError,
     UIElement,
 )
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
+
+    #: What a sweep read compares between swipes: the tree's fingerprint, or
+    #: through WDA a frame of the screen (None when one could not be taken).
+    _Fingerprint = dict[tuple, list[tuple]]
+    _Reading = _Fingerprint | Image | None
 
 #: Logged under controller_ui's name, as before these methods moved here.
 logger = logging.getLogger("server.device.controller_ui")
@@ -497,7 +506,7 @@ class ScrollMixin:
         #: the #475 review: blind, the sweep swiped to the end of its budget).
         blind_frames = 0
 
-        async def _frame():
+        async def _frame() -> Image | None:
             """The content area as a small grayscale image, or None.
 
             Cropped to between the chrome: the status-bar clock ticks, and a
@@ -521,7 +530,7 @@ class ScrollMixin:
             bottom = max(top + 1, int(image.height * bottom_safe / screen_height))
             return image.crop((0, top, image.width, bottom))
 
-        async def _wda_read() -> tuple[UIElement | None, object]:
+        async def _wda_read() -> tuple[UIElement | None, Image | None]:
             """The target, by query at each depth in turn, and a frame."""
             from server.device.ios.wda_client import SNAPSHOT_MAX_DEPTH
 
@@ -554,7 +563,7 @@ class ScrollMixin:
                     break
             return found, await _frame()
 
-        def _frames_moved(before, after) -> bool:
+        def _frames_moved(before: Image | None, after: Image | None) -> bool:
             """Did the content move between two frames?
 
             Trusted one way only. Frames that match mean nothing moved, which
@@ -615,7 +624,7 @@ class ScrollMixin:
             # target entirely: the sweep saw "no frame" and gave up.
             return next((m for m in matches if m.frame), matches[0] if matches else None)
 
-        def _fingerprint(els: list[UIElement]) -> dict[tuple, list[tuple]]:
+        def _fingerprint(els: list[UIElement]) -> _Fingerprint:
             """Where each element on screen is, keyed by what it is."""
             where: dict[tuple, list[tuple]] = {}
             for e in els:
@@ -627,7 +636,7 @@ class ScrollMixin:
                 positions.sort()
             return where
 
-        def _moved(before: dict, after: dict) -> bool:
+        def _moved(before: _Reading, after: _Reading) -> bool:
             """Did the content move between two reads?
 
             Yes if anything present in both changed position. Identity is
@@ -649,8 +658,12 @@ class ScrollMixin:
             turning. An absolute limit of two put five "N min ago" labels
             ticking together straight back into the old failure mode.
             """
+            # Which kind of reading this is follows `via_wda`, which the type
+            # checker cannot see.
             if via_wda:
-                return _frames_moved(before, after)
+                return _frames_moved(cast("Image | None", before),
+                                     cast("Image | None", after))
+            before, after = cast("_Fingerprint", before), cast("_Fingerprint", after)
             if any(before[k] != after[k] for k in before.keys() & after.keys()):
                 return True
             appeared = [k for k in after if k not in before]
@@ -667,7 +680,7 @@ class ScrollMixin:
                 in_place += 1
             return bool(appeared) or (in_place > 0 and in_place * 4 >= len(before))
 
-        async def _read(probe: bool) -> tuple[UIElement | None, dict]:
+        async def _read(probe: bool) -> tuple[UIElement | None, _Reading]:
             """The whole tree: the target if it is there, and the fingerprint.
 
             Unfiltered, because the fingerprint needs everything. On a simulator
@@ -694,7 +707,7 @@ class ScrollMixin:
             matches = find_element(els, label=label, identifier=identifier)
             return _pick(matches), _fingerprint(els)
 
-        async def _read_at_rest(probe: bool) -> tuple[UIElement | None, dict]:
+        async def _read_at_rest(probe: bool) -> tuple[UIElement | None, _Reading]:
             """Read the screen once it has stopped moving.
 
             A controlled swipe leaves nothing moving -- except at the end of a

@@ -5,6 +5,7 @@ tree was deepened, read from cache, pushed, or cut short.
 from __future__ import annotations
 
 import contextvars
+from typing import Protocol
 
 from server.device.element_types import equivalence
 from server.device.ui_elements import (
@@ -294,7 +295,16 @@ def _note_merged_label(result: dict, label: str | None, element: UIElement,
 # Read as `ui_lookup._capture_screenshot`, never imported by name: a wait's
 # miss and a tap's both call it, and tests patch it here to keep a screenshot
 # from being taken, so there is one binding to patch wherever the callers live.
-async def _capture_screenshot(controller, udid: str, label: str) -> str | None:
+class _TakesScreenshots(Protocol):
+    """What `_capture_screenshot` needs of the controller: `DeviceController`,
+    which the UI mixins pass as `self`."""
+
+    async def screenshot(self, *, udid: str | None = None,
+                         scale: float = 0.5) -> tuple[bytes, str]: ...
+
+
+async def _capture_screenshot(controller: _TakesScreenshots, udid: str,
+                              label: str) -> str | None:
     """Best-effort screenshot capture. Returns file path or None."""
     from server import screenshots
 

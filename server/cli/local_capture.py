@@ -66,7 +66,8 @@ def _local_capture_cert_gate(processes: list[str], skip_cert_check: bool) -> Non
     if not cert_manager.get_cert_path().exists():
         return
 
-    async def _check():
+    async def _check() -> tuple[list[dict[str, str]] | None,
+                                list[tuple[dict[str, str], Exception]]]:
         controller = DeviceController()
         missing = await simulators_without_cert(controller)
         if not missing:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import TypedDict, Unpack
 
 from server.device.probing import (
     SKIPPED_CONTAINERS,
@@ -46,6 +47,21 @@ from server.models import (
     UIElement,
     WaitCondition,
 )
+
+
+class _ReadOptions(TypedDict, total=False):
+    """The `get_ui_elements` options a lookup's read passes on to
+    `_web_pages_on_miss`, which makes the same read again."""
+
+    use_cache: bool
+    filter_label: str | None
+    filter_identifier: str | None
+    filter_type: str | None
+    snapshot_depth: int | None
+    source_timeout: float | None
+    mode: str | None
+    whole_screen: bool
+
 
 #: Logged under controller_ui's name, as before these methods moved here.
 logger = logging.getLogger("server.device.controller_ui")
@@ -650,7 +666,8 @@ class WaitMixin:
             # Sleep before next poll
             await asyncio.sleep(interval)
 
-    async def _web_pages_on_miss(self, resolved: str, **read) -> list[UIElement] | None:
+    async def _web_pages_on_miss(self, resolved: str,
+                                 **read: Unpack[_ReadOptions]) -> list[UIElement] | None:
         """One more read, adding the web pages on screen, for a lookup whose
         read found nothing (#817): its elements, or None where it would add
         nothing.

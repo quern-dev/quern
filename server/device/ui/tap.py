@@ -11,6 +11,7 @@ import asyncio
 import logging
 import math
 import time
+from typing import Any
 
 from server.device import gestures
 from server.device.media.screenshots import annotate_screenshot
@@ -231,7 +232,7 @@ class TapMixin:
             self._invalidate_ui_cache(resolved)
         return resolved
 
-    async def tap_element(self, *args, **kwargs) -> dict:
+    async def tap_element(self, *args: Any, **kwargs: Any) -> dict:
         """Tap an element (see `_tap_element`), then put back the shallow WDA
         depth if a deep hit held it at the full depth through the tap's own
         lookups -- on every exit, including one that raises (#470)."""
