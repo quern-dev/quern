@@ -623,6 +623,31 @@ class TestTheCliCommandIsGatedToo:
         main._local_capture_cert_gate([], skip_cert_check=False)
         assert called == [], "an empty list must not even ask"
 
+    def test_the_disable_command_never_runs_the_gate(self, monkeypatch):
+        """The command, not the gate with an empty list: disabling capture
+        that is on must clear it without checking certificates, so a check
+        added to the disable path later fails here (CodeRabbit on #885)."""
+        from server.cli import local_capture
+
+        gated, asked, wrote = [], [], []
+
+        async def _missing(_controller):
+            asked.append(True)
+            return [{"udid": "AAAA1111", "name": "iPhone 16 Pro"}]
+
+        monkeypatch.setattr("server.proxy.cert_preflight.simulators_without_cert", _missing)
+        monkeypatch.setattr(local_capture, "_local_capture_cert_gate",
+                            lambda *a, **k: gated.append(a))
+        monkeypatch.setattr(local_capture, "get_local_capture_processes", lambda: ["MyApp"])
+        monkeypatch.setattr(local_capture, "set_local_capture_processes", wrote.append)
+        # No running server, so nothing is signalled.
+        monkeypatch.setattr(local_capture, "read_state", lambda: None)
+
+        local_capture._cmd_disable_local_capture()
+
+        assert wrote == [[]], "disabling must clear the list"
+        assert gated == [] and asked == [], "disabling must not check certificates"
+
     def test_a_broken_check_does_not_block_capture(self, monkeypatch, capsys):
         """Fails open, like the preflight it calls. A gate that refuses over
         its own bug is worse than the state it prevents."""
