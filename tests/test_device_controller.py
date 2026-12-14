@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -2452,7 +2453,9 @@ class TestHomeInFront:
 
     async def test_an_app_until_the_deadline_is_false(self):
         ctrl = self._ctrl(lambda *a, **k: self._read(False))
-        assert await ctrl.home_in_front("AAAA-1111") is False
+        # Bounded apart from the deadline under test, so losing it fails
+        # rather than hangs.
+        assert await asyncio.wait_for(ctrl.home_in_front("AAAA-1111"), 5) is False
 
     async def test_a_backend_that_does_not_name_the_process_is_none(self):
         """idb's tree has no front_* attributes: no evidence either way."""
@@ -2471,13 +2474,13 @@ class TestHomeInFront:
     async def test_a_backend_change_still_ends_at_the_deadline(self):
         reads = iter([self._read(False)])
         ctrl = self._ctrl(lambda *a, **k: next(reads, self._read(None)))
-        assert await ctrl.home_in_front("AAAA-1111") is False
+        assert await asyncio.wait_for(ctrl.home_in_front("AAAA-1111"), 5) is False
         assert ctrl.get_ui_elements.await_count > 2
 
     async def test_reads_that_fail_are_none_not_false(self):
         ctrl = self._ctrl(None)
         ctrl.get_ui_elements = AsyncMock(side_effect=RuntimeError("bridge gone"))
-        assert await ctrl.home_in_front("AAAA-1111") is None
+        assert await asyncio.wait_for(ctrl.home_in_front("AAAA-1111"), 5) is None
 
     async def test_a_read_with_no_root_is_retried(self):
         ctrl = self._ctrl([([], "AAAA-1111"), self._read(True)])
