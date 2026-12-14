@@ -2414,6 +2414,14 @@ class TestALaunchThatNeverCameUp:
         _, info = await ctrl.launch_app("com.example.App")
         assert info["front_confirmed"] is False
 
+    async def test_springboard_without_a_bundle_id_is_not_the_app(self):
+        """sim-bridge names a bundle only when it can read one; SpringBoard
+        still is not the app, whatever the label says."""
+        ctrl = self._ctrl(frontmost=True, alive=True)
+        ctrl.get_ui_elements = AsyncMock(return_value=self._front(None, True))
+        _, info = await ctrl.launch_app("com.example.App")
+        assert info["front_confirmed"] is False
+
 
 class TestHomeInFront:
     """#808: after Home, sim-bridge's reads showed the app that left for

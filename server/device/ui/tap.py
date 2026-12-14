@@ -1353,8 +1353,9 @@ class TapMixin:
 
     #: How long a Home press on a simulator has to bring SpringBoard to the
     #: front of sim-bridge's reads. Measured on an iOS 27.2 simulator (#808):
-    #: reads showed the app that left for ~0.9 s after the press returned.
-    HOME_FRONT_TIMEOUT_S = 2.0
+    #: reads showed the app that left for ~0.9 s after the press returned,
+    #: and past 2 s on one just booted, so the launch check's 3 s.
+    HOME_FRONT_TIMEOUT_S = 3.0
     HOME_FRONT_INTERVAL_S = 0.1
 
     async def home_in_front(self, udid: str) -> bool | None:

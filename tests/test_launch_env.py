@@ -31,7 +31,9 @@ def _ctrl(udid: str, kind: DeviceType) -> DeviceController:
     ctrl.resolve_udid = AsyncMock(return_value=udid)
     ctrl.simctl.launch_app = AsyncMock(return_value=4242)
     ctrl.simctl.running_pid = AsyncMock(return_value=None)
-    ctrl._confirm_the_app_came_up = AsyncMock()
+    # Confirmed in front, as a healthy launch is: what the report then says
+    # about the front is TestALaunchThatNeverCameUp's (#808).
+    ctrl._confirm_the_app_came_up = AsyncMock(return_value=True)
     ctrl.wda_client.app_state = AsyncMock(return_value=4)
     ctrl.wda_client.activate_app = AsyncMock()
     ctrl.wda_client.terminate_app = AsyncMock(return_value=True)
@@ -46,7 +48,7 @@ class TestASimulator:
     async def test_without_env_nothing_restarts_and_nothing_is_reported(self):
         ctrl = _ctrl(SIM, DeviceType.SIMULATOR)
         udid, info = await ctrl.launch_app(APP)
-        assert udid == SIM and info == {}
+        assert udid == SIM and info == {"front_confirmed": True}
         ctrl.simctl.launch_app.assert_awaited_once_with(SIM, APP, env=None, restart=False)
         ctrl.simctl.running_pid.assert_not_awaited()
 
@@ -55,13 +57,13 @@ class TestASimulator:
         ctrl.simctl.running_pid = AsyncMock(return_value=79115)
         _, info = await ctrl.launch_app(APP, env=ENV)
         ctrl.simctl.launch_app.assert_awaited_once_with(SIM, APP, env=ENV, restart=True)
-        assert info == {"env_applied": True, "restarted": True}
+        assert info == {"env_applied": True, "restarted": True, "front_confirmed": True}
         ctrl._confirm_the_app_came_up.assert_awaited_once()
 
     async def test_env_on_a_stopped_app_is_a_plain_start(self):
         ctrl = _ctrl(SIM, DeviceType.SIMULATOR)
         _, info = await ctrl.launch_app(APP, env=ENV)
-        assert info == {"env_applied": True, "restarted": False}
+        assert info == {"env_applied": True, "restarted": False, "front_confirmed": True}
 
     async def test_the_running_check_is_made_before_the_launch(self):
         """Review: after a restart the new process is always running, so a
@@ -87,7 +89,7 @@ class TestASimulator:
             await asyncio.sleep(30)
         ctrl.simctl.running_pid = stuck
         _, info = await ctrl.launch_app(APP, env=ENV)
-        assert info == {"env_applied": True, "restarted": None}
+        assert info == {"env_applied": True, "restarted": None, "front_confirmed": True}
         ctrl.simctl.launch_app.assert_awaited_once()
 
     async def test_a_running_check_that_fails_costs_the_report_not_the_launch(self):
@@ -95,7 +97,7 @@ class TestASimulator:
         ctrl.simctl.running_pid = AsyncMock(side_effect=DeviceError("launchctl", tool="simctl"))
         _, info = await ctrl.launch_app(APP, env=ENV)
         ctrl.simctl.launch_app.assert_awaited_once_with(SIM, APP, env=ENV, restart=True)
-        assert info == {"env_applied": True, "restarted": None}
+        assert info == {"env_applied": True, "restarted": None, "front_confirmed": True}
 
 
 class TestAPhysicalIPhone:
