@@ -28,6 +28,7 @@ from server.device.ios.simctl import SimctlBackend
 from server.device.ios.usbmux import UsbmuxBackend
 from server.device.ios.wda_client import WdaBackend
 from server.device.media.screenshots import process_screenshot
+from server.device.system_ui import front_process
 from server.lifecycle.state import read_active_device, read_active_udid, write_active_udid
 from server.logging_ext import current_action
 from server.models import (
@@ -1709,9 +1710,10 @@ class DeviceController(DeviceControllerUI):
                     restarted = None
             pid = await self.simctl.launch_app(resolved, bundle_id, env=env, restart=bool(env))
             self._invalidate_ui_cache(resolved)
-            await self._confirm_the_app_came_up(resolved, bundle_id, pid)
+            in_front = await self._confirm_the_app_came_up(resolved, bundle_id, pid)
             if env:
                 info = {"env_applied": True, "restarted": restarted}
+            info.update(self._front_report(bundle_id, in_front))
         self._invalidate_ui_cache(resolved)  # UI changed
         return resolved, info
 
@@ -1896,9 +1898,30 @@ class DeviceController(DeviceControllerUI):
             tool="wda",
         )
 
+    def _front_report(self, bundle_id: str, in_front: bool | None) -> dict:
+        """What a simulator launch says about the app reaching the front.
+
+        `front_confirmed` is True when a read showed it there, False when
+        reads showed another app until the deadline, and None when no read
+        could tell (#808). Only False carries a warning: a launch that
+        returns before its app is in front leaves every read showing the
+        previous screen, so a tap aimed from one lands on something else.
+        A non-bool (a test's stand-in) reads as could-not-tell.
+        """
+        if not isinstance(in_front, bool):
+            return {"front_confirmed": None}
+        if in_front:
+            return {"front_confirmed": True}
+        return {"front_confirmed": False,
+                "warning": f"{bundle_id} is running but was not in front within "
+                           f"{self._LAUNCH_FRONTMOST_TIMEOUT_S:g} s, so screen reads "
+                           "may still show the previous app. "
+                           "Use wait_for_element for one of its elements before "
+                           "acting on the screen."}
+
     async def _confirm_the_app_came_up(
         self, udid: str, bundle_id: str, pid: int | None,
-    ) -> None:
+    ) -> bool | None:
         """Fail when the launch was accepted and the app never ran.
 
         `simctl launch` reports the launch it *requested*. It exits 0 and
@@ -1919,35 +1942,58 @@ class DeviceController(DeviceControllerUI):
         the tie-breaker for the case that cannot be told apart otherwise: an
         app still starting looks exactly like one that never will, until you
         ask whether its process is there.
+
+        Returns whether the app reached the front: True when a read showed
+        it there; False when it is alive but every read that could tell
+        showed another app; None when no read could tell (#808).
         """
         deadline = time.monotonic() + self._LAUNCH_FRONTMOST_TIMEOUT_S
+        seen_elsewhere = False
         while True:
-            if await self._is_frontmost(udid, bundle_id):
-                return
+            in_front = await self._is_frontmost(udid, bundle_id)
+            if in_front:
+                return True
+            seen_elsewhere = seen_elsewhere or in_front is False
             if time.monotonic() >= deadline:
                 break
             await asyncio.sleep(self._LAUNCH_FRONTMOST_INTERVAL_S)
 
         if self.simctl.process_is_alive(pid):
-            # Slow to draw, not dead. Saying nothing is right: the caller has
-            # `wait_for_element` for readiness, and refusing here would fail
-            # every cold start on a loaded machine.
-            return
+            # Slow to draw, not dead. Not refused: that would fail every cold
+            # start on a loaded machine. But said, when a read showed another
+            # app: a launch measured returning 0.9 s before Safari was in
+            # front left every read showing Settings (#808).
+            return False if seen_elsewhere else None
         raise DeviceError(
             f"{bundle_id} was launched and is not running"
             f"{await self.simctl.why_launch_failed(udid, bundle_id)}",
             tool="simctl",
         )
 
-    async def _is_frontmost(self, udid: str, bundle_id: str) -> bool:
-        """Is that bundle the application on screen?
+    async def _is_frontmost(self, udid: str, bundle_id: str) -> bool | None:
+        """Is that bundle the application on screen? None when this read
+        cannot tell.
 
-        Compared on the Application element's label against the app's own
-        `CFBundleName`/`CFBundleDisplayName`, because the accessibility tree
-        names an app the way a person would, not by bundle id. A read that
-        fails answers False; it is retried until the deadline, and the pid
-        decides after that.
+        sim-bridge names the process it read (`front_bundle_id`), and that
+        is compared when present (#808). Otherwise the Application element's
+        label is compared against the app's own `CFBundleName` /
+        `CFBundleDisplayName`, because the accessibility tree names an app
+        the way a person would, not by bundle id. A read that fails, or an
+        app whose name cannot be read, answers None: retried until the
+        deadline, and the pid decides after that.
         """
+        try:
+            elements, _ = await self.get_ui_elements(
+                udid, use_cache=False, filter_type="Application",
+                probe_containers=False,
+            )
+        except Exception:        # noqa: BLE001 - a read that fails is not a verdict
+            return None
+        front = front_process(elements)
+        if front and front["springboard"]:
+            return False
+        if front and front["bundle_id"]:
+            return front["bundle_id"] == bundle_id
         name = await self.simctl.app_display_name(udid, bundle_id)
         if not name:
             # Not frontmost as far as this check can tell -- which lets the
@@ -1956,15 +2002,11 @@ class DeviceController(DeviceControllerUI):
             # successful launch: "cannot tell from the screen" is not the
             # same as "nothing is wrong", and the process is evidence the
             # screen is not.
-            return False
-        try:
-            elements, _ = await self.get_ui_elements(
-                udid, use_cache=False, filter_type="Application",
-                probe_containers=False,
-            )
-        except Exception:        # noqa: BLE001 - a read that fails is not a verdict
-            return False
-        return any((e.label or "") == name for e in elements)
+            return None
+        apps = [e for e in elements if e.type == "Application"]
+        if not apps:
+            return None     # a read with no root says nothing about who is in front
+        return any((e.label or "") == name for e in apps)
 
     #: How many of a phone's newest crash reports the check after a push read
     #: pulls (#669), about 0.5 s each. The crash it looks for has just happened.

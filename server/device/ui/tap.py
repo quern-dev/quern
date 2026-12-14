@@ -15,6 +15,7 @@ from typing import Any
 
 from server.device import gestures
 from server.device.media.screenshots import annotate_screenshot
+from server.device.system_ui import front_process
 from server.device.ui import lookup as ui_lookup
 from server.device.ui.hit_testing import (
     _LANDING_UNCHECKED,
@@ -1349,6 +1350,54 @@ class TapMixin:
             # So too after a press that raised, which may have landed (#879).
             self._invalidate_ui_cache(resolved)
         return resolved
+
+    #: How long a Home press on a simulator has to bring SpringBoard to the
+    #: front of sim-bridge's reads. Measured on an iOS 27.2 simulator (#808):
+    #: reads showed the app that left for ~0.9 s after the press returned,
+    #: and past 2 s on one just booted, so the launch check's 3 s.
+    HOME_FRONT_TIMEOUT_S = 3.0
+    HOME_FRONT_INTERVAL_S = 0.1
+
+    async def home_in_front(self, udid: str) -> bool | None:
+        """After a Home press: did sim-bridge's reads reach SpringBoard?
+
+        True once a read shows SpringBoard in front; False when every read
+        that could tell showed an app until the deadline; None where no read
+        could tell -- not a simulator, or a backend that does not name the
+        process it read (only sim-bridge does). Until it is True, a read
+        returns the app that left, so a tap aimed from one lands on the home
+        screen and reports success (#808).
+        """
+        if self._is_android(udid) or self._is_physical(udid):
+            return None
+        deadline = time.monotonic() + self.HOME_FRONT_TIMEOUT_S
+        seen_app = False
+        while True:
+            try:
+                elements, _ = await self.get_ui_elements(
+                    udid, use_cache=False, filter_type="Application",
+                    probe_containers=False,
+                )
+            except Exception:    # noqa: BLE001 - a read that fails is not a verdict
+                elements = None
+            # A read with no root (mid-transition, or empty) says nothing.
+            if elements and any(e.type == "Application" for e in elements):
+                front = front_process(elements)
+                if front is None:
+                    if not seen_app:
+                        # The backend does not say whose tree it read:
+                        # asking again will not change that.
+                        return None
+                    # It did a moment ago, so the backend changed mid-poll
+                    # (sim-bridge to idb): this read says nothing, and the
+                    # app seen earlier is no verdict before the deadline.
+                elif front["springboard"]:
+                    return True
+                else:
+                    seen_app = True
+            if time.monotonic() >= deadline:
+                return False if seen_app else None
+            await asyncio.sleep(self.HOME_FRONT_INTERVAL_S)
 
     async def screenshot_annotated(
         self,
