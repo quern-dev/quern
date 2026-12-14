@@ -1384,12 +1384,17 @@ class TapMixin:
             if elements and any(e.type == "Application" for e in elements):
                 front = front_process(elements)
                 if front is None:
-                    # The backend does not say whose tree it read: asking
-                    # again will not change that.
-                    return False if seen_app else None
-                if front["springboard"]:
+                    if not seen_app:
+                        # The backend does not say whose tree it read:
+                        # asking again will not change that.
+                        return None
+                    # It did a moment ago, so the backend changed mid-poll
+                    # (sim-bridge to idb): this read says nothing, and the
+                    # app seen earlier is no verdict before the deadline.
+                elif front["springboard"]:
                     return True
-                seen_app = True
+                else:
+                    seen_app = True
             if time.monotonic() >= deadline:
                 return False if seen_app else None
             await asyncio.sleep(self.HOME_FRONT_INTERVAL_S)

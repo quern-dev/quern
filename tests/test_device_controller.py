@@ -2460,6 +2460,20 @@ class TestHomeInFront:
         assert await ctrl.home_in_front("AAAA-1111") is None
         assert ctrl.get_ui_elements.await_count == 1
 
+    async def test_a_backend_change_mid_poll_does_not_end_it_early(self):
+        """CodeRabbit on #891: an app through sim-bridge, then a read through
+        idb, ended the poll with False long before the deadline, and the
+        warning said the app stayed for the whole wait."""
+        ctrl = self._ctrl([self._read(False), self._read(None), self._read(True)])
+        assert await ctrl.home_in_front("AAAA-1111") is True
+        assert ctrl.get_ui_elements.await_count == 3
+
+    async def test_a_backend_change_still_ends_at_the_deadline(self):
+        reads = iter([self._read(False)])
+        ctrl = self._ctrl(lambda *a, **k: next(reads, self._read(None)))
+        assert await ctrl.home_in_front("AAAA-1111") is False
+        assert ctrl.get_ui_elements.await_count > 2
+
     async def test_reads_that_fail_are_none_not_false(self):
         ctrl = self._ctrl(None)
         ctrl.get_ui_elements = AsyncMock(side_effect=RuntimeError("bridge gone"))
