@@ -96,14 +96,73 @@ def _is_quern_process(pid: int) -> bool:
         return False
 
 
+def _ps_field(pid: int, field: str) -> str | None:
+    """One `ps` column for a pid, or None when it could not be read."""
+    try:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", f"{field}="],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
+def is_live_quern(pid: int, port: int, host: str = "127.0.0.1") -> bool:
+    """Whether a quern process holding `port` is a working one, not a leftover.
+
+    `reclaim_port` decided from the command line alone, so a healthy quern --
+    the person's own daemon, when a second server was started with a fresh
+    `QUERN_STATE_DIR` on the default port -- matched exactly as a dead one
+    would, and was killed (#405). Reclaiming exists for the wedged or orphaned
+    server a crashed session leaves behind, so the question is whether it still
+    works:
+
+    - a server (`-m server`) is live when it answers `/health` on the port;
+    - quern's mitmdump is live when its parent is still a running quern. One
+      whose server died is reparented to launchd (pid 1), and is the stale
+      case the reclaim was written for.
+
+    Anything else, or a holder that cannot be read, is not called live: this
+    answers "is it safe to kill?" only for processes `_is_quern_process`
+    already claims, and keeps its old answer for the ones it cannot place.
+    """
+    args = _ps_field(pid, "args")
+    if not args:
+        return False
+    if "proxy/addon.py" in args:
+        ppid_text = _ps_field(pid, "ppid")
+        try:
+            ppid = int(ppid_text) if ppid_text else None
+        except ValueError:
+            ppid = None
+        return ppid is not None and ppid > 1 and _is_quern_process(ppid)
+    # Imported here: this module is on setup's stdlib-only bootstrap path, and
+    # the health check reaches `server.remote.client`.
+    from server.lifecycle.state import is_server_healthy
+
+    return is_server_healthy(port, host=host if host not in ("0.0.0.0", "::") else "127.0.0.1")
+
+
+def live_quern_on_port(port: int, host: str = "127.0.0.1") -> int | None:
+    """The pid of a working quern listening on `port`, or None (#405)."""
+    pid = _get_pid_on_port(port)
+    if pid is None or not _is_quern_process(pid):
+        return None
+    return pid if is_live_quern(pid, port, host) else None
+
+
 def reclaim_port(port: int, host: str = "127.0.0.1") -> bool:
     """Try to reclaim a port occupied by a stale quern process.
 
-    If the port is occupied by a quern process (zombie from a previous run),
-    kills it and waits for the port to become available.
+    If the port is occupied by a quern process that no longer works (a zombie
+    from a previous run), kills it and waits for the port to become available.
+    A quern that still works is left alone (#405): see `is_live_quern`.
 
     Returns True if the port is available (either was free, or we reclaimed it).
-    Returns False if the port is occupied by a non-quern process.
+    Returns False if the port is occupied by a non-quern process or a live quern.
     """
     if is_port_available(port, host):
         return True
@@ -116,6 +175,9 @@ def reclaim_port(port: int, host: str = "127.0.0.1") -> bool:
         return is_port_available(port, host)
 
     if not _is_quern_process(pid):
+        return False
+
+    if is_live_quern(pid, port, host):
         return False
 
     # It's a stale quern process — kill it

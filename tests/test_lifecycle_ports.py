@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 import socket
 
 import pytest
@@ -293,3 +294,79 @@ class TestStartNeverSharesAPort:
 
     def test_ordinary_ports_are_left_as_asked(self, start):
         assert start(9110, 9101) == (9110, 9101)
+
+
+class TestAWorkingQuernIsNotReclaimed:
+    """#405: `reclaim_port` killed any quern-looking holder, healthy or not, so
+    a server started with a fresh `QUERN_STATE_DIR` on the default port -- the
+    command CONTRIBUTING gave for live-testing a worktree -- shut down the
+    person's own daemon. Only a quern that no longer works is reclaimed."""
+
+    SERVER = "/opt/homebrew/bin/python3 -m server start -f"
+    PROXY = "/x/.venv/bin/mitmdump -s /x/quern/server/proxy/addon.py --listen-port 9101"
+
+    def _reclaim(self, monkeypatch, *, processes, healthy):
+        """`processes` maps pid -> (args, ppid); pid 500 holds the port."""
+        from types import SimpleNamespace
+
+        from server.lifecycle import ports
+
+        def run(cmd, **kw):
+            pid, field = int(cmd[2]), cmd[4].rstrip("=")
+            if pid not in processes:
+                return SimpleNamespace(returncode=1, stdout="")
+            args, ppid = processes[pid]
+            return SimpleNamespace(returncode=0, stdout=args if field == "args" else str(ppid))
+
+        killed = []
+
+        def kill(pid, sig):
+            killed.append((pid, sig))
+            if sig == 0:
+                raise ProcessLookupError
+
+        monkeypatch.setattr(ports.subprocess, "run", run)
+        monkeypatch.setattr(ports, "_get_pid_on_port", lambda port: 500)
+        monkeypatch.setattr(ports, "is_port_available", lambda *a, **k: bool(killed))
+        monkeypatch.setattr(ports.os, "kill", kill)
+        monkeypatch.setattr(ports.time, "sleep", lambda s: None)
+        monkeypatch.setattr("server.lifecycle.state.is_server_healthy",
+                            lambda *a, **k: healthy)
+        return ports.reclaim_port(9110), killed
+
+    def test_a_healthy_server_is_left_running(self, monkeypatch):
+        ok, killed = self._reclaim(
+            monkeypatch, processes={500: (self.SERVER, 80)}, healthy=True)
+        assert killed == [], "a working quern was killed to take its port"
+        assert ok is False
+
+    def test_a_server_that_does_not_answer_is_still_reclaimed(self, monkeypatch):
+        """The case reclaiming exists for: a wedged server from a crashed
+        session. Dropping reclaim altogether would fail this one."""
+        ok, killed = self._reclaim(
+            monkeypatch, processes={500: (self.SERVER, 80)}, healthy=False)
+        assert (500, signal.SIGTERM) in killed
+        assert ok is True
+
+    def test_a_running_querns_proxy_is_left_running(self, monkeypatch):
+        ok, killed = self._reclaim(monkeypatch, processes={
+            500: (self.PROXY, 400), 400: (self.SERVER, 80)}, healthy=False)
+        assert killed == []
+        assert ok is False
+
+    def test_an_orphaned_proxy_is_reclaimed(self, monkeypatch):
+        """Its server died, so it was reparented to launchd."""
+        ok, killed = self._reclaim(
+            monkeypatch, processes={500: (self.PROXY, 1)}, healthy=True)
+        assert (500, signal.SIGTERM) in killed
+
+    def test_a_proxy_whose_parent_is_not_quern_is_reclaimed(self, monkeypatch):
+        ok, killed = self._reclaim(monkeypatch, processes={
+            500: (self.PROXY, 400), 400: ("/bin/zsh -l", 1)}, healthy=True)
+        assert (500, signal.SIGTERM) in killed
+
+    def test_live_quern_on_port_names_the_holder(self, monkeypatch):
+        from server.lifecycle import ports
+
+        self._reclaim(monkeypatch, processes={500: (self.SERVER, 80)}, healthy=True)
+        assert ports.live_quern_on_port(9110) == 500

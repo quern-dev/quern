@@ -201,6 +201,18 @@ def _event_label(data: dict) -> str:
     return " ".join(parts) or "(no identifying fields)"
 
 
+def _spawned_by_us(pid: int) -> bool:
+    """Whether `pid` is this process's own child. Unreadable reads as no."""
+    try:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "ppid="],
+            capture_output=True, text=True, timeout=5,
+        )
+        return int(result.stdout.strip()) == os.getpid()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
 class ProxyAdapter(BaseSourceAdapter):
     """Captures HTTP traffic via mitmdump subprocess."""
 
@@ -370,6 +382,20 @@ class ProxyAdapter(BaseSourceAdapter):
                     port, pid, cmd[:120],
                 )
                 continue  # Not ours — don't touch it
+
+            # Quern's mitmdump, but maybe another running quern's: the
+            # person's daemon, met by a server with another QUERN_STATE_DIR.
+            # Killing it took that quern's proxy away (#405). Stale means its
+            # server is gone (reparented to launchd), or that it is this
+            # server's own earlier spawn.
+            from server.lifecycle.ports import is_live_quern
+
+            if not _spawned_by_us(pid) and is_live_quern(pid, port):
+                logger.warning(
+                    "Port %d held by another running quern's mitmdump (pid %d); "
+                    "leaving it running", port, pid,
+                )
+                continue
 
             logger.warning("Killing stale mitmdump (pid %d) on port %d", pid, port)
             try:

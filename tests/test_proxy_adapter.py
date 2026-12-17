@@ -1,6 +1,7 @@
 """Tests for ProxyAdapter — parsing and emission without spawning mitmdump."""
 
 import json
+import os
 import signal
 from datetime import UTC
 from pathlib import Path
@@ -555,6 +556,9 @@ def test_kill_stale_mitmdump_kills_our_process():
     responses = [
         {"returncode": 0, "stdout": "12345\n"},  # lsof
         {"returncode": 0, "stdout": addon_cmd},  # ps
+        {"returncode": 0, "stdout": "1"},  # ppid: not ours
+        {"returncode": 0, "stdout": addon_cmd},  # is_live_quern: args
+        {"returncode": 0, "stdout": "1"},  # its server is gone (launchd)
     ]
 
     with patch("server.sources.proxy.subprocess.run", side_effect=_mock_run(responses)):
@@ -575,6 +579,42 @@ def test_kill_stale_mitmdump_kills_our_process():
 
             # First call: SIGTERM
             assert mock_kill.call_count >= 1
+            mock_kill.assert_any_call(12345, signal.SIGTERM)
+
+
+def test_kill_stale_mitmdump_spares_a_running_querns_proxy():
+    """#405: the mitmdump of another running quern -- the person's daemon,
+    met by a server started with another QUERN_STATE_DIR -- is not stale,
+    and killing it took that quern's proxy away."""
+    addon_cmd = f"/usr/bin/mitmdump -s {ADDON_PATH} --listen-port 9101"
+    responses = [
+        {"returncode": 0, "stdout": "12345\n"},  # lsof
+        {"returncode": 0, "stdout": addon_cmd},  # ps
+        {"returncode": 0, "stdout": "777"},  # ppid: another process's child
+        {"returncode": 0, "stdout": addon_cmd},  # is_live_quern: args
+        {"returncode": 0, "stdout": "777"},  # its parent
+        {"returncode": 0, "stdout": "/opt/homebrew/bin/python3 -m server"},  # a quern
+    ]
+
+    with patch("server.sources.proxy.subprocess.run", side_effect=_mock_run(responses)):
+        with patch("server.sources.proxy.os.kill") as mock_kill:
+            ProxyAdapter._kill_stale_mitmdump(9101)
+            mock_kill.assert_not_called()
+
+
+def test_kill_stale_mitmdump_kills_its_own_earlier_spawn():
+    """A mitmdump this server spawned is its own to replace, live or not."""
+    addon_cmd = f"/usr/bin/mitmdump -s {ADDON_PATH} --listen-port 9101"
+    responses = [
+        {"returncode": 0, "stdout": "12345\n"},  # lsof
+        {"returncode": 0, "stdout": addon_cmd},  # ps
+        {"returncode": 0, "stdout": str(os.getpid())},  # ppid: us
+    ]
+
+    with patch("server.sources.proxy.subprocess.run", side_effect=_mock_run(responses)):
+        with patch("server.sources.proxy.os.kill",
+                   side_effect=[None, ProcessLookupError]) as mock_kill:
+            ProxyAdapter._kill_stale_mitmdump(9101)
             mock_kill.assert_any_call(12345, signal.SIGTERM)
 
 

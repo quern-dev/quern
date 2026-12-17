@@ -472,10 +472,11 @@ So: exercise the actual path on the actual hardware, with an isolated
 gone after. If that is impossible, say so in the PR rather than leaving the
 reader to assume it was done.
 
-**An isolated `QUERN_STATE_DIR` does not isolate ports.** `quern start` takes
-its port back from any quern-looking process holding it, healthy or not, and
-reads no state to decide (#405) -- so a test server on the default port (9110) stops the daemon
-of whoever is at the keyboard. Pass `--port` and `--proxy-port`.
+**An isolated `QUERN_STATE_DIR` does not isolate ports.** A test server on
+the default port (9110) meets the daemon of whoever is at the keyboard. Since
+#405 `quern start` leaves a working quern alone and moves to the next free
+port, but a wedged one is still killed as stale, and a branch from before the
+fix kills either. Pass `--port` and `--proxy-port`.
 
 **For the CLI there is a script.** `scripts/cli-live-test.sh [ref]` runs every
 command for real in a sandbox -- its own `HOME` and state, `brew`, `pipx`,

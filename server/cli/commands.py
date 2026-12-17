@@ -35,6 +35,7 @@ from server.lifecycle.ports import (
     DEFAULT_PROXY_PORT,
     DEFAULT_SERVER_PORT,
     find_available_port,
+    live_quern_on_port,
     reclaim_port,
 )
 from server.lifecycle.state import (
@@ -357,7 +358,16 @@ def _cmd_start(args: argparse.Namespace) -> None:
         )
         print(f"Using port {server_port} instead (override with --port)")
     elif not reclaim_port(server_port, args.host):
-        print(f"Port {server_port} is in use by another application")
+        # A working quern is not reclaimed -- typically the person's own
+        # daemon, met by a server started with another QUERN_STATE_DIR, whose
+        # state.json says nothing about it. It used to be killed as stale
+        # (#405). Name it, so the move is not read as a foreign app.
+        live = live_quern_on_port(server_port, args.host)
+        if live is not None:
+            print(f"Port {server_port} is held by a running quern (pid {live}), "
+                  "which is left running")
+        else:
+            print(f"Port {server_port} is in use by another application")
         server_port = find_available_port(
             server_port + 1, host=args.host,
             exclude={args.proxy_port, viewer_port, remote_port},
@@ -381,7 +391,12 @@ def _cmd_start(args: argparse.Namespace) -> None:
             )
             print(f"Using proxy port {proxy_port} instead (override with --proxy-port)")
         elif not reclaim_port(proxy_port, args.host):
-            print(f"Proxy port {proxy_port} is in use by another application")
+            live = live_quern_on_port(proxy_port, args.host)
+            if live is not None:
+                print(f"Proxy port {proxy_port} is held by a running quern's proxy "
+                      f"(pid {live}), which is left running")
+            else:
+                print(f"Proxy port {proxy_port} is in use by another application")
             proxy_port = find_available_port(
                 proxy_port + 1,
                 host=args.host,
