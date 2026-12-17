@@ -125,9 +125,9 @@ def is_live_quern(pid: int, port: int, host: str = "127.0.0.1") -> bool:
       whose server died is reparented to launchd (pid 1), and is the stale
       case the reclaim was written for.
 
-    A server whose listening addresses cannot be read is called live unless
-    it answers nowhere asked, because the address it answers on may be the one
-    not asked. Anything else, or a holder whose command line cannot be read,
+    A server whose listening addresses cannot be read is always called live:
+    silence where we asked is no evidence, since the address it answers on may
+    be one not asked. Anything else, or a holder whose command line cannot be read,
     is not called live: this
     answers "is it safe to kill?" only for processes `_is_quern_process`
     already claims, and keeps its old answer for the ones it cannot place.
