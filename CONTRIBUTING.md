@@ -157,6 +157,15 @@ than a guarantee.
     passing uninstall tests on a branch forked one commit early removed
     `~/.local/bin/quern`, and the first sign of it was the menu-bar app
     reporting it could not find the command.
+  - **Setup's bootstrap imports only the standard library.** `quern setup`
+    on a fresh install, and install.sh's first run, execute in the base
+    interpreter before quern's venv exists, so anything that path imports --
+    at module level or lazily in a function it calls -- must be stdlib. A
+    third-party import there fails every first install, and no ordinary test
+    sees it, because the suite runs in the venv: #546 broke fresh installs for
+    nine hours that way. `tests/test_bootstrap_stdlib_only.py` runs the path
+    up to the re-exec into the venv, in a stock interpreter that can import
+    nothing else, and names the import that broke it (#550).
   - **Tests inject every external lookup.** A test that reaches PyPI, brew or the network is a bug — slow, nondeterministic, broken offline. Pass the fetcher in, the way `probe_container` takes `describe_point`. When a call site moves, re-audit every test that reaches it; moving one report ahead of a return turned two passing tests into network calls.
   - **Mutation-test the guard.** Revert the fix and confirm a test actually fails. Two tests here passed against the bug they claimed to cover — one injected a fake at the wrong layer, one asserted on empty input.
 - **A stacked PR is never auto-reviewed.** CodeRabbit skips any pull request whose base is not the default branch — it posts "Auto reviews are disabled on base/target branches other than the default branch" and does nothing else. Retargeting does not wake it up either: measured twice, a PR retargeted to `main` when its parent merged sat 13–14 minutes with no review and no bot activity until asked explicitly. So on a stack, the `@coderabbitai review` that `merge-pr.sh --ask` sends is not a belt-and-braces re-check, it is the *only* review that will ever happen. #108 sat open for 15 hours with 968 unreviewed lines because of this, and the first look it got found a real bug. Ask at every level, or don't stack.
