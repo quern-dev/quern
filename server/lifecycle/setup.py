@@ -5038,9 +5038,18 @@ def _remove_claude_settings_entries() -> bool:
     if not path.exists():
         print(f"    Nothing to remove ({path} does not exist)")
         return True
+    # A settings file kept elsewhere and linked here (a dotfiles repo) is
+    # edited where it lives: renaming over the link would replace it with a
+    # copy and leave quern's entries in the original.
+    path = path.resolve()
+    # Bytes in and out, so line endings are kept as they are: text mode would
+    # turn a CRLF file's into LF.
+    def read() -> str:
+        return path.read_bytes().decode("utf-8")
+
     for _ in range(3):
         try:
-            text = path.read_text()
+            text = read()
             result = _without_quern_settings(text)
         except (OSError, UnicodeDecodeError, ValueError) as e:
             print(f"    Warning: could not read {path}: {e}")
@@ -5056,14 +5065,14 @@ def _remove_claude_settings_entries() -> bool:
         try:
             fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings.", suffix=".tmp")
             try:
-                with os.fdopen(fd, "w") as f:
-                    f.write(new_text)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(new_text.encode("utf-8"))
                 os.chmod(tmp, path.stat().st_mode & 0o7777)
                 # Claude Code may have saved the file since it was read: start
                 # again from what it holds now rather than put back the old
                 # copy. This narrows the window; nothing both sides honour
                 # would close it.
-                if path.read_text() != text:
+                if read() != text:
                     Path(tmp).unlink(missing_ok=True)
                     continue
                 os.replace(tmp, path)

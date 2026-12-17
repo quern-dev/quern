@@ -2122,6 +2122,28 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         assert settings.read_text() == (
             '{ "permissions": {\n  "allow": [],\n  "deny": [ ]\n} }\n')
 
+    def test_crlf_line_endings_are_kept(self, settings, tmp_path, capsys):
+        settings.write_bytes(
+            b'{\r\n  "model": "opus",\r\n  "permissions": {\r\n    "allow": [\r\n'
+            b'      "Bash(ls:*)",\r\n      "mcp__quern-debug"\r\n    ]\r\n  }\r\n}\r\n')
+        self.uninstall(tmp_path, capsys)
+        assert settings.read_bytes() == (
+            b'{\r\n  "model": "opus",\r\n  "permissions": {\r\n    "allow": [\r\n'
+            b'      "Bash(ls:*)"\r\n    ]\r\n  }\r\n}\r\n')
+
+    def test_a_linked_settings_file_is_edited_where_it_lives(
+        self, settings, tmp_path, capsys,
+    ):
+        dotfiles = tmp_path / "dotfiles"
+        dotfiles.mkdir()
+        target = dotfiles / "claude-settings.json"
+        self.write(target, {"model": "opus", "permissions": {"allow": ["mcp__quern-debug"]}})
+        settings.symlink_to(target)
+        self.uninstall(tmp_path, capsys)
+        assert settings.is_symlink() and settings.resolve() == target.resolve()
+        assert self.read(target) == {"model": "opus", "permissions": {"allow": []}}
+        assert [p.name for p in dotfiles.iterdir()] == ["claude-settings.json"]
+
     def test_a_change_saved_while_it_works_is_not_overwritten(
         self, settings, tmp_path, capsys, monkeypatch,
     ):
