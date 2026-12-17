@@ -1621,6 +1621,27 @@ def _install_skills(project_root: Path) -> CheckResult:
 # re-running setup updates rather than duplicates the entry.
 _PRECOMMIT_HOOK_MARKER = "agent-precommit-checklist.sh"
 
+def _is_quern_checklist_command(command: object) -> bool:
+    """Whether a hook's command runs quern's checklist script: its program
+    is a file of that name, as setup writes it. A command that only names
+    the file -- `echo agent-precommit-checklist.sh >> log` -- is not."""
+    if not isinstance(command, str):
+        return False
+    # Setup writes the bare path, unquoted, so a home with a space in it is
+    # still one path here, though not one word.
+    if Path(command.strip()).name == _PRECOMMIT_HOOK_MARKER:
+        return True
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return bool(words) and Path(words[0]).name == _PRECOMMIT_HOOK_MARKER
+
+
+#: The allow rule `quern grant-full-perms` adds to ~/.claude/settings.json.
+#: Uninstall takes out this exact rule and nothing else (#409).
+GRANT_FULL_PERMS_RULE = "mcp__quern-debug"
+
 
 def _install_precommit_hook(project_root: Path) -> CheckResult:
     """Install a Claude Code pre-commit checklist hook into ~/.claude.
@@ -1692,7 +1713,7 @@ def _install_precommit_hook(project_root: Path) -> CheckResult:
     found = False
     for entry in pre_tool_use:
         for h in entry.get("hooks", []):
-            if _PRECOMMIT_HOOK_MARKER in h.get("command", ""):
+            if _is_quern_checklist_command(h.get("command")):
                 h["command"] = new_command
                 found = True
                 break
@@ -4597,6 +4618,9 @@ def run_uninstall() -> int:
     print("    • The quern wrapper script (~/.local/bin/quern)")
     print("    • The Python virtual environment (.venv/)")
     print("    • MCP server registrations (claude-code, claude-desktop, cursor, opencode, codex)")
+    print("    • Quern's entries in Claude Code's settings (~/.claude/settings.json):")
+    print("      the pre-commit checklist hook and the grant-full-perms rule")
+    print(f"  It keeps quern's state directory ({CONFIG_DIR}): config, logs and API key.")
     print()
     if not _prompt_yn("  Proceed with uninstall?", default=False):
         print("  Aborted.")
@@ -4694,6 +4718,14 @@ def run_uninstall() -> int:
     print("  Removing MCP server registrations...")
     _remove_mcp_registrations()
 
+    # ── Remove quern's entries from Claude Code's settings ──
+
+    print()
+    print("  Removing quern's entries from Claude Code's settings...")
+    settings_cleaned = _remove_claude_settings_entries()
+    if not settings_cleaned:
+        errors += 1
+
     # ── Remove tunneld LaunchDaemon ──
 
     try:
@@ -4732,7 +4764,15 @@ def run_uninstall() -> int:
     print()
     if project_root:
         print(f"  The source code is still at {project_root}")
-        print("  To remove it entirely: rm -rf " + str(project_root))
+        print("  To remove it entirely: rm -rf " + shlex.quote(str(project_root)))
+    if CONFIG_DIR.exists():
+        print(f"  Quern's state is still at {CONFIG_DIR}: config, logs, the API key")
+        if settings_cleaned:
+            print("  and the checklist script. Nothing runs it now. To remove it:")
+        else:
+            print("  and the checklist script, which Claude Code may still run: take its")
+            print("  hook out of ~/.claude/settings.json first, as above. To remove it:")
+        print("  rm -rf " + shlex.quote(str(CONFIG_DIR)))
     print()
     return 0
 
@@ -4847,6 +4887,250 @@ def mcp_registrations() -> list[McpRegistration]:
         found.append(McpRegistration("codex", codex, _node_of(command),
                                      launcher=_launcher_of(command, entry.get("args"))))
     return found
+
+
+def _json_spans(text: str, i: int) -> tuple[int, int, list]:
+    """Where the JSON value at `i` lies in `text`: (start, end, children).
+
+    A child is (key, start, node): the key for an object member, None for an
+    array item, and `start` where the member or item begins. Scalars are read
+    by the standard decoder; only containers are walked here, so that one
+    entry can be cut out of the text and every other byte left as it was.
+    """
+    ws = " \t\n\r"
+    while text[i] in ws:
+        i += 1
+    opener = text[i]
+    if opener not in "{[":
+        _, end = json.JSONDecoder().raw_decode(text, i)
+        return (i, end, [])
+    closer = "}" if opener == "{" else "]"
+    children: list = []
+    j = i + 1
+    while text[j] in ws:
+        j += 1
+    if text[j] == closer:
+        return (i, j + 1, children)
+    while True:
+        start = j
+        key = None
+        if opener == "{":
+            if text[j] != '"':
+                raise ValueError(f"expected a key at {j}")
+            key, j = json.decoder.scanstring(text, j + 1)
+            while text[j] in ws:
+                j += 1
+            if text[j] != ":":
+                raise ValueError(f"expected ':' at {j}")
+            j += 1
+        node = _json_spans(text, j)
+        children.append((key, start, node))
+        j = node[1]
+        while text[j] in ws:
+            j += 1
+        if text[j] == ",":
+            j += 1
+            while text[j] in ws:
+                j += 1
+            continue
+        if text[j] == closer:
+            return (i, j + 1, children)
+        raise ValueError(f"expected ',' or {closer!r} at {j}")
+
+
+def _json_cut(text: str, path: list) -> str:
+    """`text` with the member or item at `path` removed, and nothing else changed.
+
+    Its separator goes with it. A container it leaves empty is written `[]` or
+    `{}`, without the whitespace that was inside it.
+    """
+    node = _json_spans(text, 0)
+    for step in path[:-1]:
+        node = _json_child(node, step)
+    kids = node[2]
+    k = _json_child_index(node, path[-1])
+    if len(kids) == 1:
+        return text[:node[0] + 1] + text[node[1] - 1:]
+    if k < len(kids) - 1:
+        return text[:kids[k][1]] + text[kids[k + 1][1]:]
+    return text[:kids[k - 1][2][1]] + text[kids[k][2][1]:]
+
+
+def _json_child_index(node: tuple, step: str | int) -> int:
+    if isinstance(step, int):
+        return step
+    # The last of duplicate keys, which is the one json.loads keeps.
+    return max(n for n, (key, _, _) in enumerate(node[2]) if key == step)
+
+
+def _json_child(node: tuple, step: str | int) -> tuple:
+    return node[2][_json_child_index(node, step)][2]
+
+
+def _without_quern_settings(text: str) -> tuple[str, list[str]] | None:
+    """`text`, a Claude Code settings file, with quern's entries cut out, and
+    what was removed; None when nothing of quern's is in it.
+
+    The checklist hook goes, and a hook entry, the PreToolUse list or the
+    hooks section only when that leaves it empty; and the exact allow rule
+    `grant-full-perms` adds. Everything else stays byte for byte. Raises
+    ValueError for text that is not a JSON object, and when the cut text
+    would not read back as the expected settings (duplicate keys can do
+    that): then nothing is written, rather than the file re-serialised.
+    """
+    import copy
+
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    want = copy.deepcopy(data)
+    cuts: list[list] = []
+    removed: list[str] = []
+
+    def is_ours(h: object) -> bool:
+        return isinstance(h, dict) and _is_quern_checklist_command(h.get("command"))
+
+    hooks = want.get("hooks")
+    pre = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    if isinstance(pre, list):
+        whole: list[int] = []
+        for e, entry in enumerate(pre):
+            inner = entry.get("hooks") if isinstance(entry, dict) else None
+            if not isinstance(inner, list):
+                continue
+            ours = [n for n, h in enumerate(inner) if is_ours(h)]
+            if not ours:
+                continue
+            removed.append("the pre-commit checklist hook")
+            if len(ours) == len(inner):
+                whole.append(e)
+            else:
+                cuts += [["hooks", "PreToolUse", e, "hooks", n] for n in reversed(ours)]
+                entry["hooks"] = [h for h in inner if not is_ours(h)]
+        cuts += [["hooks", "PreToolUse", e] for e in reversed(whole)]
+        pre[:] = [entry for e, entry in enumerate(pre) if e not in whole]
+        if whole and not pre:
+            cuts = [c for c in cuts if len(c) < 3] + [["hooks", "PreToolUse"]]
+            del hooks["PreToolUse"]
+            if not hooks:
+                cuts = [["hooks"]]
+                del want["hooks"]
+
+    perms = want.get("permissions")
+    allow = perms.get("allow") if isinstance(perms, dict) else None
+    if isinstance(allow, list) and GRANT_FULL_PERMS_RULE in allow:
+        cuts += [["permissions", "allow", n] for n in reversed(range(len(allow)))
+                 if allow[n] == GRANT_FULL_PERMS_RULE]
+        allow[:] = [r for r in allow if r != GRANT_FULL_PERMS_RULE]
+        removed.append(f"the '{GRANT_FULL_PERMS_RULE}' allow rule")
+
+    if not removed:
+        return None
+    out = text
+    try:
+        for path in cuts:
+            out = _json_cut(out, path)
+        matches = json.loads(out) == want
+    except (ValueError, IndexError, KeyError, RecursionError):
+        matches = False
+    if not matches:
+        raise ValueError("quern's entries could not be cut out without changing the rest")
+    return out, list(dict.fromkeys(removed))
+
+
+def _remove_claude_settings_entries() -> bool:
+    """Take quern's entries out of Claude Code's ~/.claude/settings.json (#409).
+
+    Those are the pre-commit checklist hook, which setup and
+    `install-precommit-hook` add, and the allow rule `grant-full-perms` adds
+    (see `_without_quern_settings`). The rest of the file is left byte for
+    byte, and a file with nothing of quern's in it is not written at all.
+
+    Returns False, having said why, when the file could not be read or
+    written. A missing file, or one with nothing of quern's in it, is True.
+    """
+    import tempfile
+
+    path = Path.home() / ".claude" / "settings.json"
+
+    def by_hand() -> None:
+        print(f"    Remove the hook that runs {_PRECOMMIT_HOOK_MARKER} and the "
+              f"'{GRANT_FULL_PERMS_RULE}' allow rule from it by hand.")
+
+    try:
+        # stat(), not exists(): from Python 3.14 exists() answers False for
+        # any OSError, so an unsearchable ~/.claude would read as "no file"
+        # and report a cleanup that never happened (review).
+        path.stat()
+    except FileNotFoundError:
+        print(f"    Nothing to remove ({path} does not exist)")
+        return True
+    except OSError as e:
+        print(f"    Warning: could not read {path}: {e}")
+        by_hand()
+        return False
+    try:
+        # A settings file kept elsewhere and linked here (a dotfiles repo) is
+        # edited where it lives: renaming over the link would replace it with
+        # a copy and leave quern's entries in the original.
+        path = path.resolve()
+    except (OSError, RuntimeError) as e:
+        print(f"    Warning: could not read {path}: {e}")
+        by_hand()
+        return False
+    # Bytes in and out, so line endings are kept as they are: text mode would
+    # turn a CRLF file's into LF.
+    def read() -> str:
+        return path.read_bytes().decode("utf-8")
+
+    for _ in range(3):
+        try:
+            text = read()
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"    Warning: could not read {path}: {e}")
+            by_hand()
+            return False
+        try:
+            result = _without_quern_settings(text)
+        except (ValueError, RecursionError) as e:
+            # RecursionError: nesting deeper than the walk (or json, or the
+            # copy) can follow. No settings file does that; refuse, not crash.
+            print(f"    Warning: could not edit {path}: {e}")
+            by_hand()
+            return False
+        if result is None:
+            print(f"    Nothing of quern's in {path}")
+            return True
+        new_text, removed = result
+        # Written whole and then moved into place, so a failure part-way never
+        # leaves Claude Code a truncated settings file.
+        try:
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(new_text.encode("utf-8"))
+                os.chmod(tmp, path.stat().st_mode & 0o7777)
+                # Claude Code may have saved the file since it was read: start
+                # again from what it holds now rather than put back the old
+                # copy. This narrows the window; nothing both sides honour
+                # would close it.
+                if read() != text:
+                    Path(tmp).unlink(missing_ok=True)
+                    continue
+                os.replace(tmp, path)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"    Warning: could not write {path}: {e}")
+            by_hand()
+            return False
+        for what in removed:
+            print(f"    Removed {what} from {path}")
+        return True
+    print(f"    Warning: {path} kept changing; left as it is.")
+    by_hand()
+    return False
 
 
 def _remove_mcp_registrations() -> None:
