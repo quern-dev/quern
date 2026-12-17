@@ -722,9 +722,17 @@ left="$(json_get "$HOME_SB/.claude.json" '[k for k in d.get("mcpServers", {}) if
   && ok "Cursor is back to just its other server" || bad "Cursor's config is not as it was: $(cat "$HOME_SB/.cursor/mcp.json")"
 [[ "$(registered)" -eq 0 ]] && ok "no client is left with a quern entry" \
   || bad "$(registered) of ${#CLIENT_CONFIGS[@]} clients still have a quern entry"
-# What uninstall leaves in Claude Code's settings is recorded rather than
-# judged: its summary does not mention the checklist hook or the
-# grant-full-perms rules, and whether it should is a question for an issue.
+# Claude Code's settings: quern's checklist hook and grant-full-perms rule go
+# (#409), and the keys around them stay.
+[[ "$(hook_entries)" -eq 0 ]] && ok "the checklist hook is gone from settings.json" \
+  || bad "settings.json still runs the checklist ($(hook_entries) entries)"
+[[ "$(json_get "$SETTINGS" 'len([p for p in d.get("permissions", {}).get("allow", []) if "quern" in p])')" == "0" ]] \
+  && ok "and so is the grant-full-perms rule" || bad "settings.json still allows quern's tools"
+[[ -d "$STATE" ]] && ok "quern's state directory is kept, as the summary says" \
+  || bad "uninstall removed quern's state directory"
+grep -qF -- "rm -rf $(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$STATE")" "$LOG" \
+  && ok "and the summary says how to remove it" \
+  || bad "the summary does not say how to remove $STATE"
 record uninstall "wrapper-gone:$([[ -e $WRAPPER ]] && echo n || echo y) registered:$(registered) settings-hook:$(hook_entries) settings-quern-rules:$(json_get "$SETTINGS" 'len([p for p in d.get("permissions", {}).get("allow", []) if "quern" in p])')"
 check_real_server "uninstall"
 

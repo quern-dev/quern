@@ -1900,6 +1900,11 @@ class TestRunUninstall:
         wrapper.parent.mkdir(parents=True)
         wrapper.write_text("#!/bin/sh\n")
         monkeypatch.setattr("server.lifecycle.setup.WRAPPER_PATH", wrapper)
+        # Uninstall rewrites other tools' config under the home directory:
+        # MCP registrations, and Claude Code's settings since #409.
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
         return wrapper
 
     def test_abort_on_decline(self, tmp_path):
@@ -1976,6 +1981,346 @@ class TestRunUninstall:
             run_uninstall()
             output = capsys.readouterr().out
             assert "none were installed by setup" in output
+
+
+class TestUninstallTakesQuernOutOfClaudeSettings:
+    """#409: uninstall left the pre-commit checklist hook running in Claude
+    Code after quern was gone, and the grant-full-perms rule with it."""
+
+    HOOK = "/Users/x/.quern/bin/agent-precommit-checklist.sh"
+
+    @pytest.fixture(autouse=True)
+    def home(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        (home / ".claude").mkdir(parents=True)
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setattr("server.lifecycle.setup.WRAPPER_PATH", tmp_path / "bin" / "quern")
+        return home
+
+    @pytest.fixture
+    def settings(self, home):
+        return home / ".claude" / "settings.json"
+
+    def write(self, settings, data):
+        import json
+        settings.write_text(json.dumps(data, indent=2) + "\n")
+
+    def read(self, settings):
+        import json
+        return json.loads(settings.read_text())
+
+    def uninstall(self, tmp_path, capsys):
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST",
+                  tmp_path / ".quern" / "installed-by-setup.json"),
+            patch("server.lifecycle.setup._prompt_yn", side_effect=[True, False, False]),
+            patch("server.lifecycle.setup._find_project_root", return_value=None),
+            patch("server.lifecycle.setup._which", return_value=None),
+            patch("server.lifecycle.state.read_state", return_value=None),
+        ):
+            assert run_uninstall() == 0
+        return capsys.readouterr().out
+
+    def test_querns_hook_and_rule_go_and_everything_else_stays(self, settings, tmp_path, capsys):
+        mine = {"type": "command", "command": "/usr/local/bin/my-own-check"}
+        self.write(settings, {
+            "model": "opus",
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Edit", "hooks": [mine]},
+                    {"matcher": "Bash", "hooks": [{"type": "command", "command": self.HOOK}]},
+                    {"matcher": "Bash", "hooks": [
+                        {"type": "command", "command": self.HOOK}, mine]},
+                ],
+                "Stop": [{"hooks": [mine]}],
+            },
+            "permissions": {
+                "allow": ["Bash(ls:*)", "mcp__quern-debug", "mcp__quern-debug__tap"],
+                "deny": ["mcp__quern-debug"],
+            },
+        })
+        out = self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {
+            "model": "opus",
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Edit", "hooks": [mine]},
+                    {"matcher": "Bash", "hooks": [mine]},
+                ],
+                "Stop": [{"hooks": [mine]}],
+            },
+            # Only the rule grant-full-perms wrote: a per-tool rule is the
+            # user's own answer to a prompt, and a deny is not quern's to lift.
+            "permissions": {
+                "allow": ["Bash(ls:*)", "mcp__quern-debug__tap"],
+                "deny": ["mcp__quern-debug"],
+            },
+        }
+        assert "Removed the pre-commit checklist hook" in out
+        assert "Removed the 'mcp__quern-debug' allow rule" in out
+        assert "Uninstall complete." in out
+
+    def test_a_single_entry_shared_with_another_hook_keeps_that_hook(
+        self, settings, tmp_path, capsys,
+    ):
+        # Nothing else in PreToolUse changes length: the filtered entry was
+        # computed and then thrown away, and the hook reported removed (review).
+        mine = {"type": "command", "command": "/usr/local/bin/my-own-check"}
+        self.write(settings, {"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": self.HOOK}, mine]}]}})
+        out = self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [mine]}]}}
+        assert "Removed the pre-commit checklist hook" in out
+
+    def test_the_rest_of_the_file_is_left_byte_for_byte(self, settings, tmp_path, capsys):
+        # Claude Code's own file mixes escaped and literal non-ASCII; writing
+        # it back through json.dumps would change both, and the spacing.
+        before = (
+            '{\n'
+            '    "model":"opus" ,\n'
+            '    "hooks": {\n'
+            '        "PreToolUse": [\n'
+            '            {"matcher": "Edit", "hooks": [{"command": "a \\u2014 b"}]},\n'
+            '            {"matcher": "Bash", "hooks": [{"command": "' + self.HOOK + '"}]},\n'
+            '            {"matcher": "Bash", "hooks": [\n'
+            '                {"command": "' + self.HOOK + '"},\n'
+            '                {"command": "mine \u2014 too"}\n'
+            '            ]}\n'
+            '        ]\n'
+            '    },\n'
+            '    "permissions": {"allow": ["Bash(ls:*)" , "mcp__quern-debug"],\n'
+            '                    "deny": []},\n'
+            '    "note": 1.0\n'
+            '}'
+        )
+        settings.write_text(before)
+        self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == (
+            '{\n'
+            '    "model":"opus" ,\n'
+            '    "hooks": {\n'
+            '        "PreToolUse": [\n'
+            '            {"matcher": "Edit", "hooks": [{"command": "a \\u2014 b"}]},\n'
+            '            {"matcher": "Bash", "hooks": [\n'
+            '                {"command": "mine \u2014 too"}\n'
+            '            ]}\n'
+            '        ]\n'
+            '    },\n'
+            '    "permissions": {"allow": ["Bash(ls:*)"],\n'
+            '                    "deny": []},\n'
+            '    "note": 1.0\n'
+            '}'
+        )
+
+    def test_a_list_it_empties_is_written_empty_and_the_rest_kept(
+        self, settings, tmp_path, capsys,
+    ):
+        settings.write_text(
+            '{ "permissions": {\n  "allow": [\n    "mcp__quern-debug"\n  ],\n  "deny": [ ]\n} }\n')
+        self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == (
+            '{ "permissions": {\n  "allow": [],\n  "deny": [ ]\n} }\n')
+
+    def test_a_cut_that_would_change_the_rest_is_refused_not_rewritten(
+        self, settings, tmp_path, capsys,
+    ):
+        # Duplicate keys: cutting the last "hooks" uncovers the first, so the
+        # cut text does not read back as intended. Re-serialising would fix
+        # the data and rewrite every other byte (review).
+        text = ('{"hooks": {"Stop": []},  "hooks": {"PreToolUse": '
+                '[{"hooks": [{"command": "' + self.HOOK + '"}]}]}}\n')
+        settings.write_text(text)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == text
+        assert "could not edit" in out and "by hand" in out
+        assert "completed with 1 warning(s)" in out
+
+    def test_nesting_too_deep_to_walk_is_refused_not_a_crash(
+        self, settings, tmp_path, capsys,
+    ):
+        text = ('{"d": ' + "[" * 2000 + "]" * 2000
+                + ', "permissions": {"allow": ["mcp__quern-debug"]}}')
+        settings.write_text(text)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == text
+        assert "could not edit" in out and "completed with 1 warning(s)" in out
+
+    def test_the_files_mode_is_kept(self, settings, tmp_path, capsys):
+        self.write(settings, {"permissions": {"allow": ["mcp__quern-debug"]}})
+        settings.chmod(0o644)
+        self.uninstall(tmp_path, capsys)
+        assert settings.stat().st_mode & 0o7777 == 0o644
+        assert self.read(settings) == {"permissions": {"allow": []}}
+
+    def test_a_failed_rename_leaves_no_temp_file(
+        self, settings, tmp_path, capsys, monkeypatch,
+    ):
+        self.write(settings, {"permissions": {"allow": ["mcp__quern-debug"]}})
+        before = settings.read_text()
+
+        def fail(*a, **kw):
+            raise OSError("disk full")
+
+        monkeypatch.setattr("server.lifecycle.setup.os.replace", fail)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == before
+        assert "could not write" in out and "disk full" in out
+        assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
+
+    def test_crlf_line_endings_are_kept(self, settings, tmp_path, capsys):
+        settings.write_bytes(
+            b'{\r\n  "model": "opus",\r\n  "permissions": {\r\n    "allow": [\r\n'
+            b'      "Bash(ls:*)",\r\n      "mcp__quern-debug"\r\n    ]\r\n  }\r\n}\r\n')
+        self.uninstall(tmp_path, capsys)
+        assert settings.read_bytes() == (
+            b'{\r\n  "model": "opus",\r\n  "permissions": {\r\n    "allow": [\r\n'
+            b'      "Bash(ls:*)"\r\n    ]\r\n  }\r\n}\r\n')
+
+    def test_a_linked_settings_file_is_edited_where_it_lives(
+        self, settings, tmp_path, capsys,
+    ):
+        dotfiles = tmp_path / "dotfiles"
+        dotfiles.mkdir()
+        target = dotfiles / "claude-settings.json"
+        self.write(target, {"model": "opus", "permissions": {"allow": ["mcp__quern-debug"]}})
+        settings.symlink_to(target)
+        self.uninstall(tmp_path, capsys)
+        assert settings.is_symlink() and settings.resolve() == target.resolve()
+        assert self.read(target) == {"model": "opus", "permissions": {"allow": []}}
+        assert [p.name for p in dotfiles.iterdir()] == ["claude-settings.json"]
+
+    def test_a_change_saved_while_it_works_is_not_overwritten(
+        self, settings, tmp_path, capsys, monkeypatch,
+    ):
+        import tempfile
+        self.write(settings, {"model": "opus", "permissions": {"allow": ["mcp__quern-debug"]}})
+        real_mkstemp = tempfile.mkstemp
+        saved = []
+
+        def claude_code_saves_first(*a, **kw):
+            if not saved:
+                saved.append(1)
+                self.write(settings, {"model": "sonnet",
+                                      "permissions": {"allow": ["mcp__quern-debug"]}})
+            return real_mkstemp(*a, **kw)
+
+        monkeypatch.setattr(tempfile, "mkstemp", claude_code_saves_first)
+        self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {"model": "sonnet", "permissions": {"allow": []}}
+        assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
+
+    def test_a_hook_that_only_names_the_script_is_not_querns(
+        self, settings, tmp_path, capsys,
+    ):
+        audit = {"type": "command", "command": "echo agent-precommit-checklist.sh >> /tmp/audit"}
+        self.write(settings, {"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [audit, {"type": "command", "command": self.HOOK}]}]}})
+        self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [audit]}]}}
+
+    def test_querns_hook_under_a_home_with_a_space_is_still_found(
+        self, settings, tmp_path, capsys,
+    ):
+        spaced = "/Users/Jo Smith/.quern/bin/agent-precommit-checklist.sh"
+        self.write(settings, {"hooks": {"Stop": [], "PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": spaced}]},
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": f"'{spaced}' --x"}]}]}})
+        self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {"hooks": {"Stop": []}}
+
+    def test_a_hooks_section_that_was_only_querns_goes_with_it(self, settings, tmp_path, capsys):
+        self.write(settings, {
+            "hooks": {"PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": self.HOOK}]}]},
+            "permissions": {"allow": ["mcp__quern-debug"]},
+        })
+        self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {"permissions": {"allow": []}}
+
+    def test_a_file_with_nothing_of_querns_is_not_rewritten(self, settings, tmp_path, capsys):
+        text = '{"model":"opus",  "hooks": {"Stop": []}}\n'
+        settings.write_text(text)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == text
+        assert "Nothing of quern's in" in out
+
+    def test_no_settings_file_is_fine(self, settings, tmp_path, capsys):
+        out = self.uninstall(tmp_path, capsys)
+        assert not settings.exists()
+        assert "Uninstall complete." in out
+
+    def test_an_unreadable_file_is_left_alone_and_said(self, settings, tmp_path, capsys):
+        text = '{"hooks": {"PreToolUse": [ "' + self.HOOK + '"\n'
+        settings.write_text(text)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == text
+        assert "could not edit" in out and "by hand" in out
+        assert "completed with 1 warning(s)" in out
+
+    def test_after_a_failed_cleanup_the_summary_does_not_say_nothing_runs_it(
+        self, settings, tmp_path, capsys, monkeypatch,
+    ):
+        state = tmp_path / "state"
+        state.mkdir()
+        monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
+        settings.write_text("{not json")
+        out = self.uninstall(tmp_path, capsys)
+        assert "Nothing runs it now" not in out
+        assert "Claude Code may still run" in out
+        settings.write_text("{}")
+        assert "Nothing runs it now" in self.uninstall(tmp_path, capsys)
+
+    def test_a_failed_write_is_a_warning_and_leaves_the_file_whole(
+        self, settings, tmp_path, capsys,
+    ):
+        self.write(settings, {"permissions": {"allow": ["mcp__quern-debug", "Bash(ls:*)"]}})
+        before = settings.read_text()
+        settings.parent.chmod(0o500)
+        try:
+            out = self.uninstall(tmp_path, capsys)
+        finally:
+            settings.parent.chmod(0o700)
+        assert settings.read_text() == before
+        assert "could not write" in out and "by hand" in out
+        assert "completed with 1 warning(s)" in out
+        assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
+
+    def test_an_unsearchable_claude_directory_is_a_warning_not_a_crash(
+        self, settings, tmp_path, capsys,
+    ):
+        self.write(settings, {"permissions": {"allow": ["mcp__quern-debug"]}})
+        settings.parent.chmod(0o000)
+        try:
+            out = self.uninstall(tmp_path, capsys)
+        finally:
+            settings.parent.chmod(0o700)
+        assert "could not read" in out and "by hand" in out
+        assert "completed with 1 warning(s)" in out
+        assert self.read(settings) == {"permissions": {"allow": ["mcp__quern-debug"]}}
+
+    def test_the_state_directory_in_the_removal_command_is_quoted(
+        self, settings, tmp_path, capsys, monkeypatch,
+    ):
+        state = tmp_path / "Quern State"
+        state.mkdir()
+        monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
+        out = self.uninstall(tmp_path, capsys)
+        import shlex
+        assert f"rm -rf {shlex.quote(str(state))}" in out
+        assert f"rm -rf {state}\n" not in out
+
+    def test_the_summary_says_where_querns_state_was_kept(
+        self, settings, tmp_path, capsys, monkeypatch,
+    ):
+        state = tmp_path / "state"
+        state.mkdir()
+        monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
+        out = self.uninstall(tmp_path, capsys)
+        import shlex
+        assert f"It keeps quern's state directory ({state})" in out
+        assert f"rm -rf {shlex.quote(str(state))}" in out
 
 
 # ---------------------------------------------------------------------------
