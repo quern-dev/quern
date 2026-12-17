@@ -673,7 +673,9 @@ class DevicePool:
             chosen = shutdown[0]
             booted_as = await self._boot_and_wait(chosen.udid)
             self.controller._active_udid = booted_as
-            self._mark_used([chosen.udid])
+            # The id it booted as: an AVD's pool key (`avd:<name>`) is
+            # replaced by its live serial when the boot refreshes the pool.
+            self._mark_used([booted_as])
             return booted_as
 
         # Priority 4: nothing viable
@@ -747,26 +749,23 @@ class DevicePool:
         # Select devices: booted first (ranked), then shutdown to boot (ranked)
         selected_udids: list[str] = []
 
-        picked: list[str] = []
-
         # Take booted first
         for d in booted_available:
             if len(selected_udids) >= count:
                 break
             selected_udids.append(d.udid)
-            picked.append(d.udid)
 
         # Boot more if needed
         for d in shutdown_available:
             if len(selected_udids) >= count:
                 break
             selected_udids.append(await self._boot_and_wait(d.udid))
-            picked.append(d.udid)
 
         # Set first device as active
         if selected_udids:
             self.controller._active_udid = selected_udids[0]
-        self._mark_used(picked)
+        # The ids they booted as, which for an AVD is its live serial.
+        self._mark_used(selected_udids)
 
         return selected_udids
 

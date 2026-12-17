@@ -237,3 +237,27 @@ class TestNoCriteriaPick:
 
         monkeypatch.setattr(pool, "_write_state", refuse)
         assert await self._pick(pool, ctrl) == "SIM-A"
+
+    async def test_a_booted_avd_is_stamped_under_its_live_serial(self, tmp_path):
+        """Booting an AVD replaces its pool key (`avd:<name>`) with its adb
+        serial. Stamping the old key stamped nothing (review on #894)."""
+        avd = self._info("avd:Pixel_8", "Pixel 8", DeviceState.SHUTDOWN,
+                         DeviceType.ANDROID_EMULATOR)
+        pool, ctrl = self._pool(tmp_path, [avd])
+        await pool.refresh(force=True)
+        discovered = pool._read_state().devices["avd:Pixel_8"].last_used
+        live = self._info("emulator-5554", "Pixel 8", DeviceState.BOOTED,
+                          DeviceType.ANDROID_EMULATOR)
+
+        async def boot(udid):
+            ctrl.list_devices.return_value = [live]
+            await pool.refresh(force=True)
+            # Seeded as old as the AVD, so a stamp shows as newer.
+            state = pool._read_state()
+            state.devices["emulator-5554"].last_used = discovered
+            pool._write_state(state)
+            return "emulator-5554"
+
+        pool._boot_and_wait = boot
+        assert await self._pick(pool, ctrl, requested_platform="android") == "emulator-5554"
+        assert pool._read_state().devices["emulator-5554"].last_used > discovered
