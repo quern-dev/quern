@@ -7,8 +7,9 @@ When you tell your agent "debug my app on an iPhone," Quern figures out which de
 Your agent can ask for a device by name, type, OS version, or device family — or just say "give me a simulator" and let Quern pick the best one. The selection logic:
 
 1. **Already booted?** Prefer running devices over shut-down ones (avoids boot delay)
-2. **Recently used?** Prefer the device you were just working with (warm state, caches)
-3. **Auto-boot**: If nothing matching is running, Quern boots one automatically
+2. **Simulator or real device?** Among matching devices in the same boot state, prefer a simulator or emulator over a physical phone. A request with no criteria still reuses the active device if one is already set, phone or not
+3. **Recently used?** Prefer the device Quern's pool last picked, or the one it first saw most recently if that is later (warm state, caches)
+4. **Auto-boot**: If nothing matching is running, Quern boots one automatically
 
 This means you can usually just tell your agent what you need in plain terms:
 
