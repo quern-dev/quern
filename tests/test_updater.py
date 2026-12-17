@@ -1291,3 +1291,108 @@ class TestAnUpdateNeverMovesBackwards:
             monkeypatch, tmp_path, capsys, "not-a-version", "0.18.0",
         )
         assert "→ v0.18.0" in out
+
+
+class TestAFailedDownloadIsReportedNotRaised:
+    """#385: a tarball download that failed ended `quern update` in a raw
+    urllib traceback, and -- because run_update clears last-update.json first
+    and writes it only from its own return paths -- left no result at all, so
+    the menu bar had no outcome to show for an update that failed.
+
+    Each case drives run_update end to end on the tarball path and asserts the
+    three things the issue asks for: a non-zero exit, no traceback, and a
+    result file that reads `failed`. The install directory must be untouched,
+    since nothing is replaced before the download completes.
+    """
+
+    URL = "https://github.com/quern-dev/quern/releases/download/v9.9.9/quern-9.9.9.tar.gz"
+
+    @pytest.fixture
+    def install(self, tmp_path, monkeypatch):
+        from server.lifecycle import updater
+
+        root = tmp_path / "quern"
+        root.mkdir()
+        (root / "marker.txt").write_text("old install")
+        monkeypatch.setattr(updater, "RESULT_FILE", tmp_path / "last-update.json")
+        monkeypatch.setattr(updater, "_refresh_update_check", lambda: None)
+        monkeypatch.setattr(updater, "_find_project_root", lambda: root)
+        monkeypatch.setattr(updater, "_is_git_install", lambda _r: False)
+        monkeypatch.setattr(updater, "_read_local_version", lambda _r: "9.9.8")
+        monkeypatch.setattr(
+            updater, "_fetch_latest_release", lambda ch: ("9.9.9", self.URL),
+        )
+        monkeypatch.setattr("server.config.get_update_channel", lambda: "stable")
+        return updater, root
+
+    def _run(self, updater, root, capsys):
+        rc = updater.run_update()
+        out = capsys.readouterr()
+        assert rc != 0, "a failed download was reported as success"
+        assert "Traceback" not in out.out + out.err
+        assert "could not download the update" in out.out
+        result = json.loads(updater.RESULT_FILE.read_text())
+        assert result["outcome"] == "failed", result
+        assert [p.name for p in root.iterdir()] == ["marker.txt"]
+        assert (root / "marker.txt").read_text() == "old install"
+
+    def test_a_404_from_a_real_server(self, install, monkeypatch, capsys):
+        """A missing asset, served for real rather than raised by a stub: the
+        rehearsal's downgrade case is what first hit this, with a 404."""
+        import http.server
+        import threading
+
+        updater, root = install
+
+        class NotFound(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(404, "File not found")
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), NotFound)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            local = f"http://127.0.0.1:{server.server_address[1]}/quern-9.9.9.tar.gz"
+            monkeypatch.setattr(updater, "_fetch_latest_release", lambda ch: ("9.9.9", local))
+            monkeypatch.setattr(updater.releases, "asset_url_is_trusted", lambda url: True)
+            self._run(updater, root, capsys)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    @pytest.mark.parametrize("error", [
+        pytest.param(TimeoutError("timed out"), id="timeout"),
+        pytest.param(__import__("urllib.error").error.URLError("no route"), id="no-route"),
+        pytest.param(ConnectionResetError(54, "reset"), id="reset"),
+    ])
+    def test_a_network_failure_on_connect(self, install, monkeypatch, capsys, error):
+        updater, root = install
+
+        def fail(*a, **kw):
+            raise error
+
+        monkeypatch.setattr(updater.urllib.request, "urlopen", fail)
+        self._run(updater, root, capsys)
+
+    def test_a_body_cut_short_mid_read(self, install, monkeypatch, capsys):
+        """IncompleteRead is an HTTPException, not an OSError, so catching
+        OSError alone would still have let this one through."""
+        import http.client
+
+        updater, root = install
+
+        class Cut:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                raise http.client.IncompleteRead(b"partial", 1000)
+
+        monkeypatch.setattr(updater.urllib.request, "urlopen", lambda *a, **kw: Cut())
+        self._run(updater, root, capsys)
