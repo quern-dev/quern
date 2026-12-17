@@ -1900,6 +1900,11 @@ class TestRunUninstall:
         wrapper.parent.mkdir(parents=True)
         wrapper.write_text("#!/bin/sh\n")
         monkeypatch.setattr("server.lifecycle.setup.WRAPPER_PATH", wrapper)
+        # Uninstall rewrites other tools' config under the home directory:
+        # MCP registrations, and Claude Code's settings since #409.
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
         return wrapper
 
     def test_abort_on_decline(self, tmp_path):
@@ -1976,6 +1981,138 @@ class TestRunUninstall:
             run_uninstall()
             output = capsys.readouterr().out
             assert "none were installed by setup" in output
+
+
+class TestUninstallTakesQuernOutOfClaudeSettings:
+    """#409: uninstall left the pre-commit checklist hook running in Claude
+    Code after quern was gone, and the grant-full-perms rule with it."""
+
+    HOOK = "/Users/x/.quern/bin/agent-precommit-checklist.sh"
+
+    @pytest.fixture(autouse=True)
+    def home(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        (home / ".claude").mkdir(parents=True)
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setattr("server.lifecycle.setup.WRAPPER_PATH", tmp_path / "bin" / "quern")
+        return home
+
+    @pytest.fixture
+    def settings(self, home):
+        return home / ".claude" / "settings.json"
+
+    def write(self, settings, data):
+        import json
+        settings.write_text(json.dumps(data, indent=2) + "\n")
+
+    def read(self, settings):
+        import json
+        return json.loads(settings.read_text())
+
+    def uninstall(self, tmp_path, capsys):
+        with (
+            patch("server.lifecycle.setup.INSTALL_MANIFEST",
+                  tmp_path / ".quern" / "installed-by-setup.json"),
+            patch("server.lifecycle.setup._prompt_yn", side_effect=[True, False, False]),
+            patch("server.lifecycle.setup._find_project_root", return_value=None),
+            patch("server.lifecycle.setup._which", return_value=None),
+            patch("server.lifecycle.state.read_state", return_value=None),
+        ):
+            assert run_uninstall() == 0
+        return capsys.readouterr().out
+
+    def test_querns_hook_and_rule_go_and_everything_else_stays(self, settings, tmp_path, capsys):
+        mine = {"type": "command", "command": "/usr/local/bin/my-own-check"}
+        self.write(settings, {
+            "model": "opus",
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Edit", "hooks": [mine]},
+                    {"matcher": "Bash", "hooks": [{"type": "command", "command": self.HOOK}]},
+                    {"matcher": "Bash", "hooks": [
+                        {"type": "command", "command": self.HOOK}, mine]},
+                ],
+                "Stop": [{"hooks": [mine]}],
+            },
+            "permissions": {
+                "allow": ["Bash(ls:*)", "mcp__quern-debug", "mcp__quern-debug__tap"],
+                "deny": ["mcp__quern-debug"],
+            },
+        })
+        out = self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {
+            "model": "opus",
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "Edit", "hooks": [mine]},
+                    {"matcher": "Bash", "hooks": [mine]},
+                ],
+                "Stop": [{"hooks": [mine]}],
+            },
+            # Only the rule grant-full-perms wrote: a per-tool rule is the
+            # user's own answer to a prompt, and a deny is not quern's to lift.
+            "permissions": {
+                "allow": ["Bash(ls:*)", "mcp__quern-debug__tap"],
+                "deny": ["mcp__quern-debug"],
+            },
+        }
+        assert "Removed the pre-commit checklist hook" in out
+        assert "Removed the 'mcp__quern-debug' allow rule" in out
+        assert "Uninstall complete." in out
+
+    def test_a_hooks_section_that_was_only_querns_goes_with_it(self, settings, tmp_path, capsys):
+        self.write(settings, {
+            "hooks": {"PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": self.HOOK}]}]},
+            "permissions": {"allow": ["mcp__quern-debug"]},
+        })
+        self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {"permissions": {"allow": []}}
+
+    def test_a_file_with_nothing_of_querns_is_not_rewritten(self, settings, tmp_path, capsys):
+        text = '{"model":"opus",  "hooks": {"Stop": []}}\n'
+        settings.write_text(text)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == text
+        assert "Nothing of quern's in" in out
+
+    def test_no_settings_file_is_fine(self, settings, tmp_path, capsys):
+        out = self.uninstall(tmp_path, capsys)
+        assert not settings.exists()
+        assert "Uninstall complete." in out
+
+    def test_an_unreadable_file_is_left_alone_and_said(self, settings, tmp_path, capsys):
+        text = '{"hooks": {"PreToolUse": [ "' + self.HOOK + '"\n'
+        settings.write_text(text)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == text
+        assert "could not read" in out and "by hand" in out
+        assert "completed with 1 warning(s)" in out
+
+    def test_a_failed_write_is_a_warning_and_leaves_the_file_whole(
+        self, settings, tmp_path, capsys,
+    ):
+        self.write(settings, {"permissions": {"allow": ["mcp__quern-debug", "Bash(ls:*)"]}})
+        before = settings.read_text()
+        settings.parent.chmod(0o500)
+        try:
+            out = self.uninstall(tmp_path, capsys)
+        finally:
+            settings.parent.chmod(0o700)
+        assert settings.read_text() == before
+        assert "could not write" in out
+        assert "completed with 1 warning(s)" in out
+        assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
+
+    def test_the_summary_says_where_querns_state_was_kept(
+        self, settings, tmp_path, capsys, monkeypatch,
+    ):
+        state = tmp_path / "state"
+        state.mkdir()
+        monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
+        out = self.uninstall(tmp_path, capsys)
+        assert f"It keeps quern's state directory ({state})" in out
+        assert f"rm -rf {state}" in out
 
 
 # ---------------------------------------------------------------------------

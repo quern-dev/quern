@@ -118,4 +118,4 @@ brew tab --installed-on-request python@3.14
 quern uninstall
 ```
 
-Removes Homebrew packages, pipx packages, MCP registrations, the wrapper script, and the virtualenv. Only removes packages that were installed by `quern setup` — pre-existing tools (like Node.js) are left untouched. The source code directory is preserved; the command prints instructions to remove it if desired.
+Removes Homebrew packages, pipx packages, MCP registrations, the wrapper script, and the virtualenv. It also takes quern's two entries out of Claude Code's `~/.claude/settings.json`: the pre-commit checklist hook and the `mcp__quern-debug` rule `quern grant-full-perms` adds. Everything else in that file stays. Only removes packages that were installed by `quern setup` — pre-existing tools (like Node.js) are left untouched. The source code directory and quern's state directory (`~/.quern`: config, logs, the API key and the checklist script) are kept; the command prints how to remove each.

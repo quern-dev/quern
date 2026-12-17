@@ -1621,6 +1621,10 @@ def _install_skills(project_root: Path) -> CheckResult:
 # re-running setup updates rather than duplicates the entry.
 _PRECOMMIT_HOOK_MARKER = "agent-precommit-checklist.sh"
 
+#: The allow rule `quern grant-full-perms` adds to ~/.claude/settings.json.
+#: Uninstall takes out this exact rule and nothing else (#409).
+GRANT_FULL_PERMS_RULE = "mcp__quern-debug"
+
 
 def _install_precommit_hook(project_root: Path) -> CheckResult:
     """Install a Claude Code pre-commit checklist hook into ~/.claude.
@@ -4597,6 +4601,9 @@ def run_uninstall() -> int:
     print("    • The quern wrapper script (~/.local/bin/quern)")
     print("    • The Python virtual environment (.venv/)")
     print("    • MCP server registrations (claude-code, claude-desktop, cursor, opencode, codex)")
+    print("    • Quern's entries in Claude Code's settings (~/.claude/settings.json):")
+    print("      the pre-commit checklist hook and the grant-full-perms rule")
+    print(f"  It keeps quern's state directory ({CONFIG_DIR}): config, logs and API key.")
     print()
     if not _prompt_yn("  Proceed with uninstall?", default=False):
         print("  Aborted.")
@@ -4694,6 +4701,13 @@ def run_uninstall() -> int:
     print("  Removing MCP server registrations...")
     _remove_mcp_registrations()
 
+    # ── Remove quern's entries from Claude Code's settings ──
+
+    print()
+    print("  Removing quern's entries from Claude Code's settings...")
+    if not _remove_claude_settings_entries():
+        errors += 1
+
     # ── Remove tunneld LaunchDaemon ──
 
     try:
@@ -4733,6 +4747,10 @@ def run_uninstall() -> int:
     if project_root:
         print(f"  The source code is still at {project_root}")
         print("  To remove it entirely: rm -rf " + str(project_root))
+    if CONFIG_DIR.exists():
+        print(f"  Quern's state is still at {CONFIG_DIR}: config, logs, the API key")
+        print("  and the checklist script. Nothing runs it now. To remove it:")
+        print("  rm -rf " + str(CONFIG_DIR))
     print()
     return 0
 
@@ -4847,6 +4865,96 @@ def mcp_registrations() -> list[McpRegistration]:
         found.append(McpRegistration("codex", codex, _node_of(command),
                                      launcher=_launcher_of(command, entry.get("args"))))
     return found
+
+
+def _remove_claude_settings_entries() -> bool:
+    """Take quern's entries out of Claude Code's ~/.claude/settings.json (#409).
+
+    Those are the pre-commit checklist hook, which setup and
+    `install-precommit-hook` add, and the allow rule `grant-full-perms` adds.
+    Only those: another hook in the same entry, another rule, and every other
+    key stay as they were. A hook entry or list is dropped only when taking
+    quern's hook out leaves it empty. The file is not rewritten when there is
+    nothing of quern's in it.
+
+    Returns False, having said why, when the file could not be read or
+    written. A missing file, or one with nothing of quern's in it, is True.
+    """
+    import json
+    import tempfile
+
+    path = Path.home() / ".claude" / "settings.json"
+    if not path.exists():
+        print(f"    Nothing to remove ({path} does not exist)")
+        return True
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        print(f"    Warning: could not read {path}: {e}")
+        print("    Remove quern's checklist hook and the "
+              f"'{GRANT_FULL_PERMS_RULE}' rule from it by hand.")
+        return False
+    if not isinstance(data, dict):
+        print(f"    Warning: {path} is not a JSON object; left as it is")
+        return False
+
+    removed: list[str] = []
+
+    hooks = data.get("hooks")
+    pre = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    if isinstance(pre, list):
+        kept_entries = []
+        for entry in pre:
+            inner = entry.get("hooks") if isinstance(entry, dict) else None
+            if not isinstance(inner, list):
+                kept_entries.append(entry)
+                continue
+            kept = [h for h in inner if not (
+                isinstance(h, dict)
+                and isinstance(h.get("command"), str)
+                and _PRECOMMIT_HOOK_MARKER in h["command"]
+            )]
+            if len(kept) == len(inner):
+                kept_entries.append(entry)
+                continue
+            removed.append("the pre-commit checklist hook")
+            if kept:
+                kept_entries.append({**entry, "hooks": kept})
+        if len(kept_entries) != len(pre):
+            pre[:] = kept_entries
+        if removed and not pre:
+            del hooks["PreToolUse"]
+            if not hooks:
+                del data["hooks"]
+
+    perms = data.get("permissions")
+    allow = perms.get("allow") if isinstance(perms, dict) else None
+    if isinstance(allow, list) and GRANT_FULL_PERMS_RULE in allow:
+        allow[:] = [r for r in allow if r != GRANT_FULL_PERMS_RULE]
+        removed.append(f"the '{GRANT_FULL_PERMS_RULE}' allow rule")
+
+    if not removed:
+        print(f"    Nothing of quern's in {path}")
+        return True
+
+    # Written whole and then moved into place, so a failure part-way never
+    # leaves Claude Code a truncated settings file.
+    try:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    except OSError as e:
+        print(f"    Warning: could not write {path}: {e}")
+        return False
+    for what in dict.fromkeys(removed):
+        print(f"    Removed {what} from {path}")
+    return True
 
 
 def _remove_mcp_registrations() -> None:

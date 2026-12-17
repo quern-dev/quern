@@ -631,7 +631,9 @@ def _cmd_grant_full_perms() -> int:
     if "allow" not in config["permissions"]:
         config["permissions"]["allow"] = []
 
-    rule = "mcp__quern-debug"
+    from server.lifecycle.setup import GRANT_FULL_PERMS_RULE
+
+    rule = GRANT_FULL_PERMS_RULE
     allow_list: list[str] = config["permissions"]["allow"]
     if rule in allow_list:
         print(f"  Already granted: {rule} is in {settings_path}")
