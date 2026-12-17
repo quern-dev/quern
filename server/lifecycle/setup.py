@@ -4956,10 +4956,10 @@ def _without_quern_settings(text: str) -> tuple[str, list[str]] | None:
 
     The checklist hook goes, and a hook entry, the PreToolUse list or the
     hooks section only when that leaves it empty; and the exact allow rule
-    `grant-full-perms` adds. Everything else stays byte for byte. Should the
-    cut text not read back as the expected settings, the expected settings
-    are written out whole instead: right content over kept formatting.
-    Raises ValueError for text that is not a JSON object.
+    `grant-full-perms` adds. Everything else stays byte for byte. Raises
+    ValueError for text that is not a JSON object, and when the cut text
+    would not read back as the expected settings (duplicate keys can do
+    that): then nothing is written, rather than the file re-serialised.
     """
     import copy
 
@@ -5014,10 +5014,11 @@ def _without_quern_settings(text: str) -> tuple[str, list[str]] | None:
     try:
         for path in cuts:
             out = _json_cut(out, path)
-        if json.loads(out) != want:
-            raise ValueError("cut text does not read back as expected")
+        matches = json.loads(out) == want
     except (ValueError, IndexError, KeyError):
-        out = json.dumps(want, indent=2, ensure_ascii=False) + "\n"
+        matches = False
+    if not matches:
+        raise ValueError("quern's entries could not be cut out without changing the rest")
     return out, list(dict.fromkeys(removed))
 
 
@@ -5047,14 +5048,22 @@ def _remove_claude_settings_entries() -> bool:
     def read() -> str:
         return path.read_bytes().decode("utf-8")
 
+    def by_hand() -> None:
+        print(f"    Remove the hook that runs {_PRECOMMIT_HOOK_MARKER} and the "
+              f"'{GRANT_FULL_PERMS_RULE}' allow rule from it by hand.")
+
     for _ in range(3):
         try:
             text = read()
-            result = _without_quern_settings(text)
-        except (OSError, UnicodeDecodeError, ValueError) as e:
+        except (OSError, UnicodeDecodeError) as e:
             print(f"    Warning: could not read {path}: {e}")
-            print("    Remove quern's checklist hook and the "
-                  f"'{GRANT_FULL_PERMS_RULE}' rule from it by hand.")
+            by_hand()
+            return False
+        try:
+            result = _without_quern_settings(text)
+        except ValueError as e:
+            print(f"    Warning: could not edit {path}: {e}")
+            by_hand()
             return False
         if result is None:
             print(f"    Nothing of quern's in {path}")
@@ -5081,13 +5090,13 @@ def _remove_claude_settings_entries() -> bool:
                 raise
         except (OSError, UnicodeDecodeError) as e:
             print(f"    Warning: could not write {path}: {e}")
+            by_hand()
             return False
         for what in removed:
             print(f"    Removed {what} from {path}")
         return True
     print(f"    Warning: {path} kept changing; left as it is.")
-    print("    Remove quern's checklist hook and the "
-          f"'{GRANT_FULL_PERMS_RULE}' rule from it by hand.")
+    by_hand()
     return False
 
 

@@ -2122,6 +2122,20 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         assert settings.read_text() == (
             '{ "permissions": {\n  "allow": [],\n  "deny": [ ]\n} }\n')
 
+    def test_a_cut_that_would_change_the_rest_is_refused_not_rewritten(
+        self, settings, tmp_path, capsys,
+    ):
+        # Duplicate keys: cutting the last "hooks" uncovers the first, so the
+        # cut text does not read back as intended. Re-serialising would fix
+        # the data and rewrite every other byte (review).
+        text = ('{"hooks": {"Stop": []},  "hooks": {"PreToolUse": '
+                '[{"hooks": [{"command": "' + self.HOOK + '"}]}]}}\n')
+        settings.write_text(text)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == text
+        assert "could not edit" in out and "by hand" in out
+        assert "completed with 1 warning(s)" in out
+
     def test_crlf_line_endings_are_kept(self, settings, tmp_path, capsys):
         settings.write_bytes(
             b'{\r\n  "model": "opus",\r\n  "permissions": {\r\n    "allow": [\r\n'
@@ -2190,7 +2204,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         settings.write_text(text)
         out = self.uninstall(tmp_path, capsys)
         assert settings.read_text() == text
-        assert "could not read" in out and "by hand" in out
+        assert "could not edit" in out and "by hand" in out
         assert "completed with 1 warning(s)" in out
 
     def test_after_a_failed_cleanup_the_summary_does_not_say_nothing_runs_it(
@@ -2217,7 +2231,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         finally:
             settings.parent.chmod(0o700)
         assert settings.read_text() == before
-        assert "could not write" in out
+        assert "could not write" in out and "by hand" in out
         assert "completed with 1 warning(s)" in out
         assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
 
