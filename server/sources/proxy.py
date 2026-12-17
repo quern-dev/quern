@@ -353,7 +353,9 @@ class ProxyAdapter(BaseSourceAdapter):
         # Find PIDs listening on the port
         try:
             result = subprocess.run(
-                ["lsof", "-ti", f":{port}"],
+                # Listeners only: `:{port}` alone also matches a connection
+                # to that port on a remote host (review on #895).
+                ["lsof", "-ti", f"TCP:{port}", "-sTCP:LISTEN"],
                 capture_output=True, text=True, timeout=5,
             )
             if result.returncode != 0 or not result.stdout.strip():

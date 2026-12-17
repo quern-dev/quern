@@ -125,7 +125,10 @@ def is_live_quern(pid: int, port: int, host: str = "127.0.0.1") -> bool:
       whose server died is reparented to launchd (pid 1), and is the stale
       case the reclaim was written for.
 
-    Anything else, or a holder that cannot be read, is not called live: this
+    A server whose listening addresses cannot be read is called live unless
+    it answers nowhere asked, because the address it answers on may be the one
+    not asked. Anything else, or a holder whose command line cannot be read,
+    is not called live: this
     answers "is it safe to kill?" only for processes `_is_quern_process`
     already claims, and keeps its old answer for the ones it cannot place.
     """
@@ -146,31 +149,37 @@ def is_live_quern(pid: int, port: int, host: str = "127.0.0.1") -> bool:
     # Asked where the holder listens, not where the new server will: one on
     # loopback met by a start on a LAN address answered nothing at that
     # address and was killed (review on #895). Any address answering is live.
-    return any(is_server_healthy(port, host=address)
-               for address in _listening_addresses(pid, port, host))
+    found = _listening_addresses(pid, port)
+    wildcard = ("0.0.0.0", "::", "")
+    probes = [*(found or []), "127.0.0.1", "127.0.0.1" if host in wildcard else host]
+    if any(is_server_healthy(port, host=address) for address in dict.fromkeys(probes)):
+        return True
+    # Silence is evidence of a wedged server only where we knew to ask. When
+    # its addresses could not be read, the one it answers on may be the one
+    # not asked, so it is not called stale (review on #895).
+    return found is None
 
 
-def _listening_addresses(pid: int, port: int, host: str) -> list[str]:
-    """The addresses `pid` listens on for `port`, as hosts to connect to:
-    a wildcard becomes loopback. Loopback and `host` are always included, so a
-    failed `lsof` still asks where the holder most likely is."""
+def _listening_addresses(pid: int, port: int) -> list[str] | None:
+    """The addresses `pid` listens on for `port`, as hosts to connect to (a
+    wildcard becomes loopback), or None when they could not be read."""
     found: list[str] = []
     try:
         result = subprocess.run(
             ["lsof", "-nP", "-a", "-p", str(pid), f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn"],
             capture_output=True, text=True, timeout=5,
         )
-        lines = result.stdout.splitlines() if result.returncode == 0 else []
     except (OSError, subprocess.SubprocessError):
-        lines = []
+        return None
+    lines = result.stdout.splitlines() if result.returncode == 0 else []
+    if not any(line.startswith("n") for line in lines):
+        return None
     for line in lines:
         if not line.startswith("n"):
             continue
         address = line[1:].rpartition(":")[0].strip("[]")
         found.append("127.0.0.1" if address in ("*", "0.0.0.0", "::", "") else address)
-    wildcard = ("0.0.0.0", "::", "")
-    candidates = [*found, "127.0.0.1", "127.0.0.1" if host in wildcard else host]
-    return list(dict.fromkeys(candidates))
+    return found
 
 
 def live_quern_on_port(port: int, host: str = "127.0.0.1") -> int | None:

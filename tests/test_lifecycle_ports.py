@@ -393,3 +393,13 @@ class TestAWorkingQuernIsNotReclaimed:
             monkeypatch, processes={500: (self.SERVER, 80)},
             healthy={"10.0.0.7"}, listening="n10.0.0.7:9110")
         assert killed == []
+
+    def test_a_server_whose_addresses_cannot_be_read_is_left_running(self, monkeypatch):
+        """lsof found the pid but not its addresses. Bound to a LAN address
+        only, it answers nowhere asked -- which is no evidence it is wedged
+        (review on #895)."""
+        ok, killed = self._reclaim(
+            monkeypatch, processes={500: (self.SERVER, 80)},
+            healthy={"10.0.0.7"}, listening="")
+        assert killed == []
+        assert ok is False

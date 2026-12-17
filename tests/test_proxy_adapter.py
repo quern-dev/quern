@@ -1019,3 +1019,18 @@ async def test_a_start_on_a_live_querns_proxy_port_names_the_holder(monkeypatch)
     assert await a._spawn() is False
     spawn.assert_not_called()
     assert "pid 777" in a._error and "another port" in a._error
+
+
+def test_kill_stale_mitmdump_asks_only_for_listeners():
+    """`lsof -i :PORT` also matches a connection *to* that port on a remote
+    host, so a mitmdump forwarding to :8080 read as holding local 8080 (review
+    on #895)."""
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return MagicMock(returncode=1, stdout="")
+
+    with patch("server.sources.proxy.subprocess.run", side_effect=run):
+        assert ProxyAdapter._kill_stale_mitmdump(8080) is None
+    assert calls[0][0] == "lsof" and "-sTCP:LISTEN" in calls[0], calls[0]
