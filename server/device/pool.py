@@ -384,14 +384,47 @@ class DevicePool:
 
         Priority:
         1. Booted before shutdown (avoid boot cost)
-        2. Most recently used (warm simulator state, caches)
-        3. Name alphabetical (deterministic tie-breaking)
+        2. Simulator or emulator before a physical device
+        3. Most recently picked by the pool (warm state, caches)
+        4. Name alphabetical (deterministic tie-breaking)
+
+        2 matters when nothing in the request names a type. A caller with no
+        session and no criteria (`resolve_udid`'s pool step) ranked a USB
+        iPhone and two booted simulators on discovery time alone, so a phone
+        plugged in after the simulators were first seen won, and an agent's
+        first unqualified `open_url` opened Safari on real hardware (#463).
+        A physical device is the costlier, less reversible target, so it is
+        picked only when no virtual one ranks with it. A booted phone still
+        beats a shut-down simulator: booting one nobody asked for is a cost of
+        its own, and a phone-only setup keeps working unchanged.
         """
         return (
             0 if device.state == DeviceState.BOOTED else 1,
+            0 if device.device_type in platform.VIRTUAL.values() else 1,
             -device.last_used.timestamp(),
             device.name,
         )
+
+    def _mark_used(self, udids: list[str]) -> None:
+        """Stamp `last_used` on the devices just picked.
+
+        It was set once, when `refresh` first saw a device, and never again, so
+        the ranking's "most recently used" was really "most recently
+        discovered" (#463). Best effort: a pool file that cannot be written
+        costs the next pick its tie-break, never this one its answer."""
+        if not udids:
+            return
+        try:
+            with self._lock_pool_file():
+                state = self._read_state()
+                now = datetime.now(UTC)
+                for udid in udids:
+                    entry = state.devices.get(udid)
+                    if entry is not None:
+                        entry.last_used = now
+                self._write_state(state)
+        except OSError as e:
+            logger.warning("Could not record device use in the pool file: %s", e)
 
     async def _boot_and_wait(
         self,
@@ -631,6 +664,7 @@ class DevicePool:
         if booted:
             chosen = booted[0]
             self.controller._active_udid = chosen.udid
+            self._mark_used([chosen.udid])
             return chosen.udid
 
         # Priority 3: shutdown + auto_boot
@@ -639,6 +673,7 @@ class DevicePool:
             chosen = shutdown[0]
             booted_as = await self._boot_and_wait(chosen.udid)
             self.controller._active_udid = booted_as
+            self._mark_used([chosen.udid])
             return booted_as
 
         # Priority 4: nothing viable
@@ -712,21 +747,26 @@ class DevicePool:
         # Select devices: booted first (ranked), then shutdown to boot (ranked)
         selected_udids: list[str] = []
 
+        picked: list[str] = []
+
         # Take booted first
         for d in booted_available:
             if len(selected_udids) >= count:
                 break
             selected_udids.append(d.udid)
+            picked.append(d.udid)
 
         # Boot more if needed
         for d in shutdown_available:
             if len(selected_udids) >= count:
                 break
             selected_udids.append(await self._boot_and_wait(d.udid))
+            picked.append(d.udid)
 
         # Set first device as active
         if selected_udids:
             self.controller._active_udid = selected_udids[0]
+        self._mark_used(picked)
 
         return selected_udids
 
