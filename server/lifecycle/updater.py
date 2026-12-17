@@ -10,6 +10,7 @@ Usage:
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import shutil
@@ -507,8 +508,22 @@ def _update_via_tarball(project_root: Path) -> int:
         tarball_path = Path(tmpdir) / "quern.tar.gz"
         print("Downloading...")
         req = urllib.request.Request(tarball_url, headers={"User-Agent": "quern-update/1.0"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            tarball_path.write_bytes(resp.read())
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                tarball_path.write_bytes(resp.read())
+        except (OSError, http.client.HTTPException) as exc:
+            # A missing asset (HTTPError), no route or DNS (URLError), a timeout
+            # and a reset are all OSError; a body cut short mid-read is
+            # IncompleteRead, an HTTPException. Uncaught, any of them ended
+            # `quern update` in a traceback, and run_update -- which records a
+            # result only from this function's return code -- left no
+            # last-update.json, so the menu bar had no outcome to show (#385).
+            # Nothing has been touched yet: the install is replaced only after
+            # extraction.
+            print(f"Error: could not download the update from {tarball_url}: {exc}")
+            print("Nothing was changed. Check the network connection and run "
+                  "`quern update` again.")
+            return 1
 
         # Extract
         result = subprocess.run(
