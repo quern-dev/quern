@@ -4747,7 +4747,7 @@ def run_uninstall() -> int:
     print()
     if project_root:
         print(f"  The source code is still at {project_root}")
-        print("  To remove it entirely: rm -rf " + str(project_root))
+        print("  To remove it entirely: rm -rf " + shlex.quote(str(project_root)))
     if CONFIG_DIR.exists():
         print(f"  Quern's state is still at {CONFIG_DIR}: config, logs, the API key")
         if settings_cleaned:
