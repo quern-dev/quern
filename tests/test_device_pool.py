@@ -228,6 +228,9 @@ class TestNoCriteriaPick:
             self._info("SIM-A", "iPhone 16", DeviceState.BOOTED, DeviceType.SIMULATOR),
         ])
         await pool.refresh(force=True)
+        # Only the usage stamp may meet the failing writer: a refresh that
+        # came due mid-test would write first and fail there instead.
+        monkeypatch.setattr(pool, "refresh", AsyncMock())
 
         def refuse(state):
             raise PermissionError("read-only")
