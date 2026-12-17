@@ -4755,7 +4755,7 @@ def run_uninstall() -> int:
         else:
             print("  and the checklist script, which Claude Code may still run: take its")
             print("  hook out of ~/.claude/settings.json first, as above. To remove it:")
-        print("  rm -rf " + str(CONFIG_DIR))
+        print("  rm -rf " + shlex.quote(str(CONFIG_DIR)))
     print()
     return 0
 
@@ -5036,21 +5036,27 @@ def _remove_claude_settings_entries() -> bool:
     import tempfile
 
     path = Path.home() / ".claude" / "settings.json"
-    if not path.exists():
-        print(f"    Nothing to remove ({path} does not exist)")
-        return True
-    # A settings file kept elsewhere and linked here (a dotfiles repo) is
-    # edited where it lives: renaming over the link would replace it with a
-    # copy and leave quern's entries in the original.
-    path = path.resolve()
-    # Bytes in and out, so line endings are kept as they are: text mode would
-    # turn a CRLF file's into LF.
-    def read() -> str:
-        return path.read_bytes().decode("utf-8")
 
     def by_hand() -> None:
         print(f"    Remove the hook that runs {_PRECOMMIT_HOOK_MARKER} and the "
               f"'{GRANT_FULL_PERMS_RULE}' allow rule from it by hand.")
+
+    try:
+        if not path.exists():
+            print(f"    Nothing to remove ({path} does not exist)")
+            return True
+        # A settings file kept elsewhere and linked here (a dotfiles repo) is
+        # edited where it lives: renaming over the link would replace it with
+        # a copy and leave quern's entries in the original.
+        path = path.resolve()
+    except (OSError, RuntimeError) as e:
+        print(f"    Warning: could not read {path}: {e}")
+        by_hand()
+        return False
+    # Bytes in and out, so line endings are kept as they are: text mode would
+    # turn a CRLF file's into LF.
+    def read() -> str:
+        return path.read_bytes().decode("utf-8")
 
     for _ in range(3):
         try:

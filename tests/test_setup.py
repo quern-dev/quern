@@ -2267,6 +2267,28 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         assert "completed with 1 warning(s)" in out
         assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
 
+    def test_an_unsearchable_claude_directory_is_a_warning_not_a_crash(
+        self, settings, tmp_path, capsys,
+    ):
+        self.write(settings, {"permissions": {"allow": ["mcp__quern-debug"]}})
+        settings.parent.chmod(0o000)
+        try:
+            out = self.uninstall(tmp_path, capsys)
+        finally:
+            settings.parent.chmod(0o700)
+        assert "could not read" in out and "by hand" in out
+        assert "completed with 1 warning(s)" in out
+        assert self.read(settings) == {"permissions": {"allow": ["mcp__quern-debug"]}}
+
+    def test_the_state_directory_in_the_removal_command_is_quoted(
+        self, settings, tmp_path, capsys, monkeypatch,
+    ):
+        state = tmp_path / "Quern State"
+        state.mkdir()
+        monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
+        out = self.uninstall(tmp_path, capsys)
+        assert f"rm -rf '{state}'" in out
+
     def test_the_summary_says_where_querns_state_was_kept(
         self, settings, tmp_path, capsys, monkeypatch,
     ):
