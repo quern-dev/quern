@@ -1713,7 +1713,7 @@ def _install_precommit_hook(project_root: Path) -> CheckResult:
     found = False
     for entry in pre_tool_use:
         for h in entry.get("hooks", []):
-            if _PRECOMMIT_HOOK_MARKER in h.get("command", ""):
+            if _is_quern_checklist_command(h.get("command")):
                 h["command"] = new_command
                 found = True
                 break
