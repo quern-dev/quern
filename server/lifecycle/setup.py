@@ -5042,9 +5042,18 @@ def _remove_claude_settings_entries() -> bool:
               f"'{GRANT_FULL_PERMS_RULE}' allow rule from it by hand.")
 
     try:
-        if not path.exists():
-            print(f"    Nothing to remove ({path} does not exist)")
-            return True
+        # stat(), not exists(): from Python 3.14 exists() answers False for
+        # any OSError, so an unsearchable ~/.claude would read as "no file"
+        # and report a cleanup that never happened (review).
+        path.stat()
+    except FileNotFoundError:
+        print(f"    Nothing to remove ({path} does not exist)")
+        return True
+    except OSError as e:
+        print(f"    Warning: could not read {path}: {e}")
+        by_hand()
+        return False
+    try:
         # A settings file kept elsewhere and linked here (a dotfiles repo) is
         # edited where it lives: renaming over the link would replace it with
         # a copy and leave quern's entries in the original.
