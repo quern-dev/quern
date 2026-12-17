@@ -2136,6 +2136,38 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         assert "could not edit" in out and "by hand" in out
         assert "completed with 1 warning(s)" in out
 
+    def test_nesting_too_deep_to_walk_is_refused_not_a_crash(
+        self, settings, tmp_path, capsys,
+    ):
+        text = ('{"d": ' + "[" * 2000 + "]" * 2000
+                + ', "permissions": {"allow": ["mcp__quern-debug"]}}')
+        settings.write_text(text)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == text
+        assert "could not edit" in out and "completed with 1 warning(s)" in out
+
+    def test_the_files_mode_is_kept(self, settings, tmp_path, capsys):
+        self.write(settings, {"permissions": {"allow": ["mcp__quern-debug"]}})
+        settings.chmod(0o644)
+        self.uninstall(tmp_path, capsys)
+        assert settings.stat().st_mode & 0o7777 == 0o644
+        assert self.read(settings) == {"permissions": {"allow": []}}
+
+    def test_a_failed_rename_leaves_no_temp_file(
+        self, settings, tmp_path, capsys, monkeypatch,
+    ):
+        self.write(settings, {"permissions": {"allow": ["mcp__quern-debug"]}})
+        before = settings.read_text()
+
+        def fail(*a, **kw):
+            raise OSError("disk full")
+
+        monkeypatch.setattr("server.lifecycle.setup.os.replace", fail)
+        out = self.uninstall(tmp_path, capsys)
+        assert settings.read_text() == before
+        assert "could not write" in out and "disk full" in out
+        assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
+
     def test_crlf_line_endings_are_kept(self, settings, tmp_path, capsys):
         settings.write_bytes(
             b'{\r\n  "model": "opus",\r\n  "permissions": {\r\n    "allow": [\r\n'

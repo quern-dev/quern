@@ -5015,7 +5015,7 @@ def _without_quern_settings(text: str) -> tuple[str, list[str]] | None:
         for path in cuts:
             out = _json_cut(out, path)
         matches = json.loads(out) == want
-    except (ValueError, IndexError, KeyError):
+    except (ValueError, IndexError, KeyError, RecursionError):
         matches = False
     if not matches:
         raise ValueError("quern's entries could not be cut out without changing the rest")
@@ -5061,7 +5061,9 @@ def _remove_claude_settings_entries() -> bool:
             return False
         try:
             result = _without_quern_settings(text)
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
+            # RecursionError: nesting deeper than the walk (or json, or the
+            # copy) can follow. No settings file does that; refuse, not crash.
             print(f"    Warning: could not edit {path}: {e}")
             by_hand()
             return False
