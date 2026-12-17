@@ -205,7 +205,7 @@ class TestTheEventPipe:
         a._error = "Read loop error: 'str' object has no attribute 'get'"
         with (
             patch.object(a, "_find_mitmdump", return_value=str(fake)),
-            patch.object(a, "_kill_stale_mitmdump"),
+            patch.object(a, "_kill_stale_mitmdump", return_value=None),
             caplog.at_level(logging.WARNING, logger="server.sources.proxy"),
         ):
             await a.start()
@@ -329,7 +329,7 @@ class TestTheReviewFindings:
         a = ProxyAdapter(listen_port=1)
         with (
             patch.object(a, "_find_mitmdump", return_value=_fake(tmp_path, FAKE_EXITS)),
-            patch.object(a, "_kill_stale_mitmdump"),
+            patch.object(a, "_kill_stale_mitmdump", return_value=None),
         ):
             await a.start()
             try:
@@ -347,7 +347,7 @@ class TestTheReviewFindings:
         fake = _fake(tmp_path, FAKE_MITMDUMP)
         with (
             patch.object(a, "_find_mitmdump", return_value=fake),
-            patch.object(a, "_kill_stale_mitmdump"),
+            patch.object(a, "_kill_stale_mitmdump", return_value=None),
         ):
             await a.start()
             await a.stop()
@@ -364,7 +364,7 @@ class TestTheReviewFindings:
         a = ProxyAdapter(listen_port=1)
         with (
             patch.object(a, "_find_mitmdump", return_value=_fake(tmp_path, FAKE_MITMDUMP)),
-            patch.object(a, "_kill_stale_mitmdump"),
+            patch.object(a, "_kill_stale_mitmdump", return_value=None),
         ):
             await a.start()
             try:
@@ -381,7 +381,7 @@ class TestTheReviewFindings:
         before = await _quiet_fds()
         with (
             patch.object(a, "_find_mitmdump", return_value=_fake(tmp_path, FAKE_MITMDUMP)),
-            patch.object(a, "_kill_stale_mitmdump"),
+            patch.object(a, "_kill_stale_mitmdump", return_value=None),
             patch.object(proxy_mod.asyncio, "StreamReaderProtocol", side_effect=OSError("no pipe")),
         ):
             await a.start()

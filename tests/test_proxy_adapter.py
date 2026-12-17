@@ -1,6 +1,7 @@
 """Tests for ProxyAdapter — parsing and emission without spawning mitmdump."""
 
 import json
+import os
 import signal
 from datetime import UTC
 from pathlib import Path
@@ -555,6 +556,9 @@ def test_kill_stale_mitmdump_kills_our_process():
     responses = [
         {"returncode": 0, "stdout": "12345\n"},  # lsof
         {"returncode": 0, "stdout": addon_cmd},  # ps
+        {"returncode": 0, "stdout": "1"},  # ppid: not ours
+        {"returncode": 0, "stdout": addon_cmd},  # is_live_quern: args
+        {"returncode": 0, "stdout": "1"},  # its server is gone (launchd)
     ]
 
     with patch("server.sources.proxy.subprocess.run", side_effect=_mock_run(responses)):
@@ -575,6 +579,42 @@ def test_kill_stale_mitmdump_kills_our_process():
 
             # First call: SIGTERM
             assert mock_kill.call_count >= 1
+            mock_kill.assert_any_call(12345, signal.SIGTERM)
+
+
+def test_kill_stale_mitmdump_spares_a_running_querns_proxy():
+    """#405: the mitmdump of another running quern -- the person's daemon,
+    met by a server started with another QUERN_STATE_DIR -- is not stale,
+    and killing it took that quern's proxy away."""
+    addon_cmd = f"/usr/bin/mitmdump -s {ADDON_PATH} --listen-port 9101"
+    responses = [
+        {"returncode": 0, "stdout": "12345\n"},  # lsof
+        {"returncode": 0, "stdout": addon_cmd},  # ps
+        {"returncode": 0, "stdout": "777"},  # ppid: another process's child
+        {"returncode": 0, "stdout": addon_cmd},  # is_live_quern: args
+        {"returncode": 0, "stdout": "777"},  # its parent
+        {"returncode": 0, "stdout": "/opt/homebrew/bin/python3 -m server"},  # a quern
+    ]
+
+    with patch("server.sources.proxy.subprocess.run", side_effect=_mock_run(responses)):
+        with patch("server.sources.proxy.os.kill") as mock_kill:
+            ProxyAdapter._kill_stale_mitmdump(9101)
+            mock_kill.assert_not_called()
+
+
+def test_kill_stale_mitmdump_kills_its_own_earlier_spawn():
+    """A mitmdump this server spawned is its own to replace, live or not."""
+    addon_cmd = f"/usr/bin/mitmdump -s {ADDON_PATH} --listen-port 9101"
+    responses = [
+        {"returncode": 0, "stdout": "12345\n"},  # lsof
+        {"returncode": 0, "stdout": addon_cmd},  # ps
+        {"returncode": 0, "stdout": str(os.getpid())},  # ppid: us
+    ]
+
+    with patch("server.sources.proxy.subprocess.run", side_effect=_mock_run(responses)):
+        with patch("server.sources.proxy.os.kill",
+                   side_effect=[None, ProcessLookupError]) as mock_kill:
+            ProxyAdapter._kill_stale_mitmdump(9101)
             mock_kill.assert_any_call(12345, signal.SIGTERM)
 
 
@@ -871,7 +911,7 @@ class TestRejectionsDoNotOutliveTheirSubprocess:
         # the proxy port and terminates it. Unmocked, this test killed the
         # developer's own running proxy on 9101 -- which it did, once.
         monkeypatch.setattr(a, "_find_mitmdump", lambda: "/fake/mitmdump")
-        monkeypatch.setattr(a, "_kill_stale_mitmdump", MagicMock())
+        monkeypatch.setattr(a, "_kill_stale_mitmdump", MagicMock(return_value=None))
         monkeypatch.setattr(a, "_read_loop", AsyncMock())
         monkeypatch.setattr(a, "_drain_stderr", AsyncMock())
         await a.start()
@@ -964,3 +1004,33 @@ class TestTheWiringItself:
         assert reported, "a recorded rejection never reached proxy_status"
         assert reported[0]["sni"] == "www.apple.com"
         assert reported[0]["alert"] == "tlsv1 alert unknown ca"
+
+
+async def test_a_start_on_a_live_querns_proxy_port_names_the_holder(monkeypatch):
+    """#405: the holder is left running, so spawning would only fail to bind
+    with an error naming neither it nor the way out (review on #895)."""
+    from unittest.mock import AsyncMock
+
+    a = ProxyAdapter(listen_port=9101)
+    monkeypatch.setattr(a, "_find_mitmdump", lambda: "/usr/bin/mitmdump")
+    monkeypatch.setattr(a, "_kill_stale_mitmdump", MagicMock(return_value=777))
+    spawn = AsyncMock()
+    monkeypatch.setattr("server.sources.proxy.asyncio.create_subprocess_exec", spawn)
+    assert await a._spawn() is False
+    spawn.assert_not_called()
+    assert "pid 777" in a._error and "another port" in a._error
+
+
+def test_kill_stale_mitmdump_asks_only_for_listeners():
+    """`lsof -i :PORT` also matches a connection *to* that port on a remote
+    host, so a mitmdump forwarding to :8080 read as holding local 8080 (review
+    on #895)."""
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return MagicMock(returncode=1, stdout="")
+
+    with patch("server.sources.proxy.subprocess.run", side_effect=run):
+        assert ProxyAdapter._kill_stale_mitmdump(8080) is None
+    assert calls[0][0] == "lsof" and "-sTCP:LISTEN" in calls[0], calls[0]

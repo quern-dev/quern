@@ -96,14 +96,109 @@ def _is_quern_process(pid: int) -> bool:
         return False
 
 
+def _ps_field(pid: int, field: str) -> str | None:
+    """One `ps` column for a pid, or None when it could not be read."""
+    try:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", f"{field}="],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
+def is_live_quern(pid: int, port: int, host: str = "127.0.0.1") -> bool:
+    """Whether a quern process holding `port` is a working one, not a leftover.
+
+    `reclaim_port` decided from the command line alone, so a healthy quern --
+    the person's own daemon, when a second server was started with a fresh
+    `QUERN_STATE_DIR` on the default port -- matched exactly as a dead one
+    would, and was killed (#405). Reclaiming exists for the wedged or orphaned
+    server a crashed session leaves behind, so the question is whether it still
+    works:
+
+    - a server (`-m server`) is live when it answers `/health` on the port;
+    - quern's mitmdump is live when its parent is still a running quern. One
+      whose server died is reparented to launchd (pid 1), and is the stale
+      case the reclaim was written for.
+
+    A server whose listening addresses cannot be read is always called live:
+    silence where we asked is no evidence, since the address it answers on may
+    be one not asked. Anything else, or a holder whose command line cannot be read,
+    is not called live: this
+    answers "is it safe to kill?" only for processes `_is_quern_process`
+    already claims, and keeps its old answer for the ones it cannot place.
+    """
+    args = _ps_field(pid, "args")
+    if not args:
+        return False
+    if "proxy/addon.py" in args:
+        ppid_text = _ps_field(pid, "ppid")
+        try:
+            ppid = int(ppid_text) if ppid_text else None
+        except ValueError:
+            ppid = None
+        return ppid is not None and ppid > 1 and _is_quern_process(ppid)
+    # Imported here: this module is on setup's stdlib-only bootstrap path, and
+    # the health check reaches `server.remote.client`.
+    from server.lifecycle.state import is_server_healthy
+
+    # Asked where the holder listens, not where the new server will: one on
+    # loopback met by a start on a LAN address answered nothing at that
+    # address and was killed (review on #895). Any address answering is live.
+    found = _listening_addresses(pid, port)
+    wildcard = ("0.0.0.0", "::", "")
+    probes = [*(found or []), "127.0.0.1", "127.0.0.1" if host in wildcard else host]
+    if any(is_server_healthy(port, host=address) for address in dict.fromkeys(probes)):
+        return True
+    # Silence is evidence of a wedged server only where we knew to ask. When
+    # its addresses could not be read, the one it answers on may be the one
+    # not asked, so it is not called stale (review on #895).
+    return found is None
+
+
+def _listening_addresses(pid: int, port: int) -> list[str] | None:
+    """The addresses `pid` listens on for `port`, as hosts to connect to (a
+    wildcard becomes loopback), or None when they could not be read."""
+    found: list[str] = []
+    try:
+        result = subprocess.run(
+            ["lsof", "-nP", "-a", "-p", str(pid), f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = result.stdout.splitlines() if result.returncode == 0 else []
+    if not any(line.startswith("n") for line in lines):
+        return None
+    for line in lines:
+        if not line.startswith("n"):
+            continue
+        address = line[1:].rpartition(":")[0].strip("[]")
+        found.append("127.0.0.1" if address in ("*", "0.0.0.0", "::", "") else address)
+    return found
+
+
+def live_quern_on_port(port: int, host: str = "127.0.0.1") -> int | None:
+    """The pid of a working quern listening on `port`, or None (#405)."""
+    pid = _get_pid_on_port(port)
+    if pid is None or not _is_quern_process(pid):
+        return None
+    return pid if is_live_quern(pid, port, host) else None
+
+
 def reclaim_port(port: int, host: str = "127.0.0.1") -> bool:
     """Try to reclaim a port occupied by a stale quern process.
 
-    If the port is occupied by a quern process (zombie from a previous run),
-    kills it and waits for the port to become available.
+    If the port is occupied by a quern process that no longer works (a zombie
+    from a previous run), kills it and waits for the port to become available.
+    A quern that still works is left alone (#405): see `is_live_quern`.
 
     Returns True if the port is available (either was free, or we reclaimed it).
-    Returns False if the port is occupied by a non-quern process.
+    Returns False if the port is occupied by a non-quern process or a live quern.
     """
     if is_port_available(port, host):
         return True
@@ -116,6 +211,9 @@ def reclaim_port(port: int, host: str = "127.0.0.1") -> bool:
         return is_port_available(port, host)
 
     if not _is_quern_process(pid):
+        return False
+
+    if is_live_quern(pid, port, host):
         return False
 
     # It's a stale quern process — kill it
