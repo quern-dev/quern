@@ -143,7 +143,34 @@ def is_live_quern(pid: int, port: int, host: str = "127.0.0.1") -> bool:
     # the health check reaches `server.remote.client`.
     from server.lifecycle.state import is_server_healthy
 
-    return is_server_healthy(port, host=host if host not in ("0.0.0.0", "::") else "127.0.0.1")
+    # Asked where the holder listens, not where the new server will: one on
+    # loopback met by a start on a LAN address answered nothing at that
+    # address and was killed (review on #895). Any address answering is live.
+    return any(is_server_healthy(port, host=address)
+               for address in _listening_addresses(pid, port, host))
+
+
+def _listening_addresses(pid: int, port: int, host: str) -> list[str]:
+    """The addresses `pid` listens on for `port`, as hosts to connect to:
+    a wildcard becomes loopback. Loopback and `host` are always included, so a
+    failed `lsof` still asks where the holder most likely is."""
+    found: list[str] = []
+    try:
+        result = subprocess.run(
+            ["lsof", "-nP", "-a", "-p", str(pid), f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn"],
+            capture_output=True, text=True, timeout=5,
+        )
+        lines = result.stdout.splitlines() if result.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError):
+        lines = []
+    for line in lines:
+        if not line.startswith("n"):
+            continue
+        address = line[1:].rpartition(":")[0].strip("[]")
+        found.append("127.0.0.1" if address in ("*", "0.0.0.0", "::", "") else address)
+    wildcard = ("0.0.0.0", "::", "")
+    candidates = [*found, "127.0.0.1", "127.0.0.1" if host in wildcard else host]
+    return list(dict.fromkeys(candidates))
 
 
 def live_quern_on_port(port: int, host: str = "127.0.0.1") -> int | None:

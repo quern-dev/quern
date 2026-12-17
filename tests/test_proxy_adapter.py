@@ -911,7 +911,7 @@ class TestRejectionsDoNotOutliveTheirSubprocess:
         # the proxy port and terminates it. Unmocked, this test killed the
         # developer's own running proxy on 9101 -- which it did, once.
         monkeypatch.setattr(a, "_find_mitmdump", lambda: "/fake/mitmdump")
-        monkeypatch.setattr(a, "_kill_stale_mitmdump", MagicMock())
+        monkeypatch.setattr(a, "_kill_stale_mitmdump", MagicMock(return_value=None))
         monkeypatch.setattr(a, "_read_loop", AsyncMock())
         monkeypatch.setattr(a, "_drain_stderr", AsyncMock())
         await a.start()
@@ -1004,3 +1004,18 @@ class TestTheWiringItself:
         assert reported, "a recorded rejection never reached proxy_status"
         assert reported[0]["sni"] == "www.apple.com"
         assert reported[0]["alert"] == "tlsv1 alert unknown ca"
+
+
+async def test_a_start_on_a_live_querns_proxy_port_names_the_holder(monkeypatch):
+    """#405: the holder is left running, so spawning would only fail to bind
+    with an error naming neither it nor the way out (review on #895)."""
+    from unittest.mock import AsyncMock
+
+    a = ProxyAdapter(listen_port=9101)
+    monkeypatch.setattr(a, "_find_mitmdump", lambda: "/usr/bin/mitmdump")
+    monkeypatch.setattr(a, "_kill_stale_mitmdump", MagicMock(return_value=777))
+    spawn = AsyncMock()
+    monkeypatch.setattr("server.sources.proxy.asyncio.create_subprocess_exec", spawn)
+    assert await a._spawn() is False
+    spawn.assert_not_called()
+    assert "pid 777" in a._error and "another port" in a._error

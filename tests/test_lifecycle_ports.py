@@ -305,13 +305,17 @@ class TestAWorkingQuernIsNotReclaimed:
     SERVER = "/opt/homebrew/bin/python3 -m server start -f"
     PROXY = "/x/.venv/bin/mitmdump -s /x/quern/server/proxy/addon.py --listen-port 9101"
 
-    def _reclaim(self, monkeypatch, *, processes, healthy):
-        """`processes` maps pid -> (args, ppid); pid 500 holds the port."""
+    def _reclaim(self, monkeypatch, *, processes, healthy, host="127.0.0.1",
+                 listening="n*:9110"):
+        """`processes` maps pid -> (args, ppid); pid 500 holds the port.
+        `healthy` is a bool, or the set of addresses that answer /health."""
         from types import SimpleNamespace
 
         from server.lifecycle import ports
 
         def run(cmd, **kw):
+            if cmd[0] == "lsof":
+                return SimpleNamespace(returncode=0, stdout=f"p500\nf5\n{listening}\n")
             pid, field = int(cmd[2]), cmd[4].rstrip("=")
             if pid not in processes:
                 return SimpleNamespace(returncode=1, stdout="")
@@ -330,9 +334,11 @@ class TestAWorkingQuernIsNotReclaimed:
         monkeypatch.setattr(ports, "is_port_available", lambda *a, **k: bool(killed))
         monkeypatch.setattr(ports.os, "kill", kill)
         monkeypatch.setattr(ports.time, "sleep", lambda s: None)
-        monkeypatch.setattr("server.lifecycle.state.is_server_healthy",
-                            lambda *a, **k: healthy)
-        return ports.reclaim_port(9110), killed
+        def answers(port, host="127.0.0.1", **k):
+            return healthy if isinstance(healthy, bool) else host in healthy
+
+        monkeypatch.setattr("server.lifecycle.state.is_server_healthy", answers)
+        return ports.reclaim_port(9110, host), killed
 
     def test_a_healthy_server_is_left_running(self, monkeypatch):
         ok, killed = self._reclaim(
@@ -370,3 +376,20 @@ class TestAWorkingQuernIsNotReclaimed:
 
         self._reclaim(monkeypatch, processes={500: (self.SERVER, 80)}, healthy=True)
         assert ports.live_quern_on_port(9110) == 500
+
+    def test_a_loopback_server_is_asked_on_loopback(self, monkeypatch):
+        """A start on a LAN address meets a healthy server on loopback. Asked
+        only at the new server's address, it answered nothing and was killed
+        (review on #895)."""
+        ok, killed = self._reclaim(
+            monkeypatch, processes={500: (self.SERVER, 80)},
+            healthy={"127.0.0.1"}, host="192.168.1.5", listening="n127.0.0.1:9110")
+        assert killed == []
+        assert ok is False
+
+    def test_a_lan_only_server_is_asked_at_its_own_address(self, monkeypatch):
+        """Bound to one LAN address only, it answers nowhere else."""
+        ok, killed = self._reclaim(
+            monkeypatch, processes={500: (self.SERVER, 80)},
+            healthy={"10.0.0.7"}, listening="n10.0.0.7:9110")
+        assert killed == []

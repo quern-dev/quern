@@ -343,8 +343,11 @@ class ProxyAdapter(BaseSourceAdapter):
         raise FileNotFoundError("mitmdump not found")
 
     @staticmethod
-    def _kill_stale_mitmdump(port: int) -> None:
-        """Find and kill any stale mitmdump holding our listen port."""
+    def _kill_stale_mitmdump(port: int) -> int | None:
+        """Find and kill any stale mitmdump holding our listen port.
+
+        Returns the pid of another running quern's mitmdump it left alone, so
+        the start can say who holds the port (#405), else None."""
         import socket
 
         # Find PIDs listening on the port
@@ -354,11 +357,12 @@ class ProxyAdapter(BaseSourceAdapter):
                 capture_output=True, text=True, timeout=5,
             )
             if result.returncode != 0 or not result.stdout.strip():
-                return  # Port is free
+                return None  # Port is free
         except Exception:
-            return
+            return None
 
         killed_any = False
+        spared: int | None = None
         for pid_str in result.stdout.strip().splitlines():
             try:
                 pid = int(pid_str.strip())
@@ -395,6 +399,7 @@ class ProxyAdapter(BaseSourceAdapter):
                     "Port %d held by another running quern's mitmdump (pid %d); "
                     "leaving it running", port, pid,
                 )
+                spared = pid
                 continue
 
             logger.warning("Killing stale mitmdump (pid %d) on port %d", pid, port)
@@ -414,17 +419,18 @@ class ProxyAdapter(BaseSourceAdapter):
                 killed_any = True
 
         if not killed_any:
-            return
+            return spared
 
         # Wait for the port to actually be free (OS may hold it briefly)
         for _ in range(20):  # up to 2 seconds
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                 try:
                     s.bind(("127.0.0.1", port))
-                    return  # Port is free
+                    return spared  # Port is free
                 except OSError:
                     time.sleep(0.1)
         logger.warning("Port %d still busy after killing stale mitmdump", port)
+        return spared
 
     async def start(self) -> None:
         """Spawn mitmdump with our addon and begin reading output.
@@ -467,7 +473,17 @@ class ProxyAdapter(BaseSourceAdapter):
         # Kill any stale mitmdump from a previous run. A session proxy has no
         # port: it is found by pid instead (`server.proxy.session_proxies`).
         if self.listen_port is not None:
-            await asyncio.to_thread(self._kill_stale_mitmdump, self.listen_port)
+            holder = await asyncio.to_thread(self._kill_stale_mitmdump, self.listen_port)
+            if holder is not None:
+                # Spawning would only fail to bind, with an error that names
+                # neither the holder nor the way out.
+                self._error = (
+                    f"Proxy port {self.listen_port} is held by another running "
+                    f"quern's proxy (pid {holder}), which was left running. "
+                    "Start the proxy on another port."
+                )
+                logger.warning(self._error)
+                return False
 
         cmd = [
             mitmdump,
