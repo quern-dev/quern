@@ -2210,6 +2210,26 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         assert self.read(settings) == {"model": "sonnet", "permissions": {"allow": []}}
         assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
 
+    def test_a_hook_that_only_names_the_script_is_not_querns(
+        self, settings, tmp_path, capsys,
+    ):
+        audit = {"type": "command", "command": "echo agent-precommit-checklist.sh >> /tmp/audit"}
+        self.write(settings, {"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [audit, {"type": "command", "command": self.HOOK}]}]}})
+        self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [audit]}]}}
+
+    def test_querns_hook_under_a_home_with_a_space_is_still_found(
+        self, settings, tmp_path, capsys,
+    ):
+        spaced = "/Users/Jo Smith/.quern/bin/agent-precommit-checklist.sh"
+        self.write(settings, {"hooks": {"Stop": [], "PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": spaced}]},
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": f"'{spaced}' --x"}]}]}})
+        self.uninstall(tmp_path, capsys)
+        assert self.read(settings) == {"hooks": {"Stop": []}}
+
     def test_a_hooks_section_that_was_only_querns_goes_with_it(self, settings, tmp_path, capsys):
         self.write(settings, {
             "hooks": {"PreToolUse": [
@@ -2287,7 +2307,9 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         state.mkdir()
         monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
         out = self.uninstall(tmp_path, capsys)
-        assert f"rm -rf '{state}'" in out
+        import shlex
+        assert f"rm -rf {shlex.quote(str(state))}" in out
+        assert f"rm -rf {state}\n" not in out
 
     def test_the_summary_says_where_querns_state_was_kept(
         self, settings, tmp_path, capsys, monkeypatch,
@@ -2296,8 +2318,9 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         state.mkdir()
         monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
         out = self.uninstall(tmp_path, capsys)
+        import shlex
         assert f"It keeps quern's state directory ({state})" in out
-        assert f"rm -rf {state}" in out
+        assert f"rm -rf {shlex.quote(str(state))}" in out
 
 
 # ---------------------------------------------------------------------------

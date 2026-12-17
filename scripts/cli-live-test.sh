@@ -730,7 +730,8 @@ left="$(json_get "$HOME_SB/.claude.json" '[k for k in d.get("mcpServers", {}) if
   && ok "and so is the grant-full-perms rule" || bad "settings.json still allows quern's tools"
 [[ -d "$STATE" ]] && ok "quern's state directory is kept, as the summary says" \
   || bad "uninstall removed quern's state directory"
-grep -q "rm -rf $STATE" "$LOG" && ok "and the summary says how to remove it" \
+grep -qF -- "rm -rf $(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$STATE")" "$LOG" \
+  && ok "and the summary says how to remove it" \
   || bad "the summary does not say how to remove $STATE"
 record uninstall "wrapper-gone:$([[ -e $WRAPPER ]] && echo n || echo y) registered:$(registered) settings-hook:$(hook_entries) settings-quern-rules:$(json_get "$SETTINGS" 'len([p for p in d.get("permissions", {}).get("allow", []) if "quern" in p])')"
 check_real_server "uninstall"

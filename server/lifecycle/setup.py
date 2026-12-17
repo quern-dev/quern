@@ -1621,6 +1621,23 @@ def _install_skills(project_root: Path) -> CheckResult:
 # re-running setup updates rather than duplicates the entry.
 _PRECOMMIT_HOOK_MARKER = "agent-precommit-checklist.sh"
 
+def _is_quern_checklist_command(command: object) -> bool:
+    """Whether a hook's command runs quern's checklist script: its program
+    is a file of that name, as setup writes it. A command that only names
+    the file -- `echo agent-precommit-checklist.sh >> log` -- is not."""
+    if not isinstance(command, str):
+        return False
+    # Setup writes the bare path, unquoted, so a home with a space in it is
+    # still one path here, though not one word.
+    if Path(command.strip()).name == _PRECOMMIT_HOOK_MARKER:
+        return True
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return bool(words) and Path(words[0]).name == _PRECOMMIT_HOOK_MARKER
+
+
 #: The allow rule `quern grant-full-perms` adds to ~/.claude/settings.json.
 #: Uninstall takes out this exact rule and nothing else (#409).
 GRANT_FULL_PERMS_RULE = "mcp__quern-debug"
@@ -4971,8 +4988,7 @@ def _without_quern_settings(text: str) -> tuple[str, list[str]] | None:
     removed: list[str] = []
 
     def is_ours(h: object) -> bool:
-        return (isinstance(h, dict) and isinstance(h.get("command"), str)
-                and _PRECOMMIT_HOOK_MARKER in h["command"])
+        return isinstance(h, dict) and _is_quern_checklist_command(h.get("command"))
 
     hooks = want.get("hooks")
     pre = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
