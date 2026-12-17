@@ -261,3 +261,25 @@ class TestNoCriteriaPick:
         pool._boot_and_wait = boot
         assert await self._pick(pool, ctrl, requested_platform="android") == "emulator-5554"
         assert pool._read_state().devices["emulator-5554"].last_used > discovered
+
+    async def test_ensure_devices_stamps_a_booted_avd_under_its_live_serial(self, tmp_path):
+        """The same key change on `ensure_devices`' boot path."""
+        avd = self._info("avd:Pixel_8", "Pixel 8", DeviceState.SHUTDOWN,
+                         DeviceType.ANDROID_EMULATOR)
+        pool, ctrl = self._pool(tmp_path, [avd])
+        await pool.refresh(force=True)
+        discovered = pool._read_state().devices["avd:Pixel_8"].last_used
+        live = self._info("emulator-5554", "Pixel 8", DeviceState.BOOTED,
+                          DeviceType.ANDROID_EMULATOR)
+
+        async def boot(udid):
+            ctrl.list_devices.return_value = [live]
+            await pool.refresh(force=True)
+            state = pool._read_state()
+            state.devices["emulator-5554"].last_used = discovered
+            pool._write_state(state)
+            return "emulator-5554"
+
+        pool._boot_and_wait = boot
+        assert await pool.ensure_devices(1, requested_platform="android") == ["emulator-5554"]
+        assert pool._read_state().devices["emulator-5554"].last_used > discovered
