@@ -45,7 +45,7 @@ test("an update this process missed says to reconnect, naming both versions", as
   r.server = "0.29.0";
   r.instance = "9110 2:b";
   const notice = await r.check();
-  assert.match(notice, /quern was updated to 0\.29\.0; this MCP is still 0\.28\.0/);
+  assert.match(notice, /installed files are now 0\.29\.0, but this MCP process is still 0\.28\.0/);
   assert.match(notice, /reconnect/);
   assert.match(notice, /\/mcp/);
   assert.doesNotMatch(notice, /quern update/);
@@ -68,7 +68,7 @@ test("a server restart is noticed at the next call, not after the interval", asy
   r.server = "0.29.0";
   r.onDisk = "0.29.0";
   r.instance = "9110 2:b";
-  assert.match(await r.check(), /updated to 0\.29\.0/);
+  assert.match(await r.check(), /are now 0\.29\.0/);
   assert.equal(r.asked, 2);
 });
 
@@ -81,7 +81,7 @@ test("without a restart it is asked again only after the interval", async () => 
   assert.equal(await r.check(), undefined);
   assert.equal(r.asked, 1);
   r.clock += 1;
-  assert.match(await r.check(), /updated to 0\.29\.0/);
+  assert.match(await r.check(), /are now 0\.29\.0/);
 });
 
 test("markStale makes the next call check: the held session reconnected", async () => {
@@ -90,7 +90,7 @@ test("markStale makes the next call check: the held session reconnected", async 
   r.server = "0.29.0";
   r.onDisk = "0.29.0";
   r.watch.markStale();
-  assert.match(await r.check(), /updated to 0\.29\.0/);
+  assert.match(await r.check(), /are now 0\.29\.0/);
 });
 
 test("the notice goes when the versions agree again", async () => {
@@ -103,7 +103,10 @@ test("the notice goes when the versions agree again", async () => {
 
 test("a server that cannot be asked says nothing", async () => {
   for (const server of [undefined, new Error("ECONNREFUSED")]) {
-    assert.equal(await rig({ server }).check(), undefined);
+    const r = rig({ running: "0.27.0" });
+    r.server = server;
+    assert.equal(await r.check(), undefined);
+    assert.equal(r.asked, 1);
   }
 });
 
@@ -129,7 +132,7 @@ test("a check never holds up the call that started it", async () => {
   assert.equal(r.asked, 1, "one request in flight at a time");
   open();
   await r.watch.settled();
-  assert.match(r.watch.notice(), /updated to 0\.29\.0/);
+  assert.match(r.watch.notice(), /are now 0\.29\.0/);
 });
 
 test("a target that cannot be found says nothing", async () => {
@@ -177,7 +180,7 @@ test("every registered tool starts a due check and carries the mismatch", async 
   await r.watch.settled();
   out = await registered.tap({});
   assert.equal(out.content[0].text, "tapped");
-  assert.match(out.content[1].text, /^quern notice: quern was updated to 0\.29\.0/);
+  assert.match(out.content[1].text, /^quern notice: the quern server and this MCP's installed files are now 0\.29\.0/);
   out = await registered.tap({});
   assert.equal(out.content.length, 2, "on every result while it holds");
 });
@@ -197,4 +200,48 @@ test("markStale costs one check, not one per call", async () => {
   await r.check();
   await r.check();
   assert.equal(r.asked, 2);
+});
+
+test("a notice about one server is not shown once another is current", async () => {
+  // use_remote's own answer, or a restart not yet checked (review).
+  const r = rig({ running: "0.29.0", onDisk: "0.29.0", server: "0.28.0" });
+  assert.ok(await r.check());
+  r.instance = "romulus ";
+  assert.equal(r.watch.notice(), undefined);
+  r.instance = "9110 1:a";
+  assert.ok(r.watch.notice(), "and back again, the same server's notice stands");
+});
+
+test("a check that got no answer is made again at the next call", async () => {
+  // state.json is written before the server listens (review).
+  const r = rig();
+  r.server = undefined;
+  await r.check();
+  r.server = "0.29.0";
+  r.onDisk = "0.29.0";
+  assert.match(await r.check(), /are now 0\.29\.0/);
+  assert.equal(r.asked, 2);
+});
+
+test("a restart during a check waits for it rather than starting a second", async () => {
+  const r = rig();
+  let open;
+  r.gate = new Promise((resolve) => { open = resolve; });
+  r.watch.refreshIfDue();
+  r.watch.markStale();
+  r.instance = "9110 2:b";
+  r.watch.refreshIfDue();
+  assert.equal(r.asked, 1, "the guard, not the interval, held it");
+  open();
+  await r.watch.settled();
+  r.gate = null;
+  r.watch.refreshIfDue();
+  await r.watch.settled();
+  assert.equal(r.asked, 2, "and the restart is checked once the first is done");
+});
+
+test("after a downgrade the advice is still to reconnect, without calling it an update", () => {
+  const n = skewNotice("0.29.0-beta.1", "0.28.0", "0.28.0");
+  assert.match(n, /reconnect/);
+  assert.doesNotMatch(n, /updated|added/);
 });

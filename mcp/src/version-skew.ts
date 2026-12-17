@@ -15,6 +15,11 @@
  * MCP does nothing about it.
  */
 
+import { discoverServer, readStateFile } from "./config.js";
+import { whenReattached } from "./held-session.js";
+import { serverFetch } from "./http.js";
+import { readOwnVersion } from "./version.js";
+
 /** How long a check's answer stands when nothing says the server restarted. */
 export const RECHECK_MS = 3 * 60_000;
 /** How long the health request may take. */
@@ -62,10 +67,11 @@ function unusable(v: string | undefined): boolean {
 export function skewNotice(running: string, onDisk: string, server: string | undefined): string | undefined {
   if (unusable(running) || unusable(server) || server === running) return undefined;
   if (onDisk === server) {
-    return `quern was updated to ${server}; this MCP is still ${running}, so its tools, their ` +
-      `descriptions and their handling are ${running}'s, and any tools ${server} added are missing. ` +
+    return `the quern server and this MCP's installed files are now ${server}, but this MCP ` +
+      `process is still ${running}, started before the change: its tools, their descriptions ` +
+      `and their handling are ${running}'s, so tools may be missing or behave differently. ` +
       "Ask the user to reconnect the quern-debug MCP server (in Claude Code: run /mcp and " +
-      "reconnect quern-debug) to get the new tools.";
+      `reconnect quern-debug) to get ${server}'s tools.`;
   }
   return `this MCP is ${running} but the quern server is ${server}: one was updated and the ` +
     "other was not, so tools may be missing or behave differently. Ask the user to run " +
@@ -77,6 +83,8 @@ export function createSkewWatch(deps: SkewDeps): SkewWatch {
   const now = deps.now ?? Date.now;
   const recheckMs = deps.recheckMs ?? RECHECK_MS;
   let current: string | undefined;
+  /** The server `current` is about; it is shown only while that is still the one. */
+  let currentFor: string | undefined;
   let checkedAt = Number.NEGATIVE_INFINITY;
   let instance: string | undefined;
   let stale = false;
@@ -90,7 +98,7 @@ export function createSkewWatch(deps: SkewDeps): SkewWatch {
     }
   };
 
-  async function check(): Promise<void> {
+  async function check(about: string | undefined): Promise<void> {
     let target: SkewTarget;
     try {
       target = deps.target();
@@ -115,6 +123,11 @@ export function createSkewWatch(deps: SkewDeps): SkewWatch {
       // unreadable: read as neither side's
     }
     current = version === undefined ? undefined : skewNotice(deps.running, onDisk, version);
+    currentFor = about;
+    // No answer is not an answer: a server still starting (state.json is
+    // written before it listens) is asked again at the next call, not in
+    // three minutes.
+    if (version === undefined) checkedAt = Number.NEGATIVE_INFINITY;
   }
 
   return {
@@ -126,7 +139,7 @@ export function createSkewWatch(deps: SkewDeps): SkewWatch {
       stale = false;
       instance = seen;
       checkedAt = now();
-      inFlight = check().finally(() => {
+      inFlight = check(seen).finally(() => {
         inFlight = null;
       });
     },
@@ -134,10 +147,43 @@ export function createSkewWatch(deps: SkewDeps): SkewWatch {
       stale = true;
     },
     notice() {
-      return current;
+      // A notice about another server says nothing about this one: after
+      // use_remote, or a restart not yet checked, it waits for the check.
+      return current !== undefined && readInstance() === currentFor ? current : undefined;
     },
     settled() {
       return inFlight ?? Promise.resolve();
     },
   };
+}
+
+/** The watch this MCP runs: the server discovery names, its /health,
+ * state.json's pid and start time, the wrapper's package.json on disk, and
+ * the held session attaching again. */
+export function quernSkewWatch(running: string): SkewWatch {
+  const watch = createSkewWatch({
+    running,
+    onDisk: readOwnVersion,
+    target: () => discoverServer(),
+    serverVersion: async (target) => {
+      try {
+        const resp = await serverFetch(target, new URL("/health", target.url).toString(), {
+          signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+        });
+        if (!resp.ok) return undefined;
+        const version = ((await resp.json()) as { version?: unknown })?.version;
+        return typeof version === "string" ? version : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    // Changes when use_remote moves to another server, and when this Mac's
+    // server restarts.
+    serverInstance: () => {
+      const state = readStateFile();
+      return `${discoverServer().url} ${state ? `${state.pid}:${state.started_at}` : ""}`;
+    },
+  });
+  whenReattached(() => watch.markStale());
+  return watch;
 }

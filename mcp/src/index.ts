@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { apiRequest, probeServer, serverFetch, sessionNotices } from "./http.js";
 import {
-  openHeldSession, startHeldSession, stopHeldSession, whenReattached, whenReopened,
+  openHeldSession, startHeldSession, stopHeldSession, whenReopened,
 } from "./held-session.js";
 import { registerSessionTools } from "./tools/sessions.js";
 import { deliverSessionNotices } from "./notices.js";
@@ -44,9 +44,9 @@ import { registerLandmarkTools } from "./tools/landmarks.js";
 import { registerSystemTools, whenSwitched } from "./tools/system.js";
 import { registerRecordingTools } from "./tools/recordings.js";
 import { registerProfileTools } from "./tools/profiles.js";
-import { discoverServer, readStateFile } from "./config.js";
+import { discoverServer } from "./config.js";
 import { readOwnVersion } from "./version.js";
-import { createSkewWatch, HEALTH_TIMEOUT_MS } from "./version-skew.js";
+import { quernSkewWatch } from "./version-skew.js";
 import { guidePages } from "./guide-pages.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -54,29 +54,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const MCP_VERSION = readOwnVersion();
 
 /** Whether the server has moved to another version under this process (#564). */
-const SKEW = createSkewWatch({
-  running: MCP_VERSION,
-  onDisk: readOwnVersion,
-  target: () => discoverServer(),
-  serverVersion: async (target) => {
-    try {
-      const resp = await serverFetch(target, new URL("/health", target.url).toString(), {
-        signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
-      });
-      if (!resp.ok) return undefined;
-      const version = ((await resp.json()) as { version?: unknown })?.version;
-      return typeof version === "string" ? version : undefined;
-    } catch {
-      return undefined;
-    }
-  },
-  // Changes when use_remote moves to another server, and when this Mac's
-  // server restarts.
-  serverInstance: () => {
-    const state = readStateFile();
-    return `${discoverServer().url} ${state ? `${state.pid}:${state.started_at}` : ""}`;
-  },
-});
+const SKEW = quernSkewWatch(MCP_VERSION);
 
 // The project this session is in -- the client starts this process there.
 const PROJECT_KNOWLEDGE = (() => {
@@ -361,10 +339,8 @@ async function knowledgeSkip(): Promise<string | undefined> {
 async function main(): Promise<void> {
   const reachable = await probeServer();
   if (reachable) await checkVersionSkew();
-  // The first tool call then needs no check of its own; a restart of the
-  // server, seen by the held session, makes the next call check again.
+  // The first tool call then needs no check of its own.
   SKEW.refreshIfDue();
-  whenReattached(() => SKEW.markStale());
   let knowledge: string[] = [];
   if (PROJECT_KNOWLEDGE) {
     // Best-effort, bounded, and skipped outright when the probe found no
