@@ -381,3 +381,66 @@ class TestTheImageFormat:
         out = self.run(run_script, clean)
         assert "tally: Passed 2" in out, out
         assert "FAILED" not in out and "no table does" not in out, out
+
+
+def _compact(tally: str, rows: list[tuple[str, str, str]]) -> str:
+    """The compact layout, trimmed from #899's walkthrough (2026-12-18): two
+    columns, the status image and the check's name sharing the first cell."""
+    return "\n".join([
+        "<!-- pre_merge_checks_walkthrough_start -->",
+        "<details>",
+        f"<summary><strong>Pre-merge checks: {tally}</strong></summary>",
+        "<dl>", "<dd>", "<br>", "",
+        "| Check | Explanation |",
+        "| :- | :- |",
+        *(f"| {_status(word)}&nbsp;{name} | {why} |" for word, name, why in rows),
+        "",
+        "</dd>", "</dl>", "</details>",
+        "<!-- pre_merge_checks_walkthrough_end -->",
+        "",
+    ])
+
+
+COMPACT_ALL_PASSED = _compact(f"{_counter('Passed')} 4", [
+    ("Passed", "Description Check", "Check skipped - the summary is enabled."),
+    ("Passed", "Title check", "The title states the main behavior change."),
+    ("Passed", "Linked Issues check", "Check skipped: no linked issues."),
+    ("Passed", "Out of Scope Changes check", "Check skipped: no linked issues."),
+])
+
+# Not yet seen in this layout: every failing table so far has used the
+# four-column one. The rows are read the same way whatever the status, so a
+# failure here must be reported rather than lost to the cell widths.
+COMPACT_ONE_FAILED = _compact(f"{_counter('Passed')} 3 · {_counter('Failed')} 1", [
+    ("Passed", "Description Check", "Check skipped - the summary is enabled."),
+    ("Warning", "Out of Scope Changes check", "COMPACT-WARNING a hunk outside the issue"),
+    ("Passed", "Title check", "The title states the main behavior change."),
+    ("Passed", "Linked Issues check", "Check skipped: no linked issues."),
+])
+
+
+class TestTheCompactFormat:
+    """When every check passes, CodeRabbit draws a two-column table. The cell
+    patterns dropped every row of it and read its header as a check named
+    "Check" with the status "Explanation", so every clean PR from about #891 on
+    printed a failure (found on #899)."""
+
+    def run(self, run_script, body):
+        return run_script(older=body, newer=body)
+
+    def test_an_all_passing_table_reports_no_failure(self, run_script):
+        out = self.run(run_script, COMPACT_ALL_PASSED)
+        assert "tally: Passed 4" in out, out
+        assert "FAILED" not in out, out
+        assert "Explanation" not in out, out
+
+    def test_a_failing_row_is_reported_with_its_name_and_status(self, run_script):
+        out = self.run(run_script, COMPACT_ONE_FAILED)
+        failed = out.split("FAILED -- look at these")[1]
+        assert "Out of Scope Changes check [Warning]" in failed, out
+        assert "COMPACT-WARNING" in failed, out
+
+    def test_the_count_agrees_with_the_tally(self, run_script):
+        out = self.run(run_script, COMPACT_ONE_FAILED)
+        assert "something was dropped" not in out, out
+        assert "no rows parsed" not in out, out
