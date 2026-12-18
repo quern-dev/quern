@@ -4720,7 +4720,7 @@ def run_uninstall() -> int:
 
     print()
     print("  Removing MCP server registrations...")
-    _remove_mcp_registrations()
+    errors += _remove_mcp_registrations()
 
     # ── Remove quern's entries from Claude Code's settings ──
 
@@ -4733,14 +4733,20 @@ def run_uninstall() -> int:
     # ── Remove tunneld LaunchDaemon ──
 
     try:
-        from server.device.ios.tunneld import PLIST_PATH
-        if PLIST_PATH.exists():
-            print()
-            if _prompt_yn("  Remove tunneld LaunchDaemon (requires sudo)?", default=True):
-                from server.device.ios.tunneld import uninstall_daemon
-                uninstall_daemon()
+        from server.device.ios.tunneld import PLIST_PATH, uninstall_daemon
     except Exception:
-        pass  # tunneld module may not import if deps are gone
+        PLIST_PATH = None  # tunneld module may not import if deps are gone
+    if PLIST_PATH is not None and PLIST_PATH.exists():
+        print()
+        if _prompt_yn("  Remove tunneld LaunchDaemon (requires sudo)?", default=True):
+            try:
+                removed = uninstall_daemon() == 0
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"    {e}")
+                removed = False
+            if not removed:
+                print(f"    Warning: the tunneld LaunchDaemon is still at {PLIST_PATH}")
+                errors += 1
 
     # ── Remove .venv ──
 
@@ -4750,7 +4756,11 @@ def run_uninstall() -> int:
             print()
             print(f"  Removing virtual environment ({venv_path})...")
             shutil.rmtree(venv_path, ignore_errors=True)
-            print("    Removed.")
+            if os.path.lexists(venv_path):
+                print(f"    Warning: could not remove all of {venv_path}")
+                errors += 1
+            else:
+                print("    Removed.")
 
     # ── Remove manifest and quern config dir ──
 
@@ -5140,9 +5150,15 @@ def _remove_claude_settings_entries() -> bool:
     return False
 
 
-def _remove_mcp_registrations() -> None:
-    """Remove quern-debug from all known MCP config files."""
+def _remove_mcp_registrations() -> int:
+    """Remove quern-debug from all known MCP config files.
+
+    Returns how many it could not take quern out of, each said as a warning:
+    a file that would not read, parse or write still registers quern.
+    """
     import json
+
+    failed = 0
 
     for name, path, section_key, entry_key in _mcp_json_configs():
         if not path.exists():
@@ -5155,8 +5171,9 @@ def _remove_mcp_registrations() -> None:
                 data[section_key] = section
                 path.write_text(json.dumps(data, indent=2) + "\n")
                 print(f"    Removed from {name} ({path})")
-        except (json.JSONDecodeError, OSError):
-            pass
+        except (json.JSONDecodeError, OSError, AttributeError, TypeError) as e:
+            print(f"    Warning: could not check {name} ({path}) for quern: {e}")
+            failed += 1
 
     # Codex uses TOML — simple text removal
     codex_path = Path.home() / ".codex" / "config.toml"
@@ -5182,5 +5199,7 @@ def _remove_mcp_registrations() -> None:
                     new_lines.append(line)
                 codex_path.write_text("".join(new_lines))
                 print(f"    Removed from codex ({codex_path})")
-        except OSError:
-            pass
+        except OSError as e:
+            print(f"    Warning: could not check codex ({codex_path}) for quern: {e}")
+            failed += 1
+    return failed

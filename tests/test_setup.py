@@ -1952,7 +1952,7 @@ class TestRunUninstall:
                 side_effect=lambda f: (uninstalled.append(f), True)[-1],
             ),
             patch("server.lifecycle.state.read_state", return_value=None),
-            patch("server.lifecycle.setup._remove_mcp_registrations"),
+            patch("server.lifecycle.setup._remove_mcp_registrations", return_value=0),
         ):
             result = run_uninstall()
             assert result == 0
@@ -1976,7 +1976,7 @@ class TestRunUninstall:
             patch("server.lifecycle.setup._find_project_root", return_value=tmp_path),
             patch("server.lifecycle.setup._which", return_value=None),
             patch("server.lifecycle.state.read_state", return_value=None),
-            patch("server.lifecycle.setup._remove_mcp_registrations"),
+            patch("server.lifecycle.setup._remove_mcp_registrations", return_value=0),
         ):
             run_uninstall()
             output = capsys.readouterr().out
@@ -1998,10 +1998,10 @@ class TestUninstallExitStatus:
         manifest.write_text('{"brew": ["libimobiledevice"], "pipx": []}')
         monkeypatch.setattr("server.lifecycle.setup.INSTALL_MANIFEST", manifest)
 
-    def uninstall(self, brew_ok):
+    def uninstall(self, brew_ok=True, answers=(True, False), project_root=None):
         with (
-            patch("server.lifecycle.setup._prompt_yn", side_effect=[True, False]),
-            patch("server.lifecycle.setup._find_project_root", return_value=None),
+            patch("server.lifecycle.setup._prompt_yn", side_effect=list(answers)),
+            patch("server.lifecycle.setup._find_project_root", return_value=project_root),
             patch("server.lifecycle.setup._which", return_value="/opt/homebrew/bin/brew"),
             patch("server.lifecycle.setup._brew_uninstall", return_value=brew_ok),
             patch("server.lifecycle.state.read_state", return_value=None),
@@ -2009,12 +2009,65 @@ class TestUninstallExitStatus:
             return run_uninstall()
 
     def test_a_clean_uninstall_exits_0(self, capsys):
-        assert self.uninstall(brew_ok=True) == 0
+        assert self.uninstall() == 0
         assert "Uninstall complete." in capsys.readouterr().out
 
     def test_an_uninstall_with_warnings_exits_1(self, capsys):
         assert self.uninstall(brew_ok=False) == 1
         assert "completed with 1 warning(s)" in capsys.readouterr().out
+
+    # Three failures it used to pass over without a word, so even an exit
+    # status would have said "clean".
+
+    def test_an_mcp_config_it_cannot_read_is_a_warning(self, tmp_path, capsys):
+        cursor = tmp_path / "home" / ".cursor" / "mcp.json"
+        cursor.parent.mkdir()
+        cursor.write_text('{"mcpServers": {"quern-debug": {')  # cut short
+        assert self.uninstall() == 1
+        out = capsys.readouterr().out
+        assert f"could not check cursor ({cursor}) for quern" in out
+
+    def test_an_mcp_config_that_is_not_an_object_is_a_warning_not_a_crash(
+        self, tmp_path, capsys,
+    ):
+        (tmp_path / "home" / ".claude.json").write_text("[]")
+        assert self.uninstall() == 1
+        assert "could not check claude-code" in capsys.readouterr().out
+
+    def test_a_tunneld_daemon_it_failed_to_remove_is_a_warning(self, tmp_path, capsys):
+        plist = tmp_path / "tunneld.plist"
+        plist.write_text("")
+        with (
+            patch("server.device.ios.tunneld.PLIST_PATH", plist),
+            patch("server.device.ios.tunneld.uninstall_daemon", return_value=1),
+        ):
+            assert self.uninstall(answers=(True, True)) == 1
+        assert f"the tunneld LaunchDaemon is still at {plist}" in capsys.readouterr().out
+
+    def test_a_tunneld_daemon_the_user_keeps_is_not_a_warning(self, tmp_path):
+        plist = tmp_path / "tunneld.plist"
+        plist.write_text("")
+        with (
+            patch("server.device.ios.tunneld.PLIST_PATH", plist),
+            patch("server.device.ios.tunneld.uninstall_daemon") as remove,
+        ):
+            assert self.uninstall(answers=(True, False)) == 0
+        remove.assert_not_called()
+
+    def test_a_venv_it_could_not_remove_is_a_warning_not_removed(self, tmp_path, capsys):
+        project = tmp_path / "project"
+        (project / ".venv").mkdir(parents=True)
+        with patch("server.lifecycle.setup.shutil.rmtree"):
+            assert self.uninstall(project_root=project) == 1
+        out = capsys.readouterr().out
+        assert "could not remove all of" in out
+        assert "    Removed.\n" not in out
+
+    def test_a_venv_it_removed_says_so(self, tmp_path, capsys):
+        project = tmp_path / "project"
+        (project / ".venv" / "bin").mkdir(parents=True)
+        assert self.uninstall(project_root=project) == 0
+        assert not (project / ".venv").exists()
 
 
 class TestUninstallTakesQuernOutOfClaudeSettings:
