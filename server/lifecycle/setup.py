@@ -4590,7 +4590,11 @@ def _brew_uninstall(formula: str) -> bool:
 
 
 def run_uninstall() -> int:
-    """Remove Quern and its dependencies. Returns 0 on success, 1 on error."""
+    """Remove Quern and its dependencies.
+
+    Returns 0 when everything was removed or the user declined, 1 when the
+    uninstall went ahead but left something behind (the summary's warnings).
+    """
     print()
     print("  Quern — Uninstall")
     print()
@@ -4716,7 +4720,7 @@ def run_uninstall() -> int:
 
     print()
     print("  Removing MCP server registrations...")
-    _remove_mcp_registrations()
+    errors += _remove_mcp_registrations()
 
     # ── Remove quern's entries from Claude Code's settings ──
 
@@ -4729,14 +4733,22 @@ def run_uninstall() -> int:
     # ── Remove tunneld LaunchDaemon ──
 
     try:
-        from server.device.ios.tunneld import PLIST_PATH
-        if PLIST_PATH.exists():
-            print()
-            if _prompt_yn("  Remove tunneld LaunchDaemon (requires sudo)?", default=True):
-                from server.device.ios.tunneld import uninstall_daemon
-                uninstall_daemon()
+        from server.device.ios.tunneld import PLIST_PATH, uninstall_daemon
     except Exception:
-        pass  # tunneld module may not import if deps are gone
+        PLIST_PATH = None  # tunneld module may not import if deps are gone
+    if PLIST_PATH is not None and PLIST_PATH.exists():
+        print()
+        if _prompt_yn("  Remove tunneld LaunchDaemon (requires sudo)?", default=True):
+            try:
+                removed = uninstall_daemon() == 0
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"    {e}")
+                removed = False
+            if not removed:
+                # uninstall_daemon has said which part failed: the plist can be
+                # gone while launchd still runs the job.
+                print("    Warning: the tunneld LaunchDaemon was not fully removed")
+                errors += 1
 
     # ── Remove .venv ──
 
@@ -4746,7 +4758,11 @@ def run_uninstall() -> int:
             print()
             print(f"  Removing virtual environment ({venv_path})...")
             shutil.rmtree(venv_path, ignore_errors=True)
-            print("    Removed.")
+            if os.path.lexists(venv_path):
+                print(f"    Warning: could not remove all of {venv_path}")
+                errors += 1
+            else:
+                print("    Removed.")
 
     # ── Remove manifest and quern config dir ──
 
@@ -4774,7 +4790,10 @@ def run_uninstall() -> int:
             print("  hook out of ~/.claude/settings.json first, as above. To remove it:")
         print("  rm -rf " + shlex.quote(str(CONFIG_DIR)))
     print()
-    return 0
+    # Something was left behind and the summary says what: a script or
+    # installer running `quern uninstall` must be able to tell that from a
+    # clean uninstall without reading the output.
+    return 1 if errors else 0
 
 
 def _mcp_json_configs() -> list[tuple[str, Path, str, str]]:
@@ -5133,13 +5152,19 @@ def _remove_claude_settings_entries() -> bool:
     return False
 
 
-def _remove_mcp_registrations() -> None:
-    """Remove quern-debug from all known MCP config files."""
+def _remove_mcp_registrations() -> int:
+    """Remove quern-debug from all known MCP config files.
+
+    Returns how many it could not take quern out of, each said as a warning:
+    a file that would not read, parse or write still registers quern.
+    """
     import json
 
+    failed = 0
+
     for name, path, section_key, entry_key in _mcp_json_configs():
-        if not path.exists():
-            continue
+        # read_text, not an exists() guard: exists() is False for any OSError
+        # on 3.14 and raises one before, either way skipping the warning.
         try:
             data = json.loads(path.read_text())
             section = data.get(section_key, {})
@@ -5148,14 +5173,24 @@ def _remove_mcp_registrations() -> None:
                 data[section_key] = section
                 path.write_text(json.dumps(data, indent=2) + "\n")
                 print(f"    Removed from {name} ({path})")
-        except (json.JSONDecodeError, OSError):
-            pass
+        except FileNotFoundError:
+            continue
+        # ValueError covers a JSONDecodeError and a UnicodeDecodeError.
+        except (ValueError, OSError, AttributeError, TypeError) as e:
+            print(f"    Warning: could not check {name} ({path}) for quern: {e}")
+            failed += 1
 
     # Codex uses TOML — simple text removal
     codex_path = Path.home() / ".codex" / "config.toml"
-    if codex_path.exists():
+    try:
+        text = codex_path.read_text()
+    except FileNotFoundError:
+        text = None
+    except (OSError, ValueError) as e:
+        print(f"    Warning: could not check codex ({codex_path}) for quern: {e}")
+        return failed + 1
+    if text is not None:
         try:
-            text = codex_path.read_text()
             if "[mcp_servers.quern]" in text:
                 lines = text.splitlines(keepends=True)
                 new_lines = []
@@ -5175,5 +5210,7 @@ def _remove_mcp_registrations() -> None:
                     new_lines.append(line)
                 codex_path.write_text("".join(new_lines))
                 print(f"    Removed from codex ({codex_path})")
-        except OSError:
-            pass
+        except OSError as e:
+            print(f"    Warning: could not check codex ({codex_path}) for quern: {e}")
+            failed += 1
+    return failed

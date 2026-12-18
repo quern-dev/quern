@@ -1952,7 +1952,7 @@ class TestRunUninstall:
                 side_effect=lambda f: (uninstalled.append(f), True)[-1],
             ),
             patch("server.lifecycle.state.read_state", return_value=None),
-            patch("server.lifecycle.setup._remove_mcp_registrations"),
+            patch("server.lifecycle.setup._remove_mcp_registrations", return_value=0),
         ):
             result = run_uninstall()
             assert result == 0
@@ -1976,11 +1976,130 @@ class TestRunUninstall:
             patch("server.lifecycle.setup._find_project_root", return_value=tmp_path),
             patch("server.lifecycle.setup._which", return_value=None),
             patch("server.lifecycle.state.read_state", return_value=None),
-            patch("server.lifecycle.setup._remove_mcp_registrations"),
+            patch("server.lifecycle.setup._remove_mcp_registrations", return_value=0),
         ):
             run_uninstall()
             output = capsys.readouterr().out
             assert "none were installed by setup" in output
+
+
+class TestUninstallExitStatus:
+    """`quern uninstall` said "completed with N warning(s)" and exited 0, so a
+    script running it could not tell a partial uninstall from a clean one."""
+
+    @pytest.fixture(autouse=True)
+    def sandbox(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setattr("server.lifecycle.setup.WRAPPER_PATH", tmp_path / "bin" / "quern")
+        manifest = tmp_path / ".quern" / "installed-by-setup.json"
+        manifest.parent.mkdir()
+        manifest.write_text('{"brew": ["libimobiledevice"], "pipx": []}')
+        monkeypatch.setattr("server.lifecycle.setup.INSTALL_MANIFEST", manifest)
+
+    def uninstall(self, brew_ok=True, answers=(True, False), project_root=None):
+        with (
+            patch("server.lifecycle.setup._prompt_yn", side_effect=list(answers)),
+            patch("server.lifecycle.setup._find_project_root", return_value=project_root),
+            patch("server.lifecycle.setup._which", return_value="/opt/homebrew/bin/brew"),
+            patch("server.lifecycle.setup._brew_uninstall", return_value=brew_ok),
+            patch("server.lifecycle.state.read_state", return_value=None),
+        ):
+            return run_uninstall()
+
+    def test_a_clean_uninstall_exits_0(self, capsys):
+        assert self.uninstall() == 0
+        assert "Uninstall complete." in capsys.readouterr().out
+
+    def test_an_uninstall_with_warnings_exits_1(self, capsys):
+        assert self.uninstall(brew_ok=False) == 1
+        assert "completed with 1 warning(s)" in capsys.readouterr().out
+
+    # Three failures it used to pass over without a word, so even an exit
+    # status would have said "clean".
+
+    def test_an_mcp_config_it_cannot_read_is_a_warning(self, tmp_path, capsys):
+        cursor = tmp_path / "home" / ".cursor" / "mcp.json"
+        cursor.parent.mkdir()
+        cursor.write_text('{"mcpServers": {"quern-debug": {')  # cut short
+        assert self.uninstall() == 1
+        out = capsys.readouterr().out
+        assert f"could not check cursor ({cursor}) for quern" in out
+
+    def test_an_mcp_config_that_is_not_an_object_is_a_warning_not_a_crash(
+        self, tmp_path, capsys,
+    ):
+        (tmp_path / "home" / ".claude.json").write_text("[]")
+        assert self.uninstall() == 1
+        assert "could not check claude-code" in capsys.readouterr().out
+
+    def test_an_mcp_config_that_is_not_utf8_is_a_warning_not_a_crash(
+        self, tmp_path, capsys,
+    ):
+        cursor = tmp_path / "home" / ".cursor" / "mcp.json"
+        cursor.parent.mkdir()
+        cursor.write_bytes(b'{"mcpServers": {"\xff": {}}}')
+        assert self.uninstall() == 1
+        assert f"could not check cursor ({cursor}) for quern" in capsys.readouterr().out
+
+    def test_a_codex_config_that_is_not_utf8_is_a_warning_not_a_crash(
+        self, tmp_path, capsys,
+    ):
+        codex = tmp_path / "home" / ".codex" / "config.toml"
+        codex.parent.mkdir()
+        codex.write_bytes(b"[mcp_servers.quern]\ncommand = \"\xff\"\n")
+        assert self.uninstall() == 1
+        assert f"could not check codex ({codex}) for quern" in capsys.readouterr().out
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
+    def test_an_mcp_config_in_an_unsearchable_directory_is_a_warning(
+        self, tmp_path, capsys,
+    ):
+        cursor_dir = tmp_path / "home" / ".cursor"
+        cursor_dir.mkdir()
+        (cursor_dir / "mcp.json").write_text('{"mcpServers": {"quern-debug": {}}}')
+        cursor_dir.chmod(0)
+        try:
+            assert self.uninstall() == 1
+        finally:
+            cursor_dir.chmod(0o755)
+        assert "could not check cursor" in capsys.readouterr().out
+
+    def test_a_tunneld_daemon_it_failed_to_remove_is_a_warning(self, tmp_path, capsys):
+        plist = tmp_path / "tunneld.plist"
+        plist.write_text("")
+        with (
+            patch("server.device.ios.tunneld.PLIST_PATH", plist),
+            patch("server.device.ios.tunneld.uninstall_daemon", return_value=1),
+        ):
+            assert self.uninstall(answers=(True, True)) == 1
+        assert "the tunneld LaunchDaemon was not fully removed" in capsys.readouterr().out
+
+    def test_a_tunneld_daemon_the_user_keeps_is_not_a_warning(self, tmp_path):
+        plist = tmp_path / "tunneld.plist"
+        plist.write_text("")
+        with (
+            patch("server.device.ios.tunneld.PLIST_PATH", plist),
+            patch("server.device.ios.tunneld.uninstall_daemon") as remove,
+        ):
+            assert self.uninstall(answers=(True, False)) == 0
+        remove.assert_not_called()
+
+    def test_a_venv_it_could_not_remove_is_a_warning_not_removed(self, tmp_path, capsys):
+        project = tmp_path / "project"
+        (project / ".venv").mkdir(parents=True)
+        with patch("server.lifecycle.setup.shutil.rmtree"):
+            assert self.uninstall(project_root=project) == 1
+        out = capsys.readouterr().out
+        assert "could not remove all of" in out
+        assert "    Removed.\n" not in out
+
+    def test_a_venv_it_removed_says_so(self, tmp_path, capsys):
+        project = tmp_path / "project"
+        (project / ".venv" / "bin").mkdir(parents=True)
+        assert self.uninstall(project_root=project) == 0
+        assert not (project / ".venv").exists()
 
 
 class TestUninstallTakesQuernOutOfClaudeSettings:
@@ -2009,7 +2128,9 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         import json
         return json.loads(settings.read_text())
 
-    def uninstall(self, tmp_path, capsys):
+    def uninstall(self, tmp_path, capsys, exit_status=0):
+        """Run it and return its output. A settings file it could not clean
+        is a warning, so `exit_status=1` for the tests that make one."""
         with (
             patch("server.lifecycle.setup.INSTALL_MANIFEST",
                   tmp_path / ".quern" / "installed-by-setup.json"),
@@ -2018,7 +2139,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
             patch("server.lifecycle.setup._which", return_value=None),
             patch("server.lifecycle.state.read_state", return_value=None),
         ):
-            assert run_uninstall() == 0
+            assert run_uninstall() == exit_status
         return capsys.readouterr().out
 
     def test_querns_hook_and_rule_go_and_everything_else_stays(self, settings, tmp_path, capsys):
@@ -2131,7 +2252,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         text = ('{"hooks": {"Stop": []},  "hooks": {"PreToolUse": '
                 '[{"hooks": [{"command": "' + self.HOOK + '"}]}]}}\n')
         settings.write_text(text)
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert settings.read_text() == text
         assert "could not edit" in out and "by hand" in out
         assert "completed with 1 warning(s)" in out
@@ -2142,7 +2263,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         text = ('{"d": ' + "[" * 2000 + "]" * 2000
                 + ', "permissions": {"allow": ["mcp__quern-debug"]}}')
         settings.write_text(text)
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert settings.read_text() == text
         assert "could not edit" in out and "completed with 1 warning(s)" in out
 
@@ -2163,7 +2284,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
             raise OSError("disk full")
 
         monkeypatch.setattr("server.lifecycle.setup.os.replace", fail)
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert settings.read_text() == before
         assert "could not write" in out and "disk full" in out
         assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
@@ -2254,7 +2375,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
     def test_an_unreadable_file_is_left_alone_and_said(self, settings, tmp_path, capsys):
         text = '{"hooks": {"PreToolUse": [ "' + self.HOOK + '"\n'
         settings.write_text(text)
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert settings.read_text() == text
         assert "could not edit" in out and "by hand" in out
         assert "completed with 1 warning(s)" in out
@@ -2266,7 +2387,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         state.mkdir()
         monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
         settings.write_text("{not json")
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert "Nothing runs it now" not in out
         assert "Claude Code may still run" in out
         settings.write_text("{}")
@@ -2279,7 +2400,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         before = settings.read_text()
         settings.parent.chmod(0o500)
         try:
-            out = self.uninstall(tmp_path, capsys)
+            out = self.uninstall(tmp_path, capsys, exit_status=1)
         finally:
             settings.parent.chmod(0o700)
         assert settings.read_text() == before
@@ -2293,7 +2414,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         self.write(settings, {"permissions": {"allow": ["mcp__quern-debug"]}})
         settings.parent.chmod(0o000)
         try:
-            out = self.uninstall(tmp_path, capsys)
+            out = self.uninstall(tmp_path, capsys, exit_status=1)
         finally:
             settings.parent.chmod(0o700)
         assert "could not read" in out and "by hand" in out
