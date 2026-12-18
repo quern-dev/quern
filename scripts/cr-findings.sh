@@ -220,9 +220,41 @@ if end:
 # warning.svg), about 95 characters. A 40-character cell dropped every row of
 # that format, so it is wide enough for the URL and read by its alt text.
 STATUS_IMG = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
-rows = [(name, (m.group(1) if (m := STATUS_IMG.search(status)) else status), why)
-        for name, status, why in
-        re.findall(r"\|([^|\n]{1,60})\|([^|\n]{0,240})\|([^|\n]*)", region)]
+# A third layout, seen when every check passes (#899): two columns, the status
+# image and the name sharing the first cell --
+#   | Check | Explanation |
+#   | ![Passed](https://.../pre-merge-checks-passed.svg)&nbsp;Title check | ... |
+# The cell patterns above dropped every row of it (the first cell is ~110
+# characters) and read the header as a check named "Check" with the status
+# "Explanation": a failure reported on a PR whose four checks all passed. So
+# rows are read a line at a time, a header row is known by the separator row
+# under it rather than by what its cells say, and a first cell that opens with
+# a status image carries both the status and the name.
+COMPACT = re.compile(r"^\s*!\[([^\]]*)\]\([^)]*\)(?:&nbsp;|\s)*(.*)$")
+SEPARATOR = re.compile(r"^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*$")
+
+def cells(line):
+    line = line.strip()
+    if not line.startswith("|"):
+        return None
+    parts = line.strip("|").split("|")
+    return [p.strip() for p in parts]
+
+rows = []
+lines = region.splitlines()
+for i, line in enumerate(lines):
+    row = cells(line)
+    if row is None or SEPARATOR.match(line):
+        continue
+    if i + 1 < len(lines) and SEPARATOR.match(lines[i + 1]):
+        continue  # a header row: the separator under it says so
+    if (m := COMPACT.match(row[0])):
+        rows.append((m.group(2), m.group(1), row[1] if len(row) > 1 else ""))
+    elif len(row) >= 2:
+        status = row[1]
+        if (m := STATUS_IMG.search(status)):
+            status = m.group(1)
+        rows.append((row[0], status, row[2] if len(row) > 2 else ""))
 NOISE = "docstring coverage"
 real, noise = [], []
 for name, status, why in rows:
