@@ -2074,7 +2074,7 @@ class TestUninstallExitStatus:
             patch("server.device.ios.tunneld.uninstall_daemon", return_value=1),
         ):
             assert self.uninstall(answers=(True, True)) == 1
-        assert f"the tunneld LaunchDaemon is still at {plist}" in capsys.readouterr().out
+        assert "the tunneld LaunchDaemon was not fully removed" in capsys.readouterr().out
 
     def test_a_tunneld_daemon_the_user_keeps_is_not_a_warning(self, tmp_path):
         plist = tmp_path / "tunneld.plist"

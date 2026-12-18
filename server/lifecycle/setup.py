@@ -4745,7 +4745,9 @@ def run_uninstall() -> int:
                 print(f"    {e}")
                 removed = False
             if not removed:
-                print(f"    Warning: the tunneld LaunchDaemon is still at {PLIST_PATH}")
+                # uninstall_daemon has said which part failed: the plist can be
+                # gone while launchd still runs the job.
+                print("    Warning: the tunneld LaunchDaemon was not fully removed")
                 errors += 1
 
     # ── Remove .venv ──
