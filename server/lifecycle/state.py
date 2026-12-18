@@ -266,39 +266,51 @@ def detect_local_ip() -> str | None:
         return None
 
 
-def _get_all_interface_ips() -> list[str]:
-    """Return all IPv4 addresses currently assigned to local interfaces."""
+def interface_ips() -> list[str] | None:
+    """Return the IPv4 addresses on this Mac's interfaces, loopback excluded.
+
+    None when ifconfig could not be read, which is not the same answer as a
+    Mac with no addresses: a caller deciding "this address is no longer ours"
+    must not decide it from a lookup that never ran.
+    """
     import subprocess
     try:
         result = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=5)
-        ips = []
-        for line in result.stdout.splitlines():
-            line = line.strip()
-            if line.startswith("inet ") and not line.startswith("inet6"):
-                parts = line.split()
-                if len(parts) >= 2:
-                    ip = parts[1]
-                    if not ip.startswith("127."):
-                        ips.append(ip)
-        return ips
-    except Exception:
-        return []
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if result.returncode != 0:
+        return None
+    ips = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("inet ") and not line.startswith("inet6"):
+            parts = line.split()
+            if len(parts) >= 2:
+                ip = parts[1]
+                if not ip.startswith("127."):
+                    ips.append(ip)
+    return ips
 
 
-def detect_host_ip_for_subnet(device_ip: str) -> str | None:
-    """Find the Mac interface IP on the same /24 subnet as device_ip."""
+def host_ip_on_subnet(device_ip: str, host_ips: list[str]) -> str | None:
+    """The address in ``host_ips`` on the same /24 as ``device_ip``, if any."""
     import ipaddress
     try:
         device_net = ipaddress.ip_network(f"{device_ip}/24", strict=False)
     except ValueError:
         return None
-    for ip in _get_all_interface_ips():
+    for ip in host_ips:
         try:
             if ipaddress.ip_network(f"{ip}/24", strict=False) == device_net:
                 return ip
         except ValueError:
             continue
     return None
+
+
+def detect_host_ip_for_subnet(device_ip: str) -> str | None:
+    """Find the Mac interface IP on the same /24 subnet as device_ip."""
+    return host_ip_on_subnet(device_ip, interface_ips() or [])
 
 
 def enumerate_local_interfaces() -> list[dict]:

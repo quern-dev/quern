@@ -257,6 +257,36 @@ def record_device_proxy_config(
     update_cert_state(udid, existing)
 
 
+def active_proxy_network(
+    configs: dict[str, dict],
+    *,
+    host_ips: list[str],
+    current_ssid: str | None,
+    local_ip: str | None,
+) -> str | None:
+    """The network whose recorded Wi-Fi proxy still points at this Mac.
+
+    A phone keeps the proxy address it was given, per network. That address is
+    still good when it is this Mac's address on the phone's subnet now; a
+    record without the phone's own address falls back to "the Mac is on that
+    network, at that address". None when no record matches, which is what
+    `wifi_proxy_stale` reports in proxy_status and what turns
+    `unverified_no_traffic` into `unverified_proxy_address_stale` (#150).
+    """
+    from server.lifecycle.state import host_ip_on_subnet
+
+    for ssid, cfg in configs.items():
+        client_ip = cfg.get("client_ip")
+        stored_host = cfg.get("proxy_host")
+        if client_ip:
+            mac_ip = host_ip_on_subnet(client_ip, host_ips)
+            if mac_ip and mac_ip == stored_host:
+                return ssid
+        elif ssid == current_ssid and stored_host == local_ip:
+            return ssid
+    return None
+
+
 def forget_device_proxy_configs(udid: str) -> list[str]:
     """Drop every recorded Wi-Fi proxy config for a device, naming what went.
 

@@ -398,15 +398,46 @@ async def _verify_physical_device(
             status="verified_via_traffic",
         )
 
-    # Proxy configured, client IP known, but no HTTPS flows yet
+    # Proxy configured, client IP known, but no HTTPS flows yet. Two opposite
+    # situations look like this (#150): a phone that is set up and idle, where
+    # waiting is right, and a phone told to use an address this Mac no longer
+    # has, which sends nothing because the proxy is unreachable and needs
+    # reconfiguring. The recorded address against this Mac's current ones tells
+    # them apart; a lookup that could not run claims nothing.
+    status = "unverified_no_traffic"
+    if await _proxy_address_is_stale(wifi_configs):
+        status = "unverified_proxy_address_stale"
     return DeviceCertInstallStatus(
         udid=udid,
         name=name,
         cert_installed=cert_state.get("cert_installed", False),
         fingerprint=cert_state.get("fingerprint"),
         verified_at=now,
-        status="unverified_no_traffic",
+        status=status,
     )
+
+
+async def _proxy_address_is_stale(wifi_configs: dict) -> bool:
+    """True only when every recorded proxy address is known not to be this Mac's.
+
+    The same rule as `wifi_proxy_stale` in proxy_status. False when the Mac's
+    addresses could not be read: "stale" sends the reader to reconfigure the
+    phone, and that advice needs evidence.
+    """
+    from server.lifecycle.state import detect_current_ssid, detect_local_ip, interface_ips
+    from server.proxy.cert_state import active_proxy_network
+
+    host_ips = await asyncio.to_thread(interface_ips)
+    if not host_ips:
+        return False
+    current_ssid, local_ip = await asyncio.gather(
+        asyncio.to_thread(detect_current_ssid),
+        asyncio.to_thread(detect_local_ip),
+    )
+    return active_proxy_network(
+        wifi_configs, host_ips=host_ips,
+        current_ssid=current_ssid, local_ip=local_ip,
+    ) is None
 
 
 @router.post("/cert/install")
