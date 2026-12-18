@@ -151,7 +151,7 @@ async def _get_proxy_status(
         device_certs = read_cert_state()
         if device_certs:
             current_ssid = detect_current_ssid()
-            host_ips = interface_ips() or []
+            host_ips = await asyncio.to_thread(interface_ips) or []
             cert_setup = {}
             for udid, cert_data in device_certs.items():
                 if known_udids is not None and udid not in known_udids:
