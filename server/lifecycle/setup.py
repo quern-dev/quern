@@ -5161,8 +5161,8 @@ def _remove_mcp_registrations() -> int:
     failed = 0
 
     for name, path, section_key, entry_key in _mcp_json_configs():
-        if not path.exists():
-            continue
+        # read_text, not an exists() guard: exists() is False for any OSError
+        # on 3.14 and raises one before, either way skipping the warning.
         try:
             data = json.loads(path.read_text())
             section = data.get(section_key, {})
@@ -5171,15 +5171,24 @@ def _remove_mcp_registrations() -> int:
                 data[section_key] = section
                 path.write_text(json.dumps(data, indent=2) + "\n")
                 print(f"    Removed from {name} ({path})")
-        except (json.JSONDecodeError, OSError, AttributeError, TypeError) as e:
+        except FileNotFoundError:
+            continue
+        # ValueError covers a JSONDecodeError and a UnicodeDecodeError.
+        except (ValueError, OSError, AttributeError, TypeError) as e:
             print(f"    Warning: could not check {name} ({path}) for quern: {e}")
             failed += 1
 
     # Codex uses TOML — simple text removal
     codex_path = Path.home() / ".codex" / "config.toml"
-    if codex_path.exists():
+    try:
+        text = codex_path.read_text()
+    except FileNotFoundError:
+        text = None
+    except (OSError, ValueError) as e:
+        print(f"    Warning: could not check codex ({codex_path}) for quern: {e}")
+        return failed + 1
+    if text is not None:
         try:
-            text = codex_path.read_text()
             if "[mcp_servers.quern]" in text:
                 lines = text.splitlines(keepends=True)
                 new_lines = []

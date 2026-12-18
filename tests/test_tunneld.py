@@ -887,6 +887,36 @@ class TestInstallDaemonUpgradePath:
 # ---------------------------------------------------------------------------
 
 
+class TestUninstallDaemon:
+    """A failed bootout of a daemon launchd still holds left it running while
+    uninstall_daemon removed the plist and reported success."""
+
+    def run(self, tmp_path, bootout_rc, job):
+        plist = tmp_path / "tunneld.plist"
+        plist.write_text("")
+        results = [MagicMock(returncode=bootout_rc), MagicMock(returncode=0)]
+        with (
+            patch("server.device.ios.tunneld.PLIST_PATH", plist),
+            patch("server.device.ios.tunneld.subprocess.run", side_effect=results) as run,
+            patch("server.device.ios.tunneld.launchd_job", return_value=job),
+        ):
+            rc = tunneld_module.uninstall_daemon()
+        assert [c.args[0][:3] for c in run.call_args_list] == [
+            ["sudo", "launchctl", "bootout"], ["sudo", "rm", "-f"],
+        ]
+        return rc
+
+    def test_a_clean_bootout_succeeds(self, tmp_path):
+        assert self.run(tmp_path, 0, {"state": "running"}) == 0
+
+    def test_a_failed_bootout_of_an_unloaded_daemon_succeeds(self, tmp_path):
+        assert self.run(tmp_path, 5, {}) == 0
+
+    def test_a_failed_bootout_of_a_loaded_daemon_fails(self, tmp_path, capsys):
+        assert self.run(tmp_path, 1, {"state": "running"}) == 1
+        assert "still running" in capsys.readouterr().out
+
+
 class TestRestartDaemon:
     """#73: restart is the command reached for when tunneld already looks
     wrong, so it must neither hang nor lie about having fixed anything."""

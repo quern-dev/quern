@@ -2034,6 +2034,38 @@ class TestUninstallExitStatus:
         assert self.uninstall() == 1
         assert "could not check claude-code" in capsys.readouterr().out
 
+    def test_an_mcp_config_that_is_not_utf8_is_a_warning_not_a_crash(
+        self, tmp_path, capsys,
+    ):
+        cursor = tmp_path / "home" / ".cursor" / "mcp.json"
+        cursor.parent.mkdir()
+        cursor.write_bytes(b'{"mcpServers": {"\xff": {}}}')
+        assert self.uninstall() == 1
+        assert f"could not check cursor ({cursor}) for quern" in capsys.readouterr().out
+
+    def test_a_codex_config_that_is_not_utf8_is_a_warning_not_a_crash(
+        self, tmp_path, capsys,
+    ):
+        codex = tmp_path / "home" / ".codex" / "config.toml"
+        codex.parent.mkdir()
+        codex.write_bytes(b"[mcp_servers.quern]\ncommand = \"\xff\"\n")
+        assert self.uninstall() == 1
+        assert f"could not check codex ({codex}) for quern" in capsys.readouterr().out
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
+    def test_an_mcp_config_in_an_unsearchable_directory_is_a_warning(
+        self, tmp_path, capsys,
+    ):
+        cursor_dir = tmp_path / "home" / ".cursor"
+        cursor_dir.mkdir()
+        (cursor_dir / "mcp.json").write_text('{"mcpServers": {"quern-debug": {}}}')
+        cursor_dir.chmod(0)
+        try:
+            assert self.uninstall() == 1
+        finally:
+            cursor_dir.chmod(0o755)
+        assert "could not check cursor" in capsys.readouterr().out
+
     def test_a_tunneld_daemon_it_failed_to_remove_is_a_warning(self, tmp_path, capsys):
         plist = tmp_path / "tunneld.plist"
         plist.write_text("")

@@ -1083,7 +1083,14 @@ def uninstall_daemon() -> int:
         ["sudo", "launchctl", "bootout", f"system/{TUNNELD_LABEL}"],
         timeout=30,
     )
-    if result.returncode != 0:
+    # A failed bootout is normal when the daemon was not loaded. When launchd
+    # still knows the job, it is running and keeps running until a reboot:
+    # removing the plist only stops it starting again, so that is a failure.
+    still_loaded = result.returncode != 0 and bool(launchd_job())
+    if still_loaded:
+        print("Error: launchctl bootout failed and the daemon is still loaded.")
+        print(f"  Unload it with: sudo launchctl bootout system/{TUNNELD_LABEL}")
+    elif result.returncode != 0:
         print("Warning: launchctl bootout failed (daemon may not be loaded)")
 
     # Remove plist
@@ -1093,6 +1100,9 @@ def uninstall_daemon() -> int:
     )
     if result.returncode != 0:
         print("Error: Failed to remove plist")
+        return 1
+    if still_loaded:
+        print("tunneld LaunchDaemon plist removed; the daemon is still running.")
         return 1
 
     print("tunneld LaunchDaemon removed.")
