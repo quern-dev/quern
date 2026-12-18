@@ -89,6 +89,13 @@ export function whenReopened(fn: (() => Promise<void>) | null): void {
   onReopened = fn;
 }
 
+/** Run when the held session attaches again after it had been attached: the
+ * server may have restarted, so what was learnt about it may be stale (#564). */
+let onReattached: (() => void) | null = null;
+export function whenReattached(fn: (() => void) | null): void {
+  onReattached = fn;
+}
+
 export type HeldState = "idle" | "opening" | "connecting" | "live" | "retrying" | "stopped";
 let state: HeldState = "idle";
 
@@ -340,6 +347,7 @@ function connect(): void {
         clearTimeout(handshake);
         state = "live";
         backoffMs = 1000;
+        if (everAttached) onReattached?.();
         everAttached = true;
       }
     } catch {
