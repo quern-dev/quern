@@ -2273,6 +2273,15 @@ class TestAPhoneTalkingToAnAddressThisMacLeft:
         )
 
     @pytest.mark.asyncio
+    async def test_a_mac_with_two_addresses_on_the_subnet_keeps_the_second(
+        self, monkeypatch
+    ):
+        """Wi-Fi and Ethernet on one LAN: the recorded address is the second."""
+        assert await self._status(monkeypatch, ["192.168.1.42", "192.168.1.189"]) == (
+            "unverified_no_traffic"
+        )
+
+    @pytest.mark.asyncio
     async def test_an_unreadable_mac_claims_nothing(self, monkeypatch):
         """A lookup that never ran must not send anyone to reconfigure a phone."""
         assert await self._status(monkeypatch, None) == "unverified_no_traffic"
@@ -2310,6 +2319,7 @@ class TestAPhoneTalkingToAnAddressThisMacLeft:
 
         assert stale(["192.168.1.189"]) == (False, "Home")
         assert stale(["192.168.1.42"]) == (True, None)
+        assert stale(["192.168.1.42", "192.168.1.189"]) == (False, "Home")
 
 
 class TestInterfaceIps:

@@ -279,8 +279,11 @@ def active_proxy_network(
         client_ip = cfg.get("client_ip")
         stored_host = cfg.get("proxy_host")
         if client_ip:
-            mac_ip = host_ip_on_subnet(client_ip, host_ips)
-            if mac_ip and mac_ip == stored_host:
+            # The recorded address itself, not the first of this Mac's on the
+            # phone's subnet: a Mac with two there (Wi-Fi and Ethernet on one
+            # LAN) still owns the second, and comparing against the first
+            # called a good record stale.
+            if stored_host in host_ips and host_ip_on_subnet(client_ip, [stored_host]):
                 return ssid
         elif ssid == current_ssid and stored_host == local_ip:
             return ssid
