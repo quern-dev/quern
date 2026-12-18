@@ -4590,7 +4590,11 @@ def _brew_uninstall(formula: str) -> bool:
 
 
 def run_uninstall() -> int:
-    """Remove Quern and its dependencies. Returns 0 on success, 1 on error."""
+    """Remove Quern and its dependencies.
+
+    Returns 0 when everything was removed or the user declined, 1 when the
+    uninstall went ahead but left something behind (the summary's warnings).
+    """
     print()
     print("  Quern — Uninstall")
     print()
@@ -4774,7 +4778,10 @@ def run_uninstall() -> int:
             print("  hook out of ~/.claude/settings.json first, as above. To remove it:")
         print("  rm -rf " + shlex.quote(str(CONFIG_DIR)))
     print()
-    return 0
+    # Something was left behind and the summary says what: a script or
+    # installer running `quern uninstall` must be able to tell that from a
+    # clean uninstall without reading the output.
+    return 1 if errors else 0
 
 
 def _mcp_json_configs() -> list[tuple[str, Path, str, str]]:

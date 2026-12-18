@@ -1983,6 +1983,40 @@ class TestRunUninstall:
             assert "none were installed by setup" in output
 
 
+class TestUninstallExitStatus:
+    """`quern uninstall` said "completed with N warning(s)" and exited 0, so a
+    script running it could not tell a partial uninstall from a clean one."""
+
+    @pytest.fixture(autouse=True)
+    def sandbox(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setattr("server.lifecycle.setup.WRAPPER_PATH", tmp_path / "bin" / "quern")
+        manifest = tmp_path / ".quern" / "installed-by-setup.json"
+        manifest.parent.mkdir()
+        manifest.write_text('{"brew": ["libimobiledevice"], "pipx": []}')
+        monkeypatch.setattr("server.lifecycle.setup.INSTALL_MANIFEST", manifest)
+
+    def uninstall(self, brew_ok):
+        with (
+            patch("server.lifecycle.setup._prompt_yn", side_effect=[True, False]),
+            patch("server.lifecycle.setup._find_project_root", return_value=None),
+            patch("server.lifecycle.setup._which", return_value="/opt/homebrew/bin/brew"),
+            patch("server.lifecycle.setup._brew_uninstall", return_value=brew_ok),
+            patch("server.lifecycle.state.read_state", return_value=None),
+        ):
+            return run_uninstall()
+
+    def test_a_clean_uninstall_exits_0(self, capsys):
+        assert self.uninstall(brew_ok=True) == 0
+        assert "Uninstall complete." in capsys.readouterr().out
+
+    def test_an_uninstall_with_warnings_exits_1(self, capsys):
+        assert self.uninstall(brew_ok=False) == 1
+        assert "completed with 1 warning(s)" in capsys.readouterr().out
+
+
 class TestUninstallTakesQuernOutOfClaudeSettings:
     """#409: uninstall left the pre-commit checklist hook running in Claude
     Code after quern was gone, and the grant-full-perms rule with it."""
@@ -2009,7 +2043,9 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         import json
         return json.loads(settings.read_text())
 
-    def uninstall(self, tmp_path, capsys):
+    def uninstall(self, tmp_path, capsys, exit_status=0):
+        """Run it and return its output. A settings file it could not clean
+        is a warning, so `exit_status=1` for the tests that make one."""
         with (
             patch("server.lifecycle.setup.INSTALL_MANIFEST",
                   tmp_path / ".quern" / "installed-by-setup.json"),
@@ -2018,7 +2054,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
             patch("server.lifecycle.setup._which", return_value=None),
             patch("server.lifecycle.state.read_state", return_value=None),
         ):
-            assert run_uninstall() == 0
+            assert run_uninstall() == exit_status
         return capsys.readouterr().out
 
     def test_querns_hook_and_rule_go_and_everything_else_stays(self, settings, tmp_path, capsys):
@@ -2131,7 +2167,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         text = ('{"hooks": {"Stop": []},  "hooks": {"PreToolUse": '
                 '[{"hooks": [{"command": "' + self.HOOK + '"}]}]}}\n')
         settings.write_text(text)
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert settings.read_text() == text
         assert "could not edit" in out and "by hand" in out
         assert "completed with 1 warning(s)" in out
@@ -2142,7 +2178,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         text = ('{"d": ' + "[" * 2000 + "]" * 2000
                 + ', "permissions": {"allow": ["mcp__quern-debug"]}}')
         settings.write_text(text)
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert settings.read_text() == text
         assert "could not edit" in out and "completed with 1 warning(s)" in out
 
@@ -2163,7 +2199,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
             raise OSError("disk full")
 
         monkeypatch.setattr("server.lifecycle.setup.os.replace", fail)
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert settings.read_text() == before
         assert "could not write" in out and "disk full" in out
         assert [p.name for p in settings.parent.iterdir()] == ["settings.json"]
@@ -2254,7 +2290,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
     def test_an_unreadable_file_is_left_alone_and_said(self, settings, tmp_path, capsys):
         text = '{"hooks": {"PreToolUse": [ "' + self.HOOK + '"\n'
         settings.write_text(text)
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert settings.read_text() == text
         assert "could not edit" in out and "by hand" in out
         assert "completed with 1 warning(s)" in out
@@ -2266,7 +2302,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         state.mkdir()
         monkeypatch.setattr("server.lifecycle.setup.CONFIG_DIR", state)
         settings.write_text("{not json")
-        out = self.uninstall(tmp_path, capsys)
+        out = self.uninstall(tmp_path, capsys, exit_status=1)
         assert "Nothing runs it now" not in out
         assert "Claude Code may still run" in out
         settings.write_text("{}")
@@ -2279,7 +2315,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         before = settings.read_text()
         settings.parent.chmod(0o500)
         try:
-            out = self.uninstall(tmp_path, capsys)
+            out = self.uninstall(tmp_path, capsys, exit_status=1)
         finally:
             settings.parent.chmod(0o700)
         assert settings.read_text() == before
@@ -2293,7 +2329,7 @@ class TestUninstallTakesQuernOutOfClaudeSettings:
         self.write(settings, {"permissions": {"allow": ["mcp__quern-debug"]}})
         settings.parent.chmod(0o000)
         try:
-            out = self.uninstall(tmp_path, capsys)
+            out = self.uninstall(tmp_path, capsys, exit_status=1)
         finally:
             settings.parent.chmod(0o700)
         assert "could not read" in out and "by hand" in out
