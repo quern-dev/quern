@@ -2214,3 +2214,150 @@ async def test_installing_the_ca_refreshes_the_trusted_set(
         )
     assert r.status_code == 200, r.text
     refresh.assert_awaited_once()
+
+
+class TestAPhoneTalkingToAnAddressThisMacLeft:
+    """#150: "no traffic yet" and "pointed at an address this Mac no longer
+    has" were one status, `unverified_no_traffic`, though one wants waiting
+    and the other reconfiguring. The recorded proxy address against the Mac's
+    current ones tells them apart -- the same rule as `wifi_proxy_stale`.
+    """
+
+    UDID = "00008030-001A2B3C4D5E6F70"
+    CONFIGS = {
+        "Home": {
+            "proxy_host": "192.168.1.189",
+            "proxy_port": 9101,
+            "client_ip": "192.168.1.160",
+            "set_at": "2026-12-01T00:00:00+00:00",
+        },
+    }
+
+    class _NoFlows:
+        async def query(self, params):
+            return [], 0
+
+    @pytest.fixture(autouse=True)
+    def _record(self, monkeypatch):
+        monkeypatch.setattr(
+            "server.api.proxy_certs.read_cert_state_for_device",
+            lambda udid: {"cert_installed": True, "wifi_proxy_configs": self.CONFIGS},
+        )
+        monkeypatch.setattr("server.lifecycle.state.detect_current_ssid", lambda: "Home")
+        monkeypatch.setattr("server.lifecycle.state.detect_local_ip", lambda: "10.0.0.5")
+
+    async def _status(self, monkeypatch, host_ips):
+        from server.api.proxy_certs import _verify_physical_device
+
+        monkeypatch.setattr("server.lifecycle.state.interface_ips", lambda: host_ips)
+        entry = await _verify_physical_device(self.UDID, "iPhone", "ab:cd", self._NoFlows())
+        return entry.status
+
+    @pytest.mark.asyncio
+    async def test_a_mac_that_moved_says_the_address_is_stale(self, monkeypatch):
+        # The Mac is on the phone's subnet, but at a different address.
+        assert await self._status(monkeypatch, ["192.168.1.42"]) == (
+            "unverified_proxy_address_stale"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_mac_that_left_the_network_says_the_address_is_stale(self, monkeypatch):
+        assert await self._status(monkeypatch, ["10.0.0.5"]) == (
+            "unverified_proxy_address_stale"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_mac_still_at_the_address_is_only_waiting(self, monkeypatch):
+        assert await self._status(monkeypatch, ["10.0.0.5", "192.168.1.189"]) == (
+            "unverified_no_traffic"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_mac_with_two_addresses_on_the_subnet_keeps_the_second(
+        self, monkeypatch
+    ):
+        """Wi-Fi and Ethernet on one LAN: the recorded address is the second."""
+        assert await self._status(monkeypatch, ["192.168.1.42", "192.168.1.189"]) == (
+            "unverified_no_traffic"
+        )
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_mac_claims_nothing(self, monkeypatch):
+        """A lookup that never ran must not send anyone to reconfigure a phone."""
+        assert await self._status(monkeypatch, None) == "unverified_no_traffic"
+
+    @pytest.mark.asyncio
+    async def test_an_older_record_without_the_phones_address(self, monkeypatch):
+        """Without client_ip the rule is "same network, same address"."""
+        from server.api.proxy_certs import _proxy_address_is_stale
+
+        record = {"Home": {"proxy_host": "10.0.0.5", "proxy_port": 9101}}
+        monkeypatch.setattr("server.lifecycle.state.interface_ips", lambda: ["10.0.0.5"])
+        assert await _proxy_address_is_stale(record) is False
+        monkeypatch.setattr("server.lifecycle.state.detect_local_ip", lambda: "10.0.0.9")
+        assert await _proxy_address_is_stale(record) is True
+
+    def test_proxy_status_reads_the_same_rule(
+        self, client, auth_headers, app, monkeypatch
+    ):
+        """`wifi_proxy_stale` and the new status come from one helper now."""
+        TestARecordedWifiProxyConfigIsVisible._adapter(None, app)
+        monkeypatch.setattr(
+            "server.proxy.cert_state.read_cert_state",
+            lambda: {self.UDID: {"wifi_proxy_configs": self.CONFIGS}},
+        )
+        monkeypatch.setattr("server.api.proxy.detect_current_ssid", lambda: "Home")
+
+        def stale(host_ips):
+            monkeypatch.setattr("server.api.proxy.interface_ips", lambda: host_ips)
+            r = client.get(
+                "/api/v1/proxy/status?include_offline=true", headers=auth_headers,
+            )
+            assert r.status_code == 200, r.text
+            entry = r.json()["cert_setup"][self.UDID]
+            return entry["wifi_proxy_stale"], entry["active_wifi_network"]
+
+        assert stale(["192.168.1.189"]) == (False, "Home")
+        assert stale(["192.168.1.42"]) == (True, None)
+        assert stale(["192.168.1.42", "192.168.1.189"]) == (False, "Home")
+
+
+class TestInterfaceIps:
+    """`interface_ips` says None for "could not read", never []."""
+
+    def test_a_failed_ifconfig_is_none(self, monkeypatch):
+        import subprocess
+
+        from server.lifecycle import state
+
+        def boom(*a, **k):
+            raise subprocess.TimeoutExpired("ifconfig", 5)
+
+        monkeypatch.setattr(subprocess, "run", boom)
+        assert state.interface_ips() is None
+
+    def test_a_nonzero_exit_is_none(self, monkeypatch):
+        import subprocess
+
+        from server.lifecycle import state
+
+        monkeypatch.setattr(
+            subprocess, "run",
+            lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "bad"),
+        )
+        assert state.interface_ips() is None
+
+    def test_addresses_are_read_and_loopback_dropped(self, monkeypatch):
+        import subprocess
+
+        from server.lifecycle import state
+
+        out = (
+            "lo0: flags\n\tinet 127.0.0.1 netmask\n"
+            "en0: flags\n\tinet 192.168.1.42 netmask\n\tinet6 fe80::1\n"
+        )
+        monkeypatch.setattr(
+            subprocess, "run",
+            lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""),
+        )
+        assert state.interface_ips() == ["192.168.1.42"]

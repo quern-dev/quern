@@ -20,8 +20,8 @@ from server.config import (
 )
 from server.lifecycle.state import (
     detect_current_ssid,
-    detect_host_ip_for_subnet,
     enumerate_local_interfaces,
+    interface_ips,
     update_state,
 )
 from server.models import (
@@ -143,35 +143,27 @@ async def _get_proxy_status(
     # it with a list somewhere else in the response.
     untrusted_udids = {d["udid"] for d in untrusted}
     try:
-        from server.proxy.cert_state import read_cert_state, strip_noncanonical_fields
+        from server.proxy.cert_state import (
+            active_proxy_network,
+            read_cert_state,
+            strip_noncanonical_fields,
+        )
         device_certs = read_cert_state()
         if device_certs:
             current_ssid = detect_current_ssid()
+            host_ips = await asyncio.to_thread(interface_ips) or []
             cert_setup = {}
             for udid, cert_data in device_certs.items():
                 if known_udids is not None and udid not in known_udids:
                     continue
                 configs: dict = cert_data.get("wifi_proxy_configs") or {}
 
-                wifi_proxy_stale = True
-                active_network = None
-                for ssid, cfg in configs.items():
-                    device_client_ip = cfg.get("client_ip")
-                    stored_host = cfg.get("proxy_host")
-                    if device_client_ip:
-                        mac_ip = detect_host_ip_for_subnet(device_client_ip)
-                        if mac_ip and mac_ip == stored_host:
-                            wifi_proxy_stale = False
-                            active_network = ssid
-                            break
-                    elif ssid == current_ssid and stored_host == local_ip:
-                        wifi_proxy_stale = False
-                        active_network = ssid
-                        break
-
+                active_network = active_proxy_network(
+                    configs, host_ips=host_ips,
+                    current_ssid=current_ssid, local_ip=local_ip,
+                )
                 # No configs at all means device hasn't been configured — not stale
-                if not configs:
-                    wifi_proxy_stale = False
+                wifi_proxy_stale = bool(configs) and active_network is None
 
                 try:
                     entry = DeviceCertState(

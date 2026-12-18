@@ -85,7 +85,13 @@ class DeviceCertInstallStatus(BaseModel):
     cert_installed: bool
     fingerprint: str | None = None
     verified_at: str  # ISO 8601 timestamp
-    status: str = "unknown"  # "installed", "not_installed", "never_booted", "error"
+    #: Simulators: "installed", "not_installed", "never_booted", "error".
+    #: Physical iPhones, checked by traffic: "verified_via_traffic",
+    #: "proxy_not_configured", "unverified_no_client_ip",
+    #: "unverified_proxy_not_running", "unverified_no_traffic" (set up, nothing
+    #: seen yet: wait or use the app) and "unverified_proxy_address_stale" (its
+    #: proxy points at an address this Mac no longer has: reconfigure, #150).
+    status: str = "unknown"
 
 
 class CertVerifyResponse(BaseModel):
